@@ -6,7 +6,6 @@
 module Semantic.Check.Simple.Constructor where
 
 import Control.Monad.ST (ST)
-import Core.Substitute (substituteType)
 import Core.Tree.Constructor (Asked (..), Constructor, ConstructorF (..), Shape (..))
 import qualified Core.Tree.Type as Core
 import qualified Data.Vector.Strict as Strict
@@ -24,6 +23,7 @@ import Semantic.Scope (Environment ((:+)), Local)
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
 import Syntax.Tree.Brand (Brand)
+import qualified Core.Type.Substitute as Type.Substitute
 
 instanciate ::
   Use ->
@@ -75,16 +75,16 @@ instanciate use position brand fresh Constructor {name, syntax, entries, shape} 
           name,
           syntax,
           entries = EntryInstance.instanciate position own <$> entries,
-          result = substituteType own <$> arguments,
+          result = Type.Substitute.substitute own <$> arguments,
           indexed = True,
           refined = Strict.Vector.fromList (isNothing <$> places),
           hidden = [typex | (index, typex) <- zip [0 ..] (toList own), not (open index)],
           asked =
-            [ (Type2.unlocal classx, substituteType own subject)
+            [ (Type2.unlocal classx, Type.Substitute.substitute own subject)
             | Asked {classx, subject} <- toList asked
             ],
           equated =
-            [ (substituteType own left, substituteType own right)
+            [ (Type.Substitute.substitute own left, Type.Substitute.substitute own right)
             | (left, right) <- toList equated
             ]
         }

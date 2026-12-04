@@ -5,8 +5,7 @@
 module Semantic.Unify.Type1 where
 
 import Control.Monad.ST (ST)
-import Core.Evidence.Functor (shiftLogical)
-import Core.Substitute (logicalEvidence, logicalType, substituteType)
+import qualified Core.Evidence.Substitute as Evidence.Substitute
 import qualified Core.Tree.Constraint as Simple (argument)
 import qualified Core.Tree.Constraint as Simple.Constraint
 import Core.Tree.Constraints (ConstraintsF (..))
@@ -14,6 +13,7 @@ import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Core.Tree.Instanciation (InstanciationF (Instanciation))
 import qualified Core.Tree.Instanciation as Instanciation (InstanciationF (..))
 import Core.Tree.Type (TypeF (..), (#))
+import qualified Core.Type.Substitute as Substitute.Type
 import Data.Foldable (toList, traverse_)
 import qualified Data.Map as Map
 import Data.STRef (newSTRef, readSTRef, writeSTRef)
@@ -94,7 +94,7 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
       let whole = foldl (#) term arguments
           known = [(subject, evidence) | Local.Given classx' subject evidence <- equalities, classx' == classx]
           told =
-            [ (foldl (#) typex (logicalType <$> toList arguments'), logicalEvidence evidence)
+            [ (foldl (#) typex (Substitute.Type.logical <$> toList arguments'), Evidence.Substitute.logical evidence)
             | Local.Equality index typex <- equalities,
               Local.Rigid {constraints} <- [localEnvironment Local.Table.! index],
               Just candidates <- [Map.lookup classx constraints],
@@ -152,12 +152,12 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
       arguments <- traverse (unshift context position) arguments
       let quit = abort position $ Unshift context (Constructor classx)
       classx <- Type2.partialUnshift quit classx
-      shiftLogical <$> constrainWith (Shift0.unshift context) classx (Logical logical) arguments
+      Evidence.Substitute.shift Shift0.Shift <$> constrainWith (Shift0.unshift context) classx (Logical logical) arguments
     plainly context@Context {localEnvironment} classx (Variable index) arguments
       | Local.Rigid {constraints} <- localEnvironment Local.Table.! index,
         Just known <- Map.lookup classx constraints,
         candidates@(_ : _) <-
-          [ ([logicalType argument | argument <- toList arguments'], evidence)
+          [ ([Substitute.Type.logical argument | argument <- toList arguments'], evidence)
           | Local.Constraint {arguments = arguments', evidence} <- known,
             length arguments' == length arguments,
             not (everywhere (toList arguments'))
@@ -167,7 +167,7 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
           -- be: if only one can, they are made to be it.
           let use (arguments', evidence) = do
                 traverse_ (uncurry $ unify context position) (zip arguments arguments')
-                pure (logicalEvidence evidence)
+                pure (Evidence.Substitute.logical evidence)
               quit = abort position (Constrain context_ classx_ term_ arguments_)
           case candidates of
             [only] -> use only
@@ -186,14 +186,14 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
       | Local.Rigid {constraints} <- localEnvironment Local.Table.! index,
         Just known <- Map.lookup classx constraints,
         (before, evidence) : _ <-
-          [ ([logicalType argument | argument <- init (toList arguments')], evidence)
+          [ ([Substitute.Type.logical argument | argument <- init (toList arguments')], evidence)
           | Local.Constraint {arguments = arguments', evidence} <- known,
             length arguments' == length arguments,
             everywhere (toList arguments')
           ] = do
           traverse_ (uncurry $ unify context position) (zip (init arguments) before)
           given <- constrainWith context classx (last arguments) []
-          pure Evidence.Applied {function = logicalEvidence evidence, arguments = [given]}
+          pure Evidence.Applied {function = Evidence.Substitute.logical evidence, arguments = [given]}
     -- A variable that is known here to be some type is asked as that type.
     plainly context classx (Variable index) arguments
       | Just known <- equated context index = constrainWith context classx known arguments
@@ -203,16 +203,19 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
           Instance.Prerequisites {required = dependencies, equated = fixed} <- TypeBinding.prerequisites instancex
           -- What the instance requires its type to be given, it is given.
           for_ fixed $ \(index, typex) -> case drop index arguments of
-            argument : _ -> unify context position argument (substituteType (Strict.Vector.fromList arguments) typex)
+            argument : _ -> unify context position argument (Substitute.Type.substitute (Strict.Vector.fromList arguments) typex)
             [] -> pure ()
           case dependencies of
             Constraints dependencies -> do
               arguments <- for dependencies $ \constraint@Simple.Constraint.Constraint {classx} ->
-                let argument = substituteType (Strict.Vector.fromList arguments) (Simple.argument constraint)
+                let argument =
+                      Substitute.Type.substitute
+                        (Strict.Vector.fromList arguments)
+                        (Simple.argument constraint)
                  in constrain context position classx argument
               pure Evidence.Variable {variable, instanciation = Instanciation arguments}
             Value {levity} ->
-              pure Evidence.Variable {variable, instanciation = Instanciation.Mono {levity = logicalType levity}}
+              pure Evidence.Variable {variable, instanciation = Instanciation.Mono {levity = Substitute.Type.logical levity}}
       where
         variable = Evidence.Direct (Type2.Index classx) index
     plainly context@Context {typeEnvironment} classx (Constructor (Type2.Index index)) arguments
@@ -221,16 +224,19 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
           Instance.Prerequisites {required = dependencies, equated = fixed} <- TypeBinding.prerequisites instancex
           -- What the instance requires its type to be given, it is given.
           for_ fixed $ \(index, typex) -> case drop index arguments of
-            argument : _ -> unify context position argument (substituteType (Strict.Vector.fromList arguments) typex)
+            argument : _ -> unify context position argument (Substitute.Type.substitute (Strict.Vector.fromList arguments) typex)
             [] -> pure ()
           case dependencies of
             Constraints dependencies -> do
               arguments <- for dependencies $ \constraint@Simple.Constraint.Constraint {classx} ->
-                let argument = substituteType (Strict.Vector.fromList arguments) (Simple.argument constraint)
+                let argument =
+                      Substitute.Type.substitute
+                        (Strict.Vector.fromList arguments)
+                        (Simple.argument constraint)
                  in constrain context position classx argument
               pure Evidence.Variable {variable, instanciation = Instanciation arguments}
             Value {levity} ->
-              pure Evidence.Variable {variable, instanciation = Instanciation.Mono {levity = logicalType levity}}
+              pure Evidence.Variable {variable, instanciation = Instanciation.Mono {levity = Substitute.Type.logical levity}}
       where
         variable = Evidence.Direct classx (Type2.Index index)
     plainly context classx (Call function argument) arguments =

@@ -10,15 +10,14 @@ module Semantic.Unify.Type where
 
 import Control.Monad (foldM, when, zipWithM)
 import Control.Monad.ST (ST)
-import Core.Substitute (logicalType)
 import Core.Tree.Type (TypeF (..))
 import qualified Core.Tree.Type as Simple (Type)
+import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (for_)
 import Data.Map (Map)
 import qualified Data.Map as Map
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Traversable (for)
-import Core.Type.Functor (shiftLogical)
 import Data.Void (Void)
 import Error (unsupportedFeatureConstraintedTypeDefaulting)
 import qualified Semantic.Check.Binding.Local as Local (LocalBinding (..))
@@ -219,13 +218,13 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
         -- variables in it than is known further out.
         plain (Logical (Shift logical)) term' =
           solution logical >>= \case
-            Just term -> unify (shiftLogical term) term'
+            Just term -> unify (Type.Substitute.shift term) term'
             Nothing -> do
               term' <- unshift context position term'
               unifyWith (Shift0.unshift context) (Logical logical) term'
         plain term (Logical (Shift logical)) =
           solution logical >>= \case
-            Just term' -> unify term (shiftLogical term')
+            Just term' -> unify term (Type.Substitute.shift term')
             Nothing -> do
               term <- unshift context position term
               unifyWith (Shift0.unshift context) term (Logical logical)
@@ -500,7 +499,7 @@ solution = \case
       Solved typex -> pure (Just typex)
       Unsolved {} -> pure Nothing
       Skolem {} -> pure Nothing
-  Shift logical -> fmap shiftLogical <$> solution logical
+  Shift logical -> fmap Type.Substitute.shift <$> solution logical
 
 -- todo merge this with Semantic.Check.Temporary.Type checking somehow
 typeCheck :: Context s scope -> Position -> Type s scope -> Type s scope -> ST s ()
@@ -522,7 +521,7 @@ typeCheck context_ position = typeCheckWith context_
             typeCheckWith (Shift0.unshift context) kind (Logical logical)
           Variable index -> case localEnvironment Local.Table.! index of
             Local.Rigid {rigid} -> do
-              unify context position kind (logicalType rigid)
+              unify context position kind (Type.Substitute.logical rigid)
             Local.Wobbly {wobbly} -> do
               unify context position kind wobbly
           Constructor constructor -> do
@@ -691,11 +690,11 @@ compared open = go
       -- worked out, it is looked at as it is here.
       (Logical (Shift logical), _) ->
         known logical >>= \case
-          Just left -> go (shiftLogical left) right
+          Just left -> go (Type.Substitute.shift left) right
           Nothing -> pure open
       (_, Logical (Shift logical)) ->
         known logical >>= \case
-          Just right -> go left (shiftLogical right)
+          Just right -> go left (Type.Substitute.shift right)
           Nothing -> pure open
       (Variable left, Variable right) -> pure (left == right)
       (Constructor left, Constructor right) -> pure (left == right)
@@ -719,7 +718,7 @@ compared open = go
           Solved typex -> pure (Just typex)
           Unsolved {} -> pure Nothing
           Skolem {} -> pure Nothing
-      Shift logical -> fmap shiftLogical <$> known logical
+      Shift logical -> fmap Type.Substitute.shift <$> known logical
     -- An unknown on the left: the same as itself, and otherwise only what
     -- an unknown could be.
     unknown :: forall scope'. STRef s (Box s scope') -> Type s scope' -> ST s Bool

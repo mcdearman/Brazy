@@ -7,7 +7,6 @@ module Semantic.Check.Go.Statements where
 import Control.Monad.ST (ST)
 import qualified Core.Tree.Type as Core
 import qualified Core.Tree.Type as Type
-import Core.Type.Functor (shiftLogical)
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.Declarations as Declarations
 import {-# SOURCE #-} qualified Semantic.Check.Go.Expression as Expression
@@ -18,6 +17,7 @@ import Semantic.Tree.Combinators.Inferred (Inferred (..))
 import qualified Semantic.Tree.Statements as Semantic
 import qualified Semantic.Tree.Statements as Solved
 import qualified Semantic.Unify as Unify
+import qualified Core.Type.Substitute as Type.Substitute
 
 check ::
   Context s scope ->
@@ -47,7 +47,7 @@ check context typex = \case
     binder <- Unify.fresh Core.typex
     effect <- Expression.check context binder effect
     patternx <- Pattern.check context Type.lazy binder patternx
-    thenx <- check (Pattern.augment patternx context) (shiftLogical typex) thenx
+    thenx <- check (Pattern.augment patternx context) (Type.Substitute.shift typex) thenx
     Pattern.sealed context patternx [binder, typex]
     pure $ do
       patternx <- Pattern.solve context patternx
@@ -64,7 +64,7 @@ check context typex = \case
           }
   Semantic.Let {startPosition, declarations, body} -> do
     context Declarations.:& declarations <- Declarations.check context declarations
-    body <- check context (shiftLogical typex) body
+    body <- check context (Type.Substitute.shift typex) body
     pure $ do
       declarations <- declarations
       body <- body

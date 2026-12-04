@@ -12,11 +12,10 @@ import qualified Core.Tree.Type as Levity (lazy)
 import Control.Monad (filterM)
 import Control.Monad.ST (ST)
 import qualified Core.Builtin as Builtin
-import Core.Substitute (Category (SubstituteLocal), logicalType)
+import Core.Substitute (Category (SubstituteLocal))
 import qualified Core.Substitute as Substitute
 import qualified Core.Tree.Class as Core.Class
 import Core.Tree.ClassExtra (ClassExtra (..))
-import Core.Substitute (substituteType)
 import qualified Core.Tree.Constraint as Core (Constraint, ConstraintF (..))
 import qualified Core.Tree.Constraint as Core.Constraint (argument)
 import qualified Core.Tree.Constraints as Core.Constraints (ConstraintsF (..), Prerequisites (..), simplify)
@@ -37,7 +36,8 @@ import qualified Core.Tree.Type as Core.Type
 import Core.Tree.TypeDeclaration (assumeClass, assumeData)
 import qualified Core.Tree.TypeDeclarationExtra as Extra
 import qualified Core.Tree.TypeLambda as Core (TypeLambdaOver (..))
-import Core.Type.Functor (shiftLogical)
+import qualified Core.Type.Substitute as Substitute.Type
+import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (toList)
 import qualified Data.Map as Map
 import Data.STRef (modifySTRef, newSTRef, readSTRef)
@@ -212,7 +212,7 @@ requirements Context {typeEnvironment} derived self datax
                 within
                   ((asked, head) : visiting)
                   asked
-                  (substituteType (Strict.Vector.fromList arguments) <$> held datax)
+                  (Substitute.Type.substitute (Strict.Vector.fromList arguments) <$> held datax)
               _ -> do
                 Core.Constraints.Prerequisites {required} <- prerequisites
                 case required of
@@ -222,7 +222,7 @@ requirements Context {typeEnvironment} derived self datax
                       simplify
                         visiting
                         next
-                        (substituteType (Strict.Vector.fromList arguments) (Core.Constraint.argument constraint))
+                        (Substitute.Type.substitute (Strict.Vector.fromList arguments) (Core.Constraint.argument constraint))
         | otherwise -> do
             -- An instance that is built in says what it requires by asking
             -- for it.
@@ -296,7 +296,7 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
         headKind <- Context.lookupKind position context (shift $ keyHead key)
         universe <- Unify.fresh Core.universe
         target <- Unify.fresh (Core.typeWith universe)
-        let types = [shiftLogical typex | Unsolved.TypePattern {typex} <- toList parameters]
+        let types = [Substitute.Type.shift typex | Unsolved.TypePattern {typex} <- toList parameters]
             headKind' = foldr (-#>) target types
         Unify.unify context position headKind' headKind
         Unify.unify context position (target -#> Core.Type.Constraint) indexKind
@@ -310,7 +310,7 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
           Constraints wanted | lenient -> do
             let fits = \case
                   Semantic.Constraint {head} ->
-                    Unify.alike (shiftLogical (Unsolved.typex (parameters Strict.Vector.! head))) target
+                    Unify.alike (Substitute.Type.shift (Unsolved.typex (parameters Strict.Vector.! head))) target
                   Semantic.Equality {} -> pure True
             kept <- filterM fits (toList wanted)
             pure $ case kept of
@@ -335,7 +335,7 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
               levity -> (levity, [])
         prerequisites <- Unsolved.Constraints.check context classes
         equated <- for equalities $ \(index, typex) -> do
-          let kind = shiftLogical (Unsolved.typex (parameters Strict.Vector.! index))
+          let kind = Substitute.Type.shift (Unsolved.typex (parameters Strict.Vector.! index))
           typex <- Unsolved.Type.check context kind typex
           pure (index, typex)
         parameters <- Unify.runSolve $ traverse (Unsolved.solve outer) parameters
@@ -396,7 +396,7 @@ checkMethod ::
   ST s (Unify.Solve s (MethodConcrete origin Group Check scope))
 checkMethod Method {position, context} Manual _ scheme (Definition (Resolve member)) = do
   let Core.ForallOver {parameters, constraints, result} = scheme
-  result <- pure $ logicalType result
+  result <- pure $ Substitute.Type.logical result
   context <- Core.Scheme.augmentForall position scheme Mask.Runtime context
   definition <- Definition.check context result member
   pure $ do
@@ -555,7 +555,7 @@ checkBody position key Solve {solve} reflection information lookup members =
         -- is known to be it.
         context <- pure $ case context of
           Context {equalities} ->
-            let known (index, typex) = Equality (Local.Local index) (logicalType (Core.Type.simplify typex))
+            let known (index, typex) = Equality (Local.Local index) (Substitute.Type.logical (Core.Type.simplify typex))
              in context {equalities = fmap known (toList equated) ++ equalities}
         {-
           instances where the constraints contain the variable in the non head part
@@ -566,12 +566,13 @@ checkBody position key Solve {solve} reflection information lookup members =
         methods <-
           pure $
             let replacements = Substitute.Types $ Strict.Vector.singleton base
-                category = Substitute.Over $ SubstituteLocal Shift.Shift replacements Singleton
+                precategory = SubstituteLocal Shift.Shift replacements Singleton
+                category = Type.Substitute.lift $ Substitute.Over precategory
                 substitute Core.ForallOver {parameters, constraints, result} =
                   Core.ForallOver
                     { parameters,
                       constraints,
-                      result = Substitute.mapType category result
+                      result = Type.Substitute.map category result
                     }
              in substitute <$> methods
         evidence <- for constraints $
@@ -588,12 +589,12 @@ checkBody position key Solve {solve} reflection information lookup members =
                   kind = Core.Type.Type Core.Type.Small
               inner <- Core.Scheme.augment position (Strict.Vector.singleton kind) given Mask.Runtime context
               let parameter = foldl (#) (shift base) (shift <$> reverse before) # Core.Type.Variable (Local.Local 0)
-              evidence <- Unify.constrain inner position (shift (shift classx)) (logicalType parameter)
+              evidence <- Unify.constrain inner position (shift (shift classx)) (Substitute.Type.logical parameter)
               body <- Unify.runSolve $ Unify.solveEvidence inner position evidence
               pure Core.Evidence.Abstract {count = 1, body}
             _ -> do
               let parameter = foldl (#) base arguments
-              evidence <- Unify.constrain context position (shift classx) (logicalType parameter)
+              evidence <- Unify.constrain context position (shift classx) (Substitute.Type.logical parameter)
               Unify.runSolve $ Unify.solveEvidence context position evidence
         let arguments =
               Method

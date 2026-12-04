@@ -24,8 +24,6 @@ import qualified Core.Tree.Type as Core
 import qualified Core.Tree.Type as Type (lazy)
 import Core.Tree.TypeDeclaration (assumeData)
 import qualified Core.Tree.TypeLambda as Simple
-import Core.Type.Functor (shiftLogical)
-import qualified Core.Type.Functor as Core.Functor (map)
 import Data.Foldable (toList)
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict.Vector
@@ -63,6 +61,7 @@ import qualified Semantic.Index.Type2 as Type2
 import Semantic.Layout (Group)
 import Semantic.Stage (Check, Resolve)
 import Semantic.Shift (shift)
+import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import qualified Semantic.Tree.CallHead as Head (CallHead (..))
 import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
@@ -73,6 +72,8 @@ import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
 import Prelude hiding (Bool (False, True))
 import qualified Prelude
+import qualified Core.Substitute as Substitute
+import qualified Core.Type.Substitute as Type.Substitute
 
 -- |
 -- What an expression is, once what is worked out of it while it is checked
@@ -100,7 +101,10 @@ generalize context position ForallOver {parameters, constraints, result} express
   parameters <- Unify.runSolve $ traverse (Unify.solve context position) parameters
   constraints <- Unify.runSolve $ Unify.solve context position constraints
   inner <- Rigid.augment position parameters constraints Mask.Runtime context
-  body <- check inner (Core.Functor.map shift result) (shift expression)
+  -- What is not worked out yet is worked out outside, and is seen from
+  -- inside as it is.
+  let inside = Type.Substitute.Category {mapType = shift, category = Substitute.Lift Shift.Id}
+  body <- check inner (Type.Substitute.map inside result) (shift expression)
   pure $ do
     result <- body
     pure Solved.Generalized {expression = Known Simple.TypeLambdaOver {parameters, constraints, result}}
@@ -290,7 +294,7 @@ check context resultType call@Semantic.Call {function, argument} = do
         pure Solved.Call {function, argument}
 check context typex Semantic.Let {declarations, letBody} = do
   context Declarations.:& declarations <- Declarations.check context declarations
-  letBody <- check context (shiftLogical typex) letBody
+  letBody <- check context (Type.Substitute.shift typex) letBody
   pure $ do
     declarations <- declarations
     letBody <- letBody
@@ -401,7 +405,7 @@ check context typex Semantic.Lambda {startPosition, parameter, body} = do
   -- of a type that is not known yet.
   Unify.unify context startPosition typex (parameterType -#> resultType)
   parameter <- Pattern.check context Type.lazy parameterType parameter
-  body <- Lambda.check (Pattern.augment parameter context) (shiftLogical resultType) body
+  body <- Lambda.check (Pattern.augment parameter context) (Type.Substitute.shift resultType) body
   Pattern.sealed context parameter [parameterType, resultType]
   pure $ do
     parameter <- Pattern.solve context parameter

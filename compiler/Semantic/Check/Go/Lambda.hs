@@ -8,7 +8,6 @@ import Control.Monad.ST (ST)
 import Core.Tree.Type ((-#>))
 import qualified Core.Tree.Type as Core
 import qualified Core.Tree.Type as Type
-import Core.Type.Functor (shiftLogical)
 import Semantic.Check.Context (Context)
 import {-# SOURCE #-} qualified Semantic.Check.Go.Expression as Expression
 import qualified Semantic.Check.Temporary.Pattern as Pattern
@@ -17,6 +16,7 @@ import Semantic.Stage (Check, Resolve)
 import qualified Semantic.Tree.Lambda as Semantic
 import qualified Semantic.Tree.Lambda as Solved
 import qualified Semantic.Unify as Unify
+import qualified Core.Type.Substitute as Type.Substitute
 
 check ::
   Context s scope ->
@@ -36,7 +36,7 @@ check context typex = \case
     -- at, as for the first parameter of a lambda.
     Unify.unify context boundPosition typex (parameterType -#> resultType)
     parameter <- Pattern.check context Type.lazy parameterType parameter
-    body <- check (Pattern.augment parameter context) (shiftLogical resultType) body
+    body <- check (Pattern.augment parameter context) (Type.Substitute.shift resultType) body
     Pattern.sealed context parameter [parameterType, resultType]
     pure $ do
       parameter <- Pattern.solve context parameter

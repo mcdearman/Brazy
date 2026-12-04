@@ -12,7 +12,6 @@ where
 
 import Control.Monad.ST (ST)
 import Core.Marshal (Call (..), Marshal (..), Target (..))
-import Core.Substitute (substituteType)
 import qualified Core.Tree.Constraints as Constraints (ConstraintsF (..))
 import Core.Tree.Constructor (ConstructorF (Constructor, entries))
 import Core.Tree.Data (Data (Data, definition), DefinitionF (Definition, brand, constructors))
@@ -31,6 +30,7 @@ import Semantic.Scope (Environment (..), Local)
 import qualified Semantic.Shift as Shift
 import Syntax.Position (Position)
 import qualified Syntax.Tree.Brand as Brand
+import qualified Core.Type.Substitute as Type.Substitute
 
 -- | A call, where the types are only the ones C is given as they are.
 call :: Position -> Target -> Text -> ForallOver TypeF Void scope -> Call
@@ -68,8 +68,8 @@ callThrough definition = callWith unwrap
       TypeF Void (Local ':+ (Local ':+ scope)) ->
       TypeF Void (Local ':+ scope)
     held arguments result =
-      substituteType (Strict.Vector.fromList arguments) $
-        Shift.map (Shift.Over Shift.Shift) (substituteType Strict.Vector.empty result)
+      Type.Substitute.substitute (Strict.Vector.fromList arguments) $
+        Shift.map (Shift.Over Shift.Shift) (Type.Substitute.substitute Strict.Vector.empty result)
 
 -- A type may have variables, as the type an address is of; but what is
 -- required of them would be given to the function, which C does not take.

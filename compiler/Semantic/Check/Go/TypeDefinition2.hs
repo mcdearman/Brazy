@@ -6,10 +6,9 @@
 module Semantic.Check.Go.TypeDefinition2 where
 
 import Control.Monad.ST (ST)
-import Core.Substitute (logicalType)
 import qualified Core.Tree.Type as Core
 import qualified Core.Tree.Type as Type (simplify)
-import Core.Type.Functor (shiftLogical)
+import qualified Core.Type.Substitute as Substitute.Type
 import qualified Semantic.Index.Link.Type as Type (Link)
 import qualified Semantic.Index.Type0 as Type0 (Index, normal)
 import qualified Semantic.Index.Type2 as Type2 (Index (Index))
@@ -60,7 +59,7 @@ check outside position reflection information = \case
             case self of
               Annotated annotation ::: _ -> do
                 typex <- annotation
-                typex <- pure $ logicalType $ Type.simplify typex
+                typex <- pure $ Substitute.Type.logical $ Type.simplify typex
                 definition <- TypeDefinition.check context typex definition
                 definition <- Unify.runSolve $ TypeDefinition.solve context definition
                 pure definition
@@ -86,7 +85,7 @@ check outside position reflection information = \case
                 \index
                  Element {element, position, name, constructorNames, link} -> do
                     let typex = fresh Vector.! index
-                    element <- TypeDefinition.check context' (shiftLogical typex) element
+                    element <- TypeDefinition.check context' (Substitute.Type.shift typex) element
                     pure $ do
                       element <- TypeDefinition.solve context' element
                       typex <- Unify.solve context position typex

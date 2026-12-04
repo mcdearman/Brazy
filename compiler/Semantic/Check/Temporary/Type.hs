@@ -8,12 +8,11 @@
 module Semantic.Check.Temporary.Type where
 
 import Control.Monad.ST (ST)
-import Core.Substitute (logicalType)
 import Core.Tree.Type ((-#>))
 import qualified Core.Tree.Type as Core
+import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Strict.Vector1 as Strict (Vector1)
 import qualified Data.Strict.Vector2 as Strict (Vector2)
-import Core.Type.Functor (shiftLogical)
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector (toLazy)
@@ -126,7 +125,7 @@ checkCount context count kind = \case
         target <- Unify.fresh (Core.typeWith universe)
         Unify.unify context constructorPosition kind (foldr ((-#>) . Unsolved.typex) target wobbly)
         let inner = inside constructor wobbly context
-        body <- check inner (shiftLogical target) body
+        body <- check inner (Type.Substitute.shift target) body
         let synonym = do
               body <- solve inner body
               pure $ Solved.Synonym (length parameters) (Core.simplify body)
@@ -165,7 +164,7 @@ inside constructor parameters Context {termEnvironment, localEnvironment, typeEn
     wobbly Unsolved.TypePattern {name, typex} =
       LocalBinding.Wobbly
         { label = Label.LocalBinding {name},
-          wobbly = shiftLogical typex
+          wobbly = Type.Substitute.shift typex
         }
 
 check ::
@@ -176,7 +175,7 @@ check ::
 check context@Context {localEnvironment} kind = \case
   Semantic.Variable {startPosition, variable} -> case localEnvironment Local.Table.! variable of
     LocalBinding.Rigid {rigid}
-      | rigid <- logicalType rigid -> do
+      | rigid <- Type.Substitute.logical rigid -> do
           Unify.unify context startPosition kind rigid
           pure $ Variable {startPosition, variable}
     LocalBinding.Wobbly {wobbly} -> do

@@ -7,13 +7,13 @@
 module Semantic.Check.Instanciate.Entry where
 
 import Control.Monad.ST (ST)
-import Core.Substitute (substituteType)
 import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Entry (Entry, EntryF (..))
 import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Instanciation (InstanciationF (..))
 import qualified Core.Tree.Forall as Forall (mono)
 import Core.Tree.Type (TypeF (Constructor))
+import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Vector.Strict as Strict
 import Error (unsupportedFeaturePolymorphicComponents)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
@@ -42,26 +42,26 @@ instanciate :: Position -> Strict.Vector (Unify.Type s scope) -> Entry (Local ':
 instanciate position fresh Entry {entry = scheme@ForallOver {parameters, constraints, result}, levity}
   | null parameters,
     Value {} <- constraints,
-    entry <- substituteType types (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result) =
+    entry <- Type.Substitute.substitute types (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result) =
       EntryInstance
         { position,
           entry,
-          scheme = Forall.mono (substituteType types levity) entry,
+          scheme = Forall.mono (Type.Substitute.substitute types levity) entry,
           quantified = False,
-          levity = substituteType types levity
+          levity = Type.Substitute.substitute types levity
         }
   | otherwise =
       EntryInstance
         { position,
           entry = unsupportedFeaturePolymorphicComponents position,
-          scheme = substituteType types scheme,
+          scheme = Type.Substitute.substitute types scheme,
           quantified = True,
           -- What requires something is a function of the evidence for it.
           -- That function is what is held, and not something that is yet to
           -- be worked out to be it, so that it can be given the evidence
           -- wherever it is taken out.
           levity = case constraints of
-            Value {} -> substituteType types levity
+            Value {} -> Type.Substitute.substitute types levity
             Constraints {} -> Constructor Type2.Strict
         }
   where

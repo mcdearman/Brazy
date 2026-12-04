@@ -8,7 +8,6 @@ import Control.Monad.ST (ST)
 import Core.Tree.Type ((-#>))
 import qualified Core.Tree.Type as Core
 import qualified Core.Tree.Type as Type
-import Core.Type.Functor (shiftLogical)
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.RightHandSide as RightHandSide
 import qualified Semantic.Check.Temporary.Pattern as Pattern
@@ -17,6 +16,7 @@ import Semantic.Stage (Check, Resolve)
 import qualified Semantic.Tree.Function as Semantic (Function (..))
 import qualified Semantic.Tree.Function as Solved
 import qualified Semantic.Unify as Unify
+import qualified Core.Type.Substitute as Type.Substitute
 
 check ::
   Context s scope ->
@@ -34,7 +34,7 @@ check context typex = \case
     result <- Unify.fresh Core.typex
     Unify.unify context functionPosition typex (argument -#> result)
     patternx <- Pattern.check context Type.lazy argument patternx
-    function <- check (Pattern.augment patternx context) (shiftLogical result) function
+    function <- check (Pattern.augment patternx context) (Type.Substitute.shift result) function
     Pattern.sealed context patternx [argument, result]
     pure $ do
       patternx <- Pattern.solve context patternx

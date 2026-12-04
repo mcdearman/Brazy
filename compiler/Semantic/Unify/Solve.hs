@@ -15,7 +15,7 @@ import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Instanciation (InstanciationF (..))
 import Core.Tree.Type (TypeF)
 import qualified Core.Tree.Type as Type (TypeF (..))
-import qualified Core.Type.Functor as Core
+import qualified Core.Type.Substitute as Type.Substitute
 import Data.Kind (Constraint)
 import qualified Data.Kind as Kind
 import Data.STRef (readSTRef)
@@ -85,7 +85,7 @@ instance SolveType TypeF where
                     Type.Solved typex -> Shift0.map category <$> solve context position typex
                     _ -> error "a type that was defaulted is not worked out"
                 else Solve $ unsupportedFeatureConstraintedTypeDefaulting position
-          | otherwise -> Solve $ defaultFrom position (Core.mapLogical category kind)
+          | otherwise -> Solve $ defaultFrom position (Type.Substitute.shiftWith category kind)
         -- There is no type to say for it, and none is needed: nothing is
         -- done with types once they are checked. Any type will do.
         Type.Skolem {} -> pure $ Type.Constructor (Type2.Tuple 0)
