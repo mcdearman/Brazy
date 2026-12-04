@@ -1,22 +1,22 @@
 {-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- What is known of a field selector where it is used, once checking is
--- done, for Core: the levity of the field, when it is in the same place in
--- every constructor, or else, for each constructor, where the field is in
--- it, if it has it. While checking, it is the one in
+-- done, for Core: that it is of a newtype; or the levity of the field, when
+-- it is in the same place in every constructor; or else, for each
+-- constructor, how many things it holds and where the field is in it, if it
+-- has it. While checking, it is the one in
 -- "Semantic.Check.Temporary.SelectorInfo".
 module Semantic.Tree.Info.Selector where
 
 import qualified Core.Tree.Type as Simple
-import qualified Data.Strict.Maybe as Strict (Maybe)
 import qualified Data.Vector.Strict as Strict (Vector)
-import Semantic.Tree.Info.Constructor (ConstructorInfo)
 import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 
 data SelectorInfo scope
-  = Uniform
+  = Newtype
+  | Uniform
       { levity :: !(Simple.Type scope)
       }
   | Disjoint
@@ -29,9 +29,13 @@ instance Scope.Show SelectorInfo where
 
 data Select scope
   = Select
-  { selectIndex :: !(Strict.Maybe Int),
-    constructorInfo :: !(ConstructorInfo scope)
-  }
+      { entryCount :: !Int,
+        specificLevity :: !(Simple.Type scope),
+        selection :: !Int
+      }
+  | Bottom
+      { entryCount :: !Int
+      }
   deriving (Show)
 
 instance Shift0.Functor SelectorInfo where
@@ -39,6 +43,7 @@ instance Shift0.Functor SelectorInfo where
 
 instance Shift.Functor SelectorInfo where
   map category = \case
+    Newtype -> Newtype
     Uniform {levity} -> Uniform {levity = Shift.map category levity}
     Disjoint {select} -> Disjoint {select = Shift.map category <$> select}
 
@@ -46,8 +51,11 @@ instance Shift0.Functor Select where
   map = Shift.mapDefault
 
 instance Shift.Functor Select where
-  map category Select {selectIndex, constructorInfo} =
-    Select
-      { selectIndex,
-        constructorInfo = Shift.map category constructorInfo
-      }
+  map category = \case
+    Select {entryCount, specificLevity, selection} ->
+      Select
+        { entryCount,
+          specificLevity = Shift.map category specificLevity,
+          selection
+        }
+    Bottom {entryCount} -> Bottom {entryCount}
