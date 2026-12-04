@@ -34,6 +34,7 @@
 module Core.Eta (expand, standing) where
 
 import Core.Arity (Arity (..), aliasing)
+import Core.Tree.Constraints (ConstraintsF (Value))
 import qualified Core.Arity as Arity (measure)
 import Core.Tree.Declaration (Declaration (..))
 import Core.Tree.Declarations (Declarations (..))
@@ -104,7 +105,8 @@ left known Declaration {definition = TypeLambdaOver {result}} = under result
     under :: Expression scope -> Int
     under = \case
       Lambda {body} -> under body
-      Newtype {argument} -> under argument
+      Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} -> under result
+      Unwrap {expression} -> under expression
       Join {statements} -> flow statements
       expression -> wanting known expression
     flow :: Flow.Statements scope -> Int
@@ -124,7 +126,8 @@ standing Declaration {definition = TypeLambdaOver {result}} = under result
     under :: Expression scope -> Maybe (Int, Int)
     under = \case
       Lambda {body} -> under body
-      Newtype {argument} -> under argument
+      Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} -> under result
+      Unwrap {expression} -> under expression
       Join {statements} -> flow statements
       expression -> heading expression
     flow :: Flow.Statements scope -> Maybe (Int, Int)
@@ -152,7 +155,9 @@ declaration known original@Declaration {name, definition = TypeLambdaOver {param
     under :: Expression scope -> Expression scope
     under = \case
       Lambda {body} -> Lambda {body = under body}
-      Newtype {constructor, argument, direction} -> Newtype {constructor, argument = under argument, direction}
+      Wrap {newtypex, wrapped = wrapped@TypeLambdaOver {constraints = Value {}, result}} ->
+        Wrap {newtypex, wrapped = wrapped {result = under result}}
+      Unwrap {newtypex, expression, instanciation} -> Unwrap {newtypex, expression = under expression, instanciation}
       Join {statements} -> Join {statements = flow statements}
       expression -> wrap (wanting known expression) expression
     flow :: Flow.Statements scope -> Flow.Statements scope

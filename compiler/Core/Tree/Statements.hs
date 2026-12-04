@@ -382,7 +382,7 @@ replace bounded patternx check thenx = case bounded of
                 Expression.monoVariable
                   (if lazy then Type.lazy else shift levity)
                   (Term.Pattern bound)
-           in TypeLambda.mono Type.lazy $ Expression.join_ $ bind patternx check Done {done},
+           in TypeLambda.monoLazy $ Expression.join_ $ bind patternx check Done {done},
         body =
           replace
             (shift <$> bounded)
@@ -420,7 +420,9 @@ finish constructor constructorInfo check thenx =
     Semantic.Newtype -> Substitute.map category $ Shift.map precategory thenx
       where
         precategory = Shift.FinishNewtype Shift.:. Shift.FinishPattern
-        replacement = shift $ Expression.newtype_ constructor check Expression.Destruct
+        replacement = shift $ Expression.unwrap newtypex check
+          where
+            Constructor.Index {typeIndex = newtypex} = constructor
         category = SubstituteLet Shift.Id replacement
     Semantic.ConstructorInfo {entries} ->
       Bind

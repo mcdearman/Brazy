@@ -50,7 +50,8 @@ measure TypeLambdaOver {constraints, result} =
     depth :: Expression scope' -> Int
     depth = \case
       Lambda {body} -> 1 + depth body
-      Newtype {argument} -> depth argument
+      Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} -> depth result
+      Unwrap {expression} -> depth expression
       Join {statements} -> flow statements
       _ -> 0
     flow :: Flow.Statements scope' -> Int

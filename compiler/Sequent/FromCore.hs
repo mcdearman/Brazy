@@ -670,7 +670,11 @@ lambda context body = do
 object :: Context s scope -> Expression scope -> ST s Producer
 object context = \case
   Core.Lambda {body} -> lambda context body
-  Core.Newtype {argument} -> object context argument
+  -- A newtype is what it wraps.
+  Core.Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} ->
+    object (Context.evidenceBindings Vector.empty context) result
+  Core.Wrap {wrapped} -> declaration context wrapped
+  Core.Unwrap {expression, instanciation = _ ::<> Instanciation.Mono {}} -> object context expression
   -- A definition with nothing before its @=@ comes from the check as the
   -- one way out of a match that matches nothing, inside the definitions of
   -- a @where@ that has none. What it is is what is inside. A function
@@ -704,7 +708,9 @@ delayed context = \case
           pure $ Constructor constructorIndex arguments
   Core.Character {character} -> pure $ Literal $ Int $ fromIntegral $ ord character
   Core.Integer {integer} -> pure $ Literal $ Integer integer
-  Core.Newtype {argument} -> delayed context argument
+  Core.Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} ->
+    delayed (Context.evidenceBindings Vector.empty context) result
+  Core.Unwrap {expression, instanciation = _ ::<> Instanciation.Mono {}} -> delayed context expression
   expression -> object context expression
   where
     lazy = \case
@@ -798,7 +804,13 @@ evaluate context expression consumer = case expression of
         pure $ Cut argument (MuTilde (byNeed name) body)
   Core.Join {statements} ->
     named context consumer $ \consumer -> attempt context statements consumer Abort
-  Core.Newtype {argument} -> evaluate context argument consumer
+  Core.Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} ->
+    evaluate (Context.evidenceBindings Vector.empty context) result consumer
+  Core.Wrap {wrapped} -> do
+    producer <- declaration context wrapped
+    pure $ Cut producer consumer
+  Core.Unwrap {expression, instanciation = _ ::<> Instanciation.Mono {}} -> evaluate context expression consumer
+  Core.Unwrap {} -> error "a newtype that holds something with a forall"
   Core.Dictionary {evidence} -> generateEvidence context evidence $ \dictionary ->
     pure $ Cut dictionary consumer
   Core.Helper {helperName} -> pure $ Cut (Global (Runtime.helperGlobal (unpack helperName))) (Force consumer)

@@ -124,10 +124,14 @@ data Expression scope
   | Join
       { statements :: !(Statements scope)
       }
-  | Newtype
-      { constructor :: !(Constructor.Index scope),
-        argument :: !(Expression scope),
-        direction :: !Direction
+  | Wrap
+      { newtypex :: !(Type2.Index scope),
+        wrapped :: !(TypeLambda scope)
+      }
+  | Unwrap
+      { newtypex :: !(Type2.Index scope),
+        expression :: !(Expression scope),
+        instanciation :: !(Instanciation scope)
       }
   | -- | Evidence as a value, for a constructor to hold.
     Dictionary
@@ -158,9 +162,6 @@ data Expression scope
     Generalized
       { definition :: !(TypeLambda scope)
       }
-  deriving (Show)
-
-data Direction = Construct | Destruct
   deriving (Show)
 
 instance Scope.Show Expression where
@@ -241,11 +242,16 @@ instance Substitute.Functor Expression where
       Join
         { statements = Substitute.map category statements
         }
-    Newtype {constructor, argument, direction} ->
-      Newtype
-        { constructor = Shift.map (Substitute.general category) constructor,
-          argument = Substitute.map category argument,
-          direction
+    Wrap {newtypex, wrapped} ->
+      Wrap
+        { newtypex = Shift.map (Substitute.general category) newtypex,
+          wrapped = Substitute.map category wrapped
+        }
+    Unwrap {newtypex, expression, instanciation} ->
+      Unwrap
+        { newtypex = Shift.map (Substitute.general category) newtypex,
+          expression = Substitute.map category expression,
+          instanciation = Substitute.map category instanciation
         }
     Dictionary {evidence} ->
       Dictionary
@@ -288,8 +294,13 @@ character_ character = Character {character}
 join_ :: Statements scope -> Expression scope
 join_ statements = Join {statements}
 
-newtype_ :: Constructor.Index scope -> Expression scope -> Direction -> Expression scope
-newtype_ constructor argument direction = Newtype {constructor, argument, direction}
+unwrap :: Type2.Index scope -> Expression scope -> Expression scope
+unwrap newtypex expression =
+  Unwrap
+    { newtypex,
+      expression,
+      instanciation = Instanciation.monoStrict
+    }
 
 nil :: Expression scope
 nil =
@@ -304,8 +315,8 @@ cons head tail =
     { constructor = Constructor.cons,
       arguments =
         Strict.Vector.fromList
-          [ TypeLambda.mono Type.lazy head,
-            TypeLambda.mono Type.lazy tail
+          [ TypeLambda.monoLazy head,
+            TypeLambda.monoLazy tail
           ]
     }
 
@@ -498,8 +509,8 @@ float_ float evidence =
           { constructor = Constructor.makeRatio,
             arguments =
               Strict.Vector.fromList
-                [ TypeLambda.mono Type.strict Integer {integer = numerator float},
-                  TypeLambda.mono Type.strict Integer {integer = denominator float}
+                [ TypeLambda.monoStrict Integer {integer = numerator float},
+                  TypeLambda.monoStrict Integer {integer = denominator float}
                 ]
           }
     }
@@ -799,11 +810,10 @@ simplifyConstructorExact constructor Semantic.ConstructorInfo.Holding {entries, 
   where
     dictionary evidence = Dictionary {evidence}
     argument EntryInfo {levity} field = TypeLambda.mono levity field
-simplifyConstructorExact constructor Semantic.ConstructorInfo.Newtype arguments =
-  Newtype
-    { constructor,
-      argument = Strict.Vector.head arguments,
-      direction = Construct
+simplifyConstructorExact Constructor.Index {typeIndex} Semantic.ConstructorInfo.Newtype arguments =
+  Wrap
+    { newtypex = typeIndex,
+      wrapped = TypeLambda.monoStrict $ Strict.Vector.head arguments
     }
 
 simplifySelector ::
@@ -812,10 +822,10 @@ simplifySelector ::
   Expression scope ->
   Expression scope
 simplifySelector Selector.Index {typeIndex} Semantic.Selector.Newtype argument =
-  Newtype
-    { constructor = Constructor.Index {typeIndex, constructorIndex = 0},
-      argument,
-      direction = Destruct
+  Unwrap
+    { newtypex = typeIndex,
+      expression = argument,
+      instanciation = Instanciation.monoStrict
     }
 simplifySelector selector Semantic.Uniform {levity} argument =
   Selector
@@ -872,11 +882,10 @@ instance Simplify Semantic.Expression where
         permissive
       } -> case updateInfo of
         Semantic.Update.Newtype ->
-          Newtype
-            { constructor = Constructor.Index {typeIndex = updateType, constructorIndex = 0},
-              argument = case Strict.Vector.last updates of
-                Semantic.Field {field} -> simplify field,
-              direction = Construct
+          Wrap
+            { newtypex = updateType,
+              wrapped = case Strict.Vector.last updates of
+                Semantic.Field {field} -> TypeLambda.monoStrict $ simplify field
             }
         Semantic.Updates {updates = updateInfo} ->
           Call
@@ -931,7 +940,7 @@ instance Simplify Semantic.Expression where
           arguments = Strict.Vector.map argument elements
         }
       where
-        argument element = TypeLambda.mono Type.lazy (simplify element)
+        argument element = TypeLambda.monoLazy (simplify element)
     Semantic.List {items} ->
       foldr (cons . simplify) nil items
     Semantic.Comprehension {statements} -> comprehension statements
@@ -1050,8 +1059,8 @@ instance Simplify Semantic.Expression where
           { constructor = Constructor.cons,
             arguments =
               Strict.Vector.fromList
-                [ TypeLambda.mono Type.lazy head,
-                  TypeLambda.mono Type.lazy tail
+                [ TypeLambda.monoLazy head,
+                  TypeLambda.monoLazy tail
                 ]
           }
       nil =
@@ -1060,4 +1069,4 @@ instance Simplify Semantic.Expression where
             arguments = Strict.Vector.empty
           }
 
-{-# UnorderedRecords Variable, Constructor, Selector, Method, Integer, Let, Call, Newtype #-}
+{-# UnorderedRecords Variable, Constructor, Selector, Method, Integer, Let, Call, Wrap, Unwrap #-}
