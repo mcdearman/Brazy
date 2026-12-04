@@ -20,7 +20,7 @@
 --
 -- Whatever goes by what is counted here has to get to the functions the
 -- same way: see "Core.Eta".
-module Core.Arity (Arity (..), measure, alias) where
+module Core.Arity (Arity (..), measure, alias, aliasing) where
 
 import Core.Tree.Constraints (ConstraintsF (..))
 import {-# SOURCE #-} qualified Core.Tree.Declarations as Declarations (none)
@@ -57,8 +57,15 @@ measure TypeLambdaOver {constraints, result} =
     flow = \case
       Flow.Done {done} -> depth done
       Flow.Let {declarations, letBody} | Declarations.none declarations -> flow letBody
-      Flow.LetOne {declaration, body} | alias declaration -> flow body
+      Flow.LetOne {declaration, body} | aliasing declaration -> flow body
       _ -> 0
+
+-- |
+-- Whether a definition with no constraints is only a name: see 'alias'.
+aliasing :: TypeLambda scope -> Bool
+aliasing = \case
+  TypeLambdaOver {constraints = Value {}, result} -> alias result
+  _ -> False
 
 -- |
 -- Whether an expression is only a name, so that a name for it is a name

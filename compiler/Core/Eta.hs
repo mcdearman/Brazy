@@ -33,7 +33,7 @@
 -- that are another definition at the top of a module given arguments.
 module Core.Eta (expand, standing) where
 
-import Core.Arity (Arity (..), alias)
+import Core.Arity (Arity (..), aliasing)
 import qualified Core.Arity as Arity (measure)
 import Core.Tree.Declaration (Declaration (..))
 import Core.Tree.Declarations (Declarations (..))
@@ -111,7 +111,7 @@ left known Declaration {definition = TypeLambdaOver {result}} = under result
     flow = \case
       Flow.Done {done} -> under done
       Flow.Let {declarations, letBody} | Declarations.none declarations -> flow letBody
-      Flow.LetOne {declaration, body} | alias declaration -> flow body
+      Flow.LetOne {declaration, body} | aliasing declaration -> flow body
       _ -> 0
 
 -- |
@@ -131,7 +131,7 @@ standing Declaration {definition = TypeLambdaOver {result}} = under result
     flow = \case
       Flow.Done {done} -> under done
       Flow.Let {declarations, letBody} | Declarations.none declarations -> flow letBody
-      Flow.LetOne {declaration, body} | alias declaration -> flow body
+      Flow.LetOne {declaration, body} | aliasing declaration -> flow body
       _ -> Nothing
     heading :: Expression scope -> Maybe (Int, Int)
     heading = \case
@@ -160,8 +160,8 @@ declaration known original@Declaration {name, definition = TypeLambdaOver {param
       Flow.Done {done} -> Flow.Done {done = under done}
       Flow.Let {declarations, letBody}
         | Declarations.none declarations -> Flow.Let {declarations, letBody = flow letBody}
-      Flow.LetOne {levity, declaration = named, body}
-        | alias named -> Flow.LetOne {levity, declaration = named, body = flow body}
+      Flow.LetOne {declaration = named, body}
+        | aliasing named -> Flow.LetOne {declaration = named, body = flow body}
       other -> other
     wrap :: Int -> Expression scope -> Expression scope
     wrap count expression

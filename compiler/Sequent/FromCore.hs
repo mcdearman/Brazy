@@ -927,10 +927,15 @@ data Head s where
 peel :: Context s scope -> Statements scope -> Maybe (Head s)
 peel context = \case
   Statements.LetOne
-    { declaration = Core.Variable {variable = index, instanciation = Instanciation.Mono {}},
+    { declaration =
+        TypeLambdaOver
+          { constraints = Value {},
+            result = Core.Variable {variable = index, instanciation = Instanciation.Mono {}}
+          },
       body
     }
-      | (Variable name, _) <- variable context index -> peel (singleBinding name context) body
+      | (Variable name, _) <- variable (Context.evidenceBindings Vector.empty context) index ->
+          peel (singleBinding name context) body
   Statements.Bind
     { constructor = constructor@Constructor.Index {constructorIndex},
       entryCount,
@@ -981,8 +986,11 @@ attemptOne context statements success failure = case statements of
     (context, bindings) <- generateDeclarations context declarations
     body <- attempt context letBody success failure
     pure $ letRec bindings body
-  Statements.LetOne {declaration = value, body} -> do
-    value <- delayed context value
+  Statements.LetOne {declaration = named, body} -> do
+    value <- case named of
+      TypeLambdaOver {constraints = Value {}, result} ->
+        delayed (Context.evidenceBindings Vector.empty context) result
+      _ -> declaration context named
     case value of
       -- Another name for a variable is the variable.
       Variable name -> attempt (singleBinding name context) body success failure
@@ -991,7 +999,7 @@ attemptOne context statements success failure = case statements of
         body <- attempt (singleBinding name context) body success failure
         pure $ Cut value (MuTilde (byNeed name) body)
   -- A name for what something is evaluated to, which it is first.
-  Statements.LetStrict {declaration = value, body} -> do
+  Statements.LetStrict {forced = value, body} -> do
     name <- fresh context
     body <- attempt (strictBinding name context) body success failure
     evaluate context value (MuTilde (byValue name) body)
