@@ -644,7 +644,7 @@ instance Monadic 'Semantic.Statements.Do where
               done = Statements.Done {done = (Shift.map (Shift.Over Shift) result)}
           abort = Statements.Done {done = failx (shift evidence) (shift afterType)}
           statements
-            | fail = Statements.Branch check abort
+            | fail = check <> abort
             | otherwise = check
           lambda = Lambda {body = Join {statements}}
           monadEvidence
@@ -670,7 +670,7 @@ instance Monadic 'Semantic.Statements.Comprehension where
               done = Statements.Done {done = (Shift.map (Shift.Over Shift) result)}
           abort = Statements.Done {done = nil}
           statements
-            | fail = Statements.Branch check abort
+            | fail = check <> abort
             | otherwise = check
           lambda = Lambda {body = Join {statements}}
        in bind evidence effectType afterType action lambda

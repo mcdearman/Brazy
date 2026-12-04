@@ -481,7 +481,7 @@ instance Simplify Semantic.Body where
     Semantic.Body {body} ->
       Done {done = Expression.simplify body}
     Semantic.Guards {guards} ->
-      foldr1 Branch (simplify <$> guards)
+      foldr1 (<>) (simplify <$> guards)
 
 call :: Statements scope -> Expression scope -> Statements scope
 call statements argument = case statements of

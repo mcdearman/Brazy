@@ -830,7 +830,10 @@ defaultFrom position kind = case kind of
       Skolem {} -> unsupportedFeatureConstraintedTypeDefaulting position
   Type universe -> defaultUniverse position universe
   Levity -> pure $ Constructor Type2.Lazy
-  _ -> unsupportedFeatureConstraintedTypeDefaulting position
+  -- A variable of another kind, such as a promoted one, that nothing asks
+  -- anything of: what a definition is given at a type that is used nowhere.
+  -- Nothing is done with types once they are checked, so any type will do.
+  _ -> pure $ Constructor (Type2.Tuple 0)
 defaultUniverse position universe = case universe of
   Logical (Shift logical) -> defaultUniverse position (Logical logical)
   Logical (Box reference) ->

@@ -201,7 +201,7 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
       | TypeBinding {classInstances} <- typeEnvironment Type.Table.! classx,
         Just instancex <- Map.lookup index classInstances = do
           scheme <- TypeBinding.prerequisites instancex
-          (Header.Instance {Header.types, Header.equated = fixed}, instanciation) <- instanciate context position (Type.Substitute.logical scheme)
+          (Header.Instance {types, equated = fixed}, instanciation) <- instanciate context position (Type.Substitute.logical scheme)
           sequence_ $ zipWith (unify context position) (toList types) arguments
           -- What the instance requires its type to be given, it is given.
           for_ fixed $ \(index, typex) -> unify context position (types Strict.Vector.! index) typex
@@ -212,7 +212,7 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
       | TypeBinding {dataInstances} <- typeEnvironment Type.Table.! index,
         Just instancex <- Map.lookup classx dataInstances = do
           scheme <- TypeBinding.prerequisites instancex
-          (Header.Instance {Header.types, Header.equated = fixed}, instanciation) <- instanciate context position (Type.Substitute.logical scheme)
+          (Header.Instance {types, equated = fixed}, instanciation) <- instanciate context position (Type.Substitute.logical scheme)
           sequence_ $ zipWith (unify context position) (toList types) arguments
           -- What the instance requires its type to be given, it is given.
           for_ fixed $ \(index, typex) -> unify context position (types Strict.Vector.! index) typex
@@ -228,7 +228,7 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
     plainly context classx typex arguments = case typex of
       Constructor typex -> do
         instanciation <- Builtin.constrain quit doneSingle doneCall constrain classx typex arguments
-        pure $ Evidence.Variable (Evidence.Direct classx typex) instanciation
+        pure Evidence.Variable {variable = Evidence.Direct classx typex, instanciation}
       _ -> quit
       where
         doneSingle = Strict.Vector.fromList arguments Instanciation.::<> Mono {levity = Type.lazy}
