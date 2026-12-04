@@ -43,7 +43,7 @@ import qualified Semantic.Check.Go.Declarations as Declarations
 import qualified Semantic.Check.Go.Definition4 as Definition4
 import qualified Semantic.Check.Go.Do as Do
 import qualified Semantic.Check.Go.Lambda as Lambda
-import qualified Semantic.Check.Go.RightHandSide as RightHandSide
+import qualified Semantic.Check.Go.Body as Body
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.Simple.Data as Simple.Data
 import Semantic.Check.Scheme (instanciate)
@@ -305,7 +305,7 @@ check context typex Semantic.If {condition, thenx, elsex} = do
     elsex <- elsex
     pure Solved.If {condition, thenx, elsex}
 check context typex Semantic.MultiwayIf {branches} = do
-  branches <- traverse (RightHandSide.check context typex) branches
+  branches <- traverse (Body.check context typex) branches
   pure $ do
     branches <- sequence branches
     pure Solved.MultiwayIf {branches}

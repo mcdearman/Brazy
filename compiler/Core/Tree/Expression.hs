@@ -936,12 +936,7 @@ instance Simplify Semantic.Expression where
               }
        in Definition.desugar Definition {definition}
     Semantic.MultiwayIf {branches} ->
-      Join
-        { statements =
-            foldr1
-              (<>)
-              (RightHandSide.desugar . RightHandSide.simplify <$> branches)
-        }
+      Join {statements = foldr1 (<>) (Statements.simplify <$> branches)}
     Semantic.Character {character} ->
       Character {character}
     Semantic.String {string} ->
