@@ -1551,28 +1551,38 @@ kept, and eval and apply:
       more blocks than without it. Copies would need as many rounds as the
       functions they are made of
 
-Where it stands against GHC with `-O1`, on 2026-10-29, each workload made
-big enough to be timed (in `~/perf2` of the machine it was measured on).
-Seconds, the best of three, and how many times GHC's; the output of each is
-the same as GHC's. `binarytrees` is against GHC without `-fcse` and
-`-ffull-laziness` too, which take the repeated work out of it; Hazy now
-has the first (see above):
+Where it stands against GHC with `-O1`, on 2026-12-04, after upstream's
+refactors were merged (PR #139, which makes the same blocks in each), each
+workload made big enough to be timed (in `~/perf2` of the machine it was
+measured on). Seconds, the best of three, and how many times GHC's; the
+output of each is the same as GHC's. `binarytrees` is against GHC without
+`-fcse` and `-ffull-laziness`, which take the repeated work out of it;
+with them GHC takes 0.03:
 
-| Workload | Brazy | GHC | Times | What most of it is |
-| - | - | - | - | - |
-| `map`, a million insertions | 0.53 | 0.95 | 0.6 | |
-| `folds` | 0.25 | 0.17 | 1.5 | |
-| `fuse` | 0.71 | 0.31 | 2.3 | |
-| `strings` | 2.58 | 1.03 | 2.5 | |
-| `binarytrees` | 0.63 | 0.18 | 3.5 | blocks made and given back |
-| `collatz` up to a million | 1.19 | 0.29 | 4.1 | |
-| `wordfreq` | 0.83 | 0.20 | 4.1 | |
-| `set` | 0.27 | 0.06 | 4.5 | `balance`, and 12 times the memory |
-| `primes` | 0.09 | 0.01 | 9 | `listFoldr` not fused away |
-| `spectral` | 0.89 | 0.04 | 22 | a block for each `Double`; `zipWith` |
-| `nbody` | 1.18 | 0.04 | 30 | a block for each `Double`, and a pair for each sum |
-| `queens` | 0.80 | 0.02 | 40 | 146 million blocks: `zip`, `and` and ranges not fused |
-| `integer` | 0.00 | 0.00 | | was 0.13, before `integer_show` |
+| Workload | Brazy | GHC | Times | Was, on 2026-10-29 | What most of it is |
+| - | - | - | - | - | - |
+| `map`, a million insertions | 0.50 | 1.08 | 0.5 | 0.6 | |
+| `folds` | 0.20 | 0.16 | 1.2 | 1.5 | |
+| `collatz` up to a million | 0.42 | 0.30 | 1.4 | 4.1 | |
+| `fuse` | 0.43 | 0.28 | 1.5 | 2.3 | |
+| `strings` | 2.00 | 0.94 | 2.1 | 2.5 | |
+| `binarytrees` | 0.41 | 0.18 | 2.3 | 3.5 | blocks made and given back |
+| `primes` | 0.03 | 0.01 | 3 | 9 | |
+| `set` | 0.18 | 0.06 | 3.0 | 4.5 | |
+| `wordfreq` | 0.69 | 0.19 | 3.6 | 4.1 | |
+| `spectral` | 0.21 | 0.04 | 5.2 | 22 | a block for each `Double` |
+| `queens` | 0.19 | 0.02 | 9.5 | 40 | 51 million blocks; `safe` is not copied for the instances of `Int` |
+| `nbody` | 0.53 | 0.04 | 13 | 30 | a block for each `Double`, and a pair for each sum |
+| `integer` | 0.00 | 0.00 | | | |
+
+Within twice GHC's time: `map`, `folds`, `collatz` and `fuse`, with
+`strings` just over. Farthest: `nbody`, `queens` and `spectral`.
+
+The compiler checking itself takes 12.9 seconds when GHC built it and 75
+when it built itself, 5.8 times as long; on 2026-10-17 it was 6.4 and 34.3,
+5.4 times. Both take twice what they did for a compiler a fifth longer, the
+same before upstream's refactors were merged as after; why is not looked
+into yet.
 
 Giving blocks back (`Heap::give`, `take_apart`) is a tenth to a quarter
 of the time in all but `integer` and `set`. A `Double` is a block of its
