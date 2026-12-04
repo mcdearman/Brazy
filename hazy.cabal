@@ -195,11 +195,11 @@ executable hazy
     Semantic.Check.Go.TypeDeclaration
     Semantic.Check.Go.TypeDeclarationExtra
     Semantic.Check.Go.TypeDefinition2
-    Semantic.Check.Info.Constructor
-    Semantic.Check.Info.Entry
-    Semantic.Check.Info.Method
-    Semantic.Check.Info.Selector
-    Semantic.Check.Info.Update
+    Semantic.Tree.Info.Constructor
+    Semantic.Tree.Info.Entry
+    Semantic.Tree.Info.Method
+    Semantic.Tree.Info.Selector
+    Semantic.Tree.Info.Update
     Semantic.Check.Binding.Local
     Semantic.Check.Mask
     Semantic.Check.Simple.Constructor

@@ -2,13 +2,13 @@
 -- |
 -- What is known of a record update, while checking: what is known of each
 -- constructor is still being worked out. Solving it gives the one in
--- "Semantic.Check.Info.Update".
+-- "Semantic.Tree.Info.Update".
 module Semantic.Check.Temporary.UpdateInfo where
 
 import qualified Data.Strict.Maybe as Strict (Maybe)
 import qualified Data.Vector.Strict as Strict (Vector)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
-import qualified Semantic.Check.Info.Update as Solved
+import qualified Semantic.Tree.Info.Update as Solved
 import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Unify as Unify

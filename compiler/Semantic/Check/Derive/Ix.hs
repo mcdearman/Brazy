@@ -26,7 +26,7 @@ import qualified Data.Map as Map
 import Core.Temporary.RightHandSide (RightHandSide (..))
 import qualified Core.Tree.Class as Class
 import Core.Tree.Data (Data)
-import Semantic.Check.Info.Entry (EntryInfo (..))
+import Semantic.Tree.Info.Entry (EntryInfo (..))
 import Core.Tree.Evidence (Evidence, EvidenceF (Variable, instanciation, variable))
 import Core.Tree.Expression (Expression)
 import qualified Core.Tree.Expression as Expression
@@ -43,7 +43,7 @@ import Semantic.Check.Context (Context)
 import Semantic.Check.Instanciate.Data (DataInstance (..))
 import qualified Semantic.Check.Derive.Enum as Enum
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
-import Semantic.Check.Info.Constructor (ConstructorInfo (..))
+import Semantic.Tree.Info.Constructor (ConstructorInfo (..))
 import Semantic.Check.Simple.Data (instanciateApart)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Check.Temporary.Pattern as Apart (within)

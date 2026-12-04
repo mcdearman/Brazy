@@ -10,13 +10,13 @@ import Core.Tree.Expression (Direction (..), lambdaVariable)
 import qualified Core.Tree.Expression as Expression
 import qualified Core.Tree.Statements as Statements
 import qualified Core.Tree.Type as Simple (TypeF (Variable))
-import Semantic.Check.Info.Entry (EntryInfo (..))
+import Semantic.Tree.Info.Entry (EntryInfo (..))
 import qualified Core.Tree.Type as Type
 import qualified Core.Tree.TypeLambda as TypeLambda
 import Data.Foldable (toList)
 import qualified Data.Vector.Strict as Strict.Vector
 import Semantic.Check.Context (Context)
-import Semantic.Check.Info.Constructor (ConstructorInfo (..))
+import Semantic.Tree.Info.Constructor (ConstructorInfo (..))
 import Semantic.Check.Instanciate.Constructor (ConstructorInstance (..))
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Instanciate.Data (DataInstance (..))

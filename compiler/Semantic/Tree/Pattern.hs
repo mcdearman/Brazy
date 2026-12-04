@@ -14,7 +14,7 @@ import Data.Map (Map)
 import qualified Data.Map as Map
 import qualified Data.Strict.Vector1 as Strict (Vector1)
 import qualified Data.Vector.Strict as Strict (Vector)
-import Semantic.Check.Info.Constructor (ConstructorInfo)
+import Semantic.Tree.Info.Constructor (ConstructorInfo)
 import qualified Semantic.Index.Constructor as Constructor (Index (..))
 import Semantic.Scope (Environment)
 import qualified Semantic.Shift as Shift

@@ -5,11 +5,11 @@
 -- a newtype's, or the evidence it holds for what it requires of its types.
 -- The checked tree carries it at each use. While checking, it is the one in
 -- "Semantic.Check.Temporary.ConstructorInfo".
-module Semantic.Check.Info.Constructor where
+module Semantic.Tree.Info.Constructor where
 
 import Core.Tree.Evidence (Evidence)
 import qualified Data.Vector.Strict as Strict
-import Semantic.Check.Info.Entry (EntryInfo)
+import Semantic.Tree.Info.Entry (EntryInfo)
 import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0

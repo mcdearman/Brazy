@@ -4,11 +4,11 @@
 -- each constructor of the type, what is known of it and, for each thing it
 -- holds, which selector that is, if any. While checking, it is the one in
 -- "Semantic.Check.Temporary.UpdateInfo".
-module Semantic.Check.Info.Update where
+module Semantic.Tree.Info.Update where
 
 import qualified Data.Strict.Maybe as Strict (Maybe)
 import qualified Data.Vector.Strict as Strict (Vector)
-import Semantic.Check.Info.Constructor (ConstructorInfo)
+import Semantic.Tree.Info.Constructor (ConstructorInfo)
 import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0

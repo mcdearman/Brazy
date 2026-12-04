@@ -52,7 +52,7 @@ import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Context (Context)
 import Semantic.Check.Instanciate.Data (DataInstance (..))
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
-import Semantic.Check.Info.Constructor (ConstructorInfo)
+import Semantic.Tree.Info.Constructor (ConstructorInfo)
 import Semantic.Check.Simple.Data (instanciateApart)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Check.Temporary.Pattern as Apart (within)

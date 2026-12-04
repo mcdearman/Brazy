@@ -2,13 +2,13 @@
 -- |
 -- What is known of a field selector where it is used, while checking: its
 -- levities are types still being worked out. Solving it gives the one in
--- "Semantic.Check.Info.Selector".
+-- "Semantic.Tree.Info.Selector".
 module Semantic.Check.Temporary.SelectorInfo where
 
 import qualified Data.Strict.Maybe as Strict (Maybe)
 import qualified Data.Vector.Strict as Strict (Vector)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
-import qualified Semantic.Check.Info.Selector as Solved
+import qualified Semantic.Tree.Info.Selector as Solved
 import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Unify as Unify (Solve, Type, solve)

@@ -24,10 +24,10 @@ import Data.Text.Lazy (toStrict)
 import Data.Text.Lazy.Builder (Builder, fromString, fromText, toLazyText)
 import qualified Data.Vector.Strict as Strict.Vector
 import Semantic.Check.Context (Context)
-import Semantic.Check.Info.Constructor (ConstructorInfo (..))
-import qualified Semantic.Check.Info.Constructor as Semantic
+import Semantic.Tree.Info.Constructor (ConstructorInfo (..))
+import qualified Semantic.Tree.Info.Constructor as Semantic
 import Semantic.Check.Instanciate.Constructor (ConstructorInstance (..))
-import Semantic.Check.Info.Entry (EntryInfo (..))
+import Semantic.Tree.Info.Entry (EntryInfo (..))
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Instanciate.Data (DataInstance (..))
 import Semantic.Check.Instanciate.Entry (entry)

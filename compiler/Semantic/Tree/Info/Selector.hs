@@ -5,12 +5,12 @@
 -- every constructor, or else, for each constructor, where the field is in
 -- it, if it has it. While checking, it is the one in
 -- "Semantic.Check.Temporary.SelectorInfo".
-module Semantic.Check.Info.Selector where
+module Semantic.Tree.Info.Selector where
 
 import qualified Core.Tree.Type as Simple
 import qualified Data.Strict.Maybe as Strict (Maybe)
 import qualified Data.Vector.Strict as Strict (Vector)
-import Semantic.Check.Info.Constructor (ConstructorInfo)
+import Semantic.Tree.Info.Constructor (ConstructorInfo)
 import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
