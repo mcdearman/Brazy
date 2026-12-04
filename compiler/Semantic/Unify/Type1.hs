@@ -18,7 +18,7 @@ import Data.Foldable (toList, traverse_)
 import qualified Data.Map as Map
 import Data.STRef (newSTRef, readSTRef, writeSTRef)
 import Data.Traversable (for)
-import qualified Data.Vector as Vector
+import qualified Data.Vector.Strict as Strict.Vector
 import Semantic.Check.Context (Context (..))
 import qualified Semantic.Check.Context as Context
 import qualified Semantic.Check.Binding.Local as Local (Constraint (..), Equality (..), LocalBinding (..))
@@ -203,12 +203,12 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
           Instance.Prerequisites {required = dependencies, equated = fixed} <- TypeBinding.prerequisites instancex
           -- What the instance requires its type to be given, it is given.
           for_ fixed $ \(index, typex) -> case drop index arguments of
-            argument : _ -> unify context position argument (substituteType (Vector.fromList arguments) typex)
+            argument : _ -> unify context position argument (substituteType (Strict.Vector.fromList arguments) typex)
             [] -> pure ()
           case dependencies of
             Constraints dependencies -> do
               arguments <- for dependencies $ \constraint@Simple.Constraint.Constraint {classx} ->
-                let argument = substituteType (Vector.fromList arguments) (Simple.argument constraint)
+                let argument = substituteType (Strict.Vector.fromList arguments) (Simple.argument constraint)
                  in constrain context position classx argument
               pure Evidence.Variable {variable, instanciation = Instanciation arguments}
             Value {levity} ->
@@ -221,12 +221,12 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
           Instance.Prerequisites {required = dependencies, equated = fixed} <- TypeBinding.prerequisites instancex
           -- What the instance requires its type to be given, it is given.
           for_ fixed $ \(index, typex) -> case drop index arguments of
-            argument : _ -> unify context position argument (substituteType (Vector.fromList arguments) typex)
+            argument : _ -> unify context position argument (substituteType (Strict.Vector.fromList arguments) typex)
             [] -> pure ()
           case dependencies of
             Constraints dependencies -> do
               arguments <- for dependencies $ \constraint@Simple.Constraint.Constraint {classx} ->
-                let argument = substituteType (Vector.fromList arguments) (Simple.argument constraint)
+                let argument = substituteType (Strict.Vector.fromList arguments) (Simple.argument constraint)
                  in constrain context position classx argument
               pure Evidence.Variable {variable, instanciation = Instanciation arguments}
             Value {levity} ->

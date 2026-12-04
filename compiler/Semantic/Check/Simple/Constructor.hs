@@ -75,16 +75,16 @@ instanciate use position brand fresh Constructor {name, syntax, entries, shape} 
           name,
           syntax,
           entries = EntryInstance.instanciate position own <$> entries,
-          result = substituteType (Strict.Vector.toLazy own) <$> arguments,
+          result = substituteType own <$> arguments,
           indexed = True,
           refined = Strict.Vector.fromList (isNothing <$> places),
           hidden = [typex | (index, typex) <- zip [0 ..] (toList own), not (open index)],
           asked =
-            [ (Type2.unlocal classx, substituteType (Strict.Vector.toLazy own) subject)
+            [ (Type2.unlocal classx, substituteType own subject)
             | Asked {classx, subject} <- toList asked
             ],
           equated =
-            [ (substituteType (Strict.Vector.toLazy own) left, substituteType (Strict.Vector.toLazy own) right)
+            [ (substituteType own left, substituteType own right)
             | (left, right) <- toList equated
             ]
         }

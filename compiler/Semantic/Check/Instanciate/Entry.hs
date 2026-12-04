@@ -15,7 +15,6 @@ import Core.Tree.Instanciation (InstanciationF (..))
 import qualified Core.Tree.Forall as Forall (mono)
 import Core.Tree.Type (TypeF (Constructor))
 import qualified Data.Vector.Strict as Strict
-import qualified Data.Vector.Strict as Strict.Vector
 import Error (unsupportedFeaturePolymorphicComponents)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import qualified Semantic.Check.Mask as Mask
@@ -66,7 +65,7 @@ instanciate position fresh Entry {entry = scheme@ForallOver {parameters, constra
             Constraints {} -> Constructor Type2.Strict
         }
   where
-    types = Strict.Vector.toLazy fresh
+    types = fresh
 
 -- |
 -- The type of what is held, where it is taken out with nothing said of what

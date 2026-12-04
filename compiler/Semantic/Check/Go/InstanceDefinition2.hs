@@ -43,7 +43,6 @@ import qualified Data.Map as Map
 import Data.STRef (modifySTRef, newSTRef, readSTRef)
 import Data.Functor.Identity (Identity (..))
 import Data.Traversable (for)
-import qualified Data.Vector as Vector
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
@@ -213,7 +212,7 @@ requirements Context {typeEnvironment} derived self datax
                 within
                   ((asked, head) : visiting)
                   asked
-                  (substituteType (Vector.fromList arguments) <$> held datax)
+                  (substituteType (Strict.Vector.fromList arguments) <$> held datax)
               _ -> do
                 Core.Constraints.Prerequisites {required} <- prerequisites
                 case required of
@@ -223,7 +222,7 @@ requirements Context {typeEnvironment} derived self datax
                       simplify
                         visiting
                         next
-                        (substituteType (Vector.fromList arguments) (Core.Constraint.argument constraint))
+                        (substituteType (Strict.Vector.fromList arguments) (Core.Constraint.argument constraint))
         | otherwise -> do
             -- An instance that is built in says what it requires by asking
             -- for it.
@@ -489,8 +488,8 @@ checkMethod Method {context, position, base, self, extra} source index scheme Ge
             constraints,
             result = defaults Strict.Vector.! index
           }
-    let typeReplacements = Substitute.Types $ Vector.singleton base
-        evidenceReplacements = Substitute.Evidences $ Vector.singleton self
+    let typeReplacements = Substitute.Types $ Strict.Vector.singleton base
+        evidenceReplacements = Substitute.Evidences $ Strict.Vector.singleton self
         category = Substitute Shift.Shift typeReplacements evidenceReplacements
     pure $ Generated $ Solved $ Substitute.map category defaultx
 
@@ -566,7 +565,7 @@ checkBody position key Solve {solve} reflection information lookup members =
         -}
         methods <-
           pure $
-            let replacements = Substitute.Types $ Vector.singleton base
+            let replacements = Substitute.Types $ Strict.Vector.singleton base
                 category = Substitute.Over $ Substitute Shift.Shift replacements Singleton
                 substitute Core.ForallOver {parameters, constraints, result} =
                   Core.ForallOver

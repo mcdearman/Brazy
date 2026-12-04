@@ -23,7 +23,7 @@ import qualified Core.Tree.Type as Type
 import Data.Foldable (toList)
 import Data.Functor.Identity (Identity (..))
 import Data.Text (Text)
-import qualified Data.Vector as Vector
+import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
 import Error (unsupportedForeignType)
 import qualified Semantic.Index.Type2 as Type2
@@ -68,8 +68,8 @@ callThrough definition = callWith unwrap
       TypeF Void (Local ':+ (Local ':+ scope)) ->
       TypeF Void (Local ':+ scope)
     held arguments result =
-      substituteType (Vector.fromList arguments) $
-        Shift.map (Shift.Over Shift.Shift) (substituteType Vector.empty result)
+      substituteType (Strict.Vector.fromList arguments) $
+        Shift.map (Shift.Over Shift.Shift) (substituteType Strict.Vector.empty result)
 
 -- A type may have variables, as the type an address is of; but what is
 -- required of them would be given to the function, which C does not take.
