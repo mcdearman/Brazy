@@ -19,6 +19,7 @@ import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
 import Semantic.Check.Temporary.SelectorInfo (Select (..), SelectorInfo (..))
+import qualified Semantic.Check.Temporary.SelectorInfo as SelectorInfo
 import Semantic.Check.Temporary.UpdateInfo (UpdateInfo (..))
 import qualified Semantic.Check.Temporary.UpdateInfo as UpdateInfo
 import qualified Semantic.Index.Constructor as Constructor (Index (..))
@@ -88,7 +89,7 @@ selectorInfo :: DataInstance s scope -> Int -> SelectorInfo s scope
 -- A constructor holds its fields and then the evidence for what it
 -- requires, so that is how many things it holds.
 selectorInfo DataInstance {position, constructors, selectors} index = case brand of
-  Brand.Newtype -> Newtype
+  Brand.Newtype -> SelectorInfo.Newtype
   Brand.Boxed -> case selector of
     Selector {first, index, uniform = Selector.Uniform} -> Uniform {position, levity}
       where
@@ -105,26 +106,36 @@ selectorInfo DataInstance {position, constructors, selectors} index = case brand
             constructor@ConstructorInstance {entries} -> case entries Strict.Vector.! select of
               EntryInstance {levity} ->
                 Select
-                  { entryCount = held constructor,
+                  { entryCount = length (holding constructor),
                     specificLevity = levity,
                     selection = select
                   }
-          Strict.Nothing -> Bottom {entryCount = held (constructors Strict.Vector.! index)}
+          Strict.Nothing -> Bottom {entryCount = length (holding (constructors Strict.Vector.! index))}
   where
     selector@Selector {first} = selectors Strict.Vector.! index
     ConstructorInstance {brand} = constructors Strict.Vector.! first
-    held ConstructorInstance {entries, asked} = length entries + length asked
+
+-- |
+-- The levity of each thing a value of a constructor holds: its fields, and
+-- then the evidence for what it requires, which is held lazily.
+holding :: ConstructorInstance s scope -> Strict.Vector (Unify.Type s scope)
+holding constructor@ConstructorInstance {asked} =
+  ConstructorInstance.levities constructor <> Strict.Vector.fromList [Core.constructor Type2.Lazy | _ <- asked]
 
 updateInfo :: DataInstance s scope -> UpdateInfo s scope
-updateInfo DataInstance {constructors, selectors} =
-  UpdateInfo
-    { updateInfo = Strict.Vector.imap update constructors
-    }
+updateInfo DataInstance {position, constructors, selectors} = case brand of
+  Brand.Newtype -> UpdateInfo.Newtype
+  Brand.Boxed ->
+    Updates
+      { position,
+        updates = Strict.Vector.imap update constructors
+      }
   where
+    ConstructorInstance {brand} = Strict.Vector.head constructors
     update :: Int -> ConstructorInstance s scope -> UpdateInfo.Update s scope
-    update constructorIndex constructorInstance@ConstructorInstance {entries, asked} =
+    update constructorIndex constructor@ConstructorInstance {entries, asked} =
       UpdateInfo.Update
-        { constructorInfo = ConstructorInstance.info constructorInstance,
+        { levities = holding constructor,
           selectorIndexes =
             -- Where each selector's field is in this constructor, with which
             -- selector it is. A field need not be in the same place in every
