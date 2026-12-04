@@ -15,7 +15,7 @@ import Core.Tree.Data (Data)
 import Core.Tree.Evidence (Evidence, EvidenceF (Variable, instanciation, variable))
 import Core.Tree.Expression (Expression)
 import qualified Core.Tree.Expression as Expression
-import Core.Tree.Instanciation (InstanciationF (..))
+import Core.Tree.Instanciation (InstanciationF (..), StrategyF (..))
 import qualified Core.Tree.Type as Core
 import qualified Core.Tree.TypeLambda as TypeLambda
 import Data.Foldable (toList)
@@ -30,7 +30,7 @@ import Semantic.Check.Context (Context)
 import Semantic.Check.Instanciate.Data (DataInstance (..))
 import Semantic.Check.Derive.Show (printConstructor, printField)
 import Semantic.Check.Instanciate.Entry (entry)
-import Semantic.Check.Info.Constructor (ConstructorInfo)
+import Semantic.Tree.Info.Constructor (ConstructorInfo)
 import Semantic.Check.Simple.Data (instanciateApart)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Check.Temporary.Pattern as Apart (within)
@@ -145,7 +145,7 @@ chain (step : steps) held constructor info rest =
         ( Expression.Method
             { method = Method.readsPrec,
               evidence,
-              instanciation = Mono {levity = Levity.lazy},
+              instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.lazy},
               constraintCount = Class.info Read.definition
             }
             `Expression.call` Expression.int precedence
@@ -241,8 +241,8 @@ readsPrec context position typeIndex datax = do
         append left right =
           Expression.Method
             { method = Method.combine,
-              evidence = Variable {variable = Index.Evidence.Direct Type2.Semigroup Type2.List, instanciation = Mono {levity = Levity.lazy}},
-              instanciation = Mono {levity = Levity.lazy},
+              evidence = Variable {variable = Index.Evidence.Direct Type2.Semigroup Type2.List, instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.lazy}},
+              instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.lazy},
               constraintCount = Class.info Semigroup.definition
             }
             `Expression.call` left

@@ -3,7 +3,7 @@
 -- What is known of one thing a constructor holds, once checking is done:
 -- its levity. While checking, it is the one in
 -- "Semantic.Check.Temporary.EntryInfo".
-module Semantic.Check.Info.Entry where
+module Semantic.Tree.Info.Entry where
 
 import qualified Core.Substitute as Substitute
 import qualified Core.Tree.Type as Simple

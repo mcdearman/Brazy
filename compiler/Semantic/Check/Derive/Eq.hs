@@ -6,17 +6,18 @@ module Semantic.Check.Derive.Eq where
 
 import Control.Monad.ST (ST)
 import Core.Tree.Data (Data)
-import Core.Tree.Expression (Direction (..), lambdaVariable)
+import Core.Tree.Expression (lambdaVariable)
 import qualified Core.Tree.Expression as Expression
+import qualified Core.Tree.Instanciation as Instanciation
 import qualified Core.Tree.Statements as Statements
 import qualified Core.Tree.Type as Simple (TypeF (Variable))
-import Semantic.Check.Info.Entry (EntryInfo (..))
+import Semantic.Tree.Info.Entry (EntryInfo (..))
 import qualified Core.Tree.Type as Type
 import qualified Core.Tree.TypeLambda as TypeLambda
 import Data.Foldable (toList)
 import qualified Data.Vector.Strict as Strict.Vector
 import Semantic.Check.Context (Context)
-import Semantic.Check.Info.Constructor (ConstructorInfo (..))
+import Semantic.Tree.Info.Constructor (ConstructorInfo (..))
 import Semantic.Check.Instanciate.Constructor (ConstructorInstance (..))
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Instanciate.Data (DataInstance (..))
@@ -92,15 +93,15 @@ equal context position typeIndex datax = do
                 { done =
                     Expression.eq
                       (shift $ shift $ Strict.Vector.head evidence)
-                      Expression.Newtype
-                        { constructor = shift $ shift $ shift index,
-                          argument = shift $ lambdaVariable,
-                          direction = Destruct
+                      Expression.Unwrap
+                        { newtypex = shift $ shift $ shift typeIndex,
+                          expression = shift $ lambdaVariable,
+                          instanciation = Instanciation.monoStrict
                         }
-                      Expression.Newtype
-                        { constructor = shift $ shift $ shift $ index,
-                          argument = lambdaVariable,
-                          direction = Destruct
+                      Expression.Unwrap
+                        { newtypex = shift $ shift $ shift typeIndex,
+                          expression = lambdaVariable,
+                          instanciation = Instanciation.monoStrict
                         }
                 }
   definitions <- sequence $ zipWith generate [0 ..] (toList constructors)

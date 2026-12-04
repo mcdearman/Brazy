@@ -20,12 +20,12 @@
 --
 -- Whatever goes by what is counted here has to get to the functions the
 -- same way: see "Core.Eta".
-module Core.Arity (Arity (..), measure, alias) where
+module Core.Arity (Arity (..), measure, alias, aliasing) where
 
 import Core.Tree.Constraints (ConstraintsF (..))
 import {-# SOURCE #-} qualified Core.Tree.Declarations as Declarations (none)
 import Core.Tree.Expression (Expression (..))
-import Core.Tree.Instanciation (InstanciationF (Mono))
+import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono))
 import qualified Core.Tree.Statements as Flow (Statements (..))
 import Core.Tree.TypeLambda (TypeLambda, TypeLambdaOver (..))
 
@@ -50,20 +50,28 @@ measure TypeLambdaOver {constraints, result} =
     depth :: Expression scope' -> Int
     depth = \case
       Lambda {body} -> 1 + depth body
-      Newtype {argument} -> depth argument
+      Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} -> depth result
+      Unwrap {expression} -> depth expression
       Join {statements} -> flow statements
       _ -> 0
     flow :: Flow.Statements scope' -> Int
     flow = \case
       Flow.Done {done} -> depth done
       Flow.Let {declarations, letBody} | Declarations.none declarations -> flow letBody
-      Flow.LetOne {declaration, body} | alias declaration -> flow body
+      Flow.LetOne {declaration, body} | aliasing declaration -> flow body
       _ -> 0
+
+-- |
+-- Whether a definition with no constraints is only a name: see 'alias'.
+aliasing :: TypeLambda scope -> Bool
+aliasing = \case
+  TypeLambdaOver {constraints = Value {}, result} -> alias result
+  _ -> False
 
 -- |
 -- Whether an expression is only a name, so that a name for it is a name
 -- for a name.
 alias :: Expression scope -> Bool
 alias = \case
-  Variable {instanciation = Mono {}} -> True
+  Variable {instanciation = _ ::<> Mono {}} -> True
   _ -> False

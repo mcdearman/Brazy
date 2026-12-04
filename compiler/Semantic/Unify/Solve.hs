@@ -12,10 +12,10 @@ import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Evidence (EvidenceF)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Core.Tree.Forall (ForallOver (..))
-import Core.Tree.Instanciation (InstanciationF (..))
+import Core.Tree.Instanciation (InstanciationF (..), StrategyF (..))
 import Core.Tree.Type (TypeF)
 import qualified Core.Tree.Type as Type (TypeF (..))
-import qualified Core.Type.Functor as Core
+import qualified Core.Type.Substitute as Type.Substitute
 import Data.Kind (Constraint)
 import qualified Data.Kind as Kind
 import Data.STRef (readSTRef)
@@ -24,7 +24,6 @@ import Error (Position, unsupportedFeatureConstraintedTypeDefaulting)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment)
-import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import qualified Semantic.Unify.Evidence as Evidence (Box (..), Logical (..))
 import Semantic.Unify.Type (Logical, defaultFrom)
@@ -86,12 +85,12 @@ instance SolveType TypeF where
                     Type.Solved typex -> Shift0.map category <$> solve context position typex
                     _ -> error "a type that was defaulted is not worked out"
                 else Solve $ unsupportedFeatureConstraintedTypeDefaulting position
-          | otherwise -> Solve $ defaultFrom position (Core.mapLogical category kind)
+          | otherwise -> Solve $ defaultFrom position (Type.Substitute.shiftWith category kind)
         -- There is no type to say for it, and none is needed: nothing is
         -- done with types once they are checked. Any type will do.
         Type.Skolem {} -> pure $ Type.Constructor (Type2.Tuple 0)
     Type.Logical (Type.Shift logical) ->
-      solveWith (Shift.unshift context) (category Shift0.:. Shift0.Shift) position (Type.Logical logical)
+      solveWith (Shift0.unshift context) (category Shift0.:. Shift0.Shift) position (Type.Logical logical)
     Type.Variable name -> pure $ Type.Variable name
     Type.Constructor index -> pure $ Type.Constructor index
     Type.Call function argument -> do
@@ -165,7 +164,7 @@ instance SolveEvidence EvidenceF where
     -- It is only made of evidence that is worked out already.
     Evidence.Abstract {} -> error "solving evidence that is a function"
     Evidence.Logical (Evidence.Shift evidence) ->
-      solveEvidenceWith (Shift.unshift context) (category Shift0.:. Shift0.Shift) position (Evidence.Logical evidence)
+      solveEvidenceWith (Shift0.unshift context) (category Shift0.:. Shift0.Shift) position (Evidence.Logical evidence)
     Evidence.Logical (Evidence.Box reference) ->
       Solve (readSTRef reference) >>= \case
         Evidence.Solved evidence -> Shift0.map category <$> solveEvidence context position evidence
@@ -182,6 +181,12 @@ instance SolveEvidence EvidenceF where
             else Solve $ unsupportedFeatureConstraintedTypeDefaulting position
 
 instance SolveEvidence InstanciationF where
+  solveEvidenceWith context category position (parameters ::<> strategy) = do
+    parameters <- traverse (solveWith context category position) parameters
+    strategy <- solveEvidenceWith context category position strategy
+    pure $ parameters ::<> strategy
+
+instance SolveEvidence StrategyF where
   solveEvidenceWith context category position = \case
     Instanciation instanciation -> do
       instanciation <- traverse (solveEvidenceWith context category position) instanciation

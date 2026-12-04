@@ -8,14 +8,16 @@ module Semantic.Unify.Forall where
 
 import Control.Monad (zipWithM, zipWithM_)
 import Control.Monad.ST (ST)
+import qualified Core.Substitute as Substitute
 import Core.Tree.Constraint (ConstraintF (..))
 import Core.Tree.Constraints (ConstraintsF (..))
 import qualified Core.Tree.Constraints as Constraints (ConstraintsF (..))
 import Core.Tree.Forall (ForallOver (..))
-import Core.Tree.Instanciation (InstanciationF (..))
+import Core.Tree.Instanciation (InstanciationF (..), StrategyF (..))
 import Core.Tree.Type (TypeF (Logical, Variable))
-import qualified Core.Tree.Type as Type (TypeF (..), lazy, strict)
+import qualified Core.Tree.Type as Type (lazy, strict)
 import qualified Core.Tree.TypeLambda as Simple (TypeLambdaOver (..))
+import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (toList, traverse_)
 import qualified Data.Kind as Kind
 import Data.List (nub)
@@ -24,6 +26,7 @@ import Data.Maybe (catMaybes)
 import Data.STRef (STRef, readSTRef, writeSTRef)
 import Data.Traversable (for)
 import qualified Data.Vector as Vector
+import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
 import Semantic.Check.Context (Context (..), shiftDefaulting)
 import Semantic.Check.Binding.Local (shiftEquality)
@@ -35,8 +38,9 @@ import qualified Semantic.Index.Table.Local as Table.Local
 import qualified Semantic.Index.Table.Term as Table.Term
 import qualified Semantic.Index.Table.Type as Table.Type
 import qualified Semantic.Index.Type2 as Type2
-import Semantic.Scope (Environment (..))
+import Semantic.Scope (Environment (..), Singleton (..))
 import qualified Semantic.Scope as Scope
+import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import qualified Semantic.Unify.Evidence as Evidence (unify)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
@@ -59,35 +63,27 @@ import Prelude hiding (Functor, map)
 
 type Forall s scope = ForallOver TypeF (Logical s scope) scope
 
--- todo move this to Core
 substitute ::
-  Strict.Vector.Vector (Type s scope) ->
-  TypeF (Logical s scope) (Scope.Local ':+ scope) ->
-  Type s scope
-substitute replacements (Variable index) = case index of
-  Local.Local index -> replacements Strict.Vector.! index
-  Local.Shift index -> Variable index
-substitute replacements typex = case typex of
-  Type.Logical logical -> Type.Logical logical
-  Type.Constructor index -> Type.Constructor (Type2.unlocal index)
-  Type.Call function argument -> Type.Call (substitute replacements function) (substitute replacements argument)
-  Type.Function parameter result ->
-    Type.Function (substitute replacements parameter) (substitute replacements result)
-  Type.Type universe -> Type.Type (substitute replacements universe)
-  Type.Constraint -> Type.Constraint
-  Type.Small -> Type.Small
-  Type.Large -> Type.Large
-  Type.Universe -> Type.Universe
-  Type.Levity -> Type.Levity
+  (Type.Substitute.Functor typef) =>
+  Strict.Vector (TypeF logicalType scope) ->
+  typef logicalType (Scope.Local ':+ scope) ->
+  typef logicalType scope
+substitute replacements =
+  Type.Substitute.map
+    Type.Substitute.Category
+      { mapType = id,
+        category = Substitute.SubstituteLocal Shift.Id (Substitute.Types replacements) Singleton
+      }
 
 instanciate ::
+  (Type.Substitute.Functor typef) =>
   Context s scope ->
   Position ->
-  Forall s scope ->
-  ST s (Type s scope, Instanciation s scope)
+  ForallOver typef (Logical s scope) scope ->
+  ST s (typef (Logical s scope) scope, Instanciation s scope)
 instanciate context position ForallOver {parameters, constraints, result} = do
   fresh <- traverse fresh parameters
-  instanciation <- case constraints of
+  strategy <- case constraints of
     Constraints constraints -> do
       evidence <- for constraints $ \Constraint {classx, head, arguments} -> do
         head <- pure $ fresh Strict.Vector.! head
@@ -97,7 +93,7 @@ instanciate context position ForallOver {parameters, constraints, result} = do
     Value {levity} -> do
       mark context position Known levity
       pure Mono {levity}
-  pure $ (substitute fresh result, instanciation)
+  pure $ (substitute fresh result, fresh ::<> strategy)
 
 newtype Generalize typex s scopes = Generalize
   { runGeneralize ::
@@ -166,7 +162,7 @@ generalizeBody position context requiring varying (Generalize run) = do
     Evidence.unify inner position evidence $
       Evidence.Variable
         { variable = Index.Evidence.assumed index,
-          instanciation = Mono {levity = Type.strict}
+          instanciation = Strict.Vector.empty ::<> Mono {levity = Type.strict}
         }
     arguments <- traverse (zonk Zonker Shift0.Id) arguments
     pure Constraint {classx = Type2.unlocal classx, head, arguments = Strict.Vector.fromList arguments}

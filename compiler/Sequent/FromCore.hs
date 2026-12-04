@@ -23,12 +23,13 @@ import Core.Tree.EvidenceSet (EvidenceSet (..))
 import Core.Tree.Expression (Expression)
 import qualified Core.Tree.Expression as Core (Expression (..))
 import Core.Tree.Instance (Instance (..))
-import Core.Tree.Instanciation (Instanciation, InstanciationF (Instanciation))
+import Core.Tree.Instanciation (Instanciation, InstanciationF ((::<>)), StrategyF (Instanciation))
 import qualified Core.Tree.Instanciation as Instanciation
 import Core.Tree.MethodConcrete (MethodConcrete (..))
 import qualified Core.Tree.Module as Core (Module (..))
 import Core.Tree.Statements (Statements)
 import qualified Core.Tree.Statements as Statements (Statements (..))
+import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.TypeLambda (TypeLambda, TypeLambdaOver (..))
 import Data.Char (ord)
 import Data.Foldable (toList)
@@ -424,7 +425,7 @@ moduleDefinitions
     where
       -- An instance, and its methods as definitions of their own if it
       -- needs nothing.
-      instanceDefinitions global instancex@Instance {prerequisites, members} = case prerequisites of
+      instanceDefinitions global instancex@Instance {prerequisites = ForallOver {constraints}, members} = case constraints of
         Value {} ->
           (global, runST (globalInstance pre (Just global) instancex)) : do
             (index, method) <- zip [0 ..] (toList members)
@@ -506,9 +507,9 @@ named context consumer continue = case consumer of
 -- |
 -- Use a variable or call a function of evidence.
 implicit :: Context s scope -> Bool -> Producer -> Instanciation scope -> Consumer -> ST s Statement
-implicit _ False producer Instanciation.Mono {} consumer = pure $ Cut producer (Force consumer)
-implicit _ True producer Instanciation.Mono {} consumer = pure $ Cut producer consumer
-implicit context _ producer (Instanciation arguments) consumer =
+implicit _ False producer (_ ::<> Instanciation.Mono {}) consumer = pure $ Cut producer (Force consumer)
+implicit _ True producer (_ ::<> Instanciation.Mono {}) consumer = pure $ Cut producer consumer
+implicit context _ producer (_ ::<> Instanciation arguments) consumer =
   generateEvidences context (toList arguments) $ \arguments ->
     pure $ Cut producer (Apply arguments consumer)
 
@@ -551,7 +552,7 @@ instanceOf context = \case
 knownMethod :: Context s scope -> Evidence scope -> Int -> Maybe Producer
 knownMethod context dictionary index = case dictionary of
   Evidence.Variable {variable = Direct _ (Tuple _)} -> Nothing
-  Evidence.Variable {variable = variable@Direct {}, instanciation = Instanciation.Mono {}}
+  Evidence.Variable {variable = variable@Direct {}, instanciation = _ ::<> Instanciation.Mono {}}
     | (Global global, _) <- instanceOf context variable -> Just (Global (Runtime.member global index))
   _ -> Nothing
 
@@ -565,7 +566,7 @@ number = \case
     { function =
         Core.Method
           { method = Method.Index {typeIndex = Type2.Num, methodIndex},
-            evidence = Evidence.Variable {variable = Direct Type2.Num target, instanciation = Instanciation.Mono {}}
+            evidence = Evidence.Variable {variable = Direct Type2.Num target, instanciation = _ ::<> Instanciation.Mono {}}
           },
       argument = Core.Integer {integer}
     }
@@ -581,7 +582,7 @@ number = \case
     { function =
         Core.Method
           { method = Method.Index {typeIndex = Type2.Fractional, methodIndex},
-            evidence = Evidence.Variable {variable = Direct Type2.Fractional target, instanciation = Instanciation.Mono {}}
+            evidence = Evidence.Variable {variable = Direct Type2.Fractional target, instanciation = _ ::<> Instanciation.Mono {}}
           },
       argument = Core.Constructor {arguments}
     }
@@ -605,7 +606,7 @@ generateEvidence ::
   ST s Statement
 generateEvidence context = \case
   Evidence.Variable {variable = Direct classx (Tuple number), instanciation}
-    | Just global <- Runtime.tuple classx number -> \continue -> case instanciation of
+    | Just global <- Runtime.tuple classx number -> \continue -> case Instanciation.strategy instanciation of
         Instanciation arguments ->
           generateEvidences context (toList arguments) $ \arguments -> do
             name <- fresh context
@@ -614,7 +615,7 @@ generateEvidence context = \case
         Instanciation.Mono {} -> error "bad tuple instance"
   Evidence.Variable {variable, instanciation} -> \continue -> do
     let (producer, strict) = instanceOf context variable
-    case instanciation of
+    case Instanciation.strategy instanciation of
       Instanciation.Mono {}
         | strict -> continue producer
         | otherwise -> do
@@ -669,7 +670,11 @@ lambda context body = do
 object :: Context s scope -> Expression scope -> ST s Producer
 object context = \case
   Core.Lambda {body} -> lambda context body
-  Core.Newtype {argument} -> object context argument
+  -- A newtype is what it wraps.
+  Core.Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} ->
+    object (Context.evidenceBindings Vector.empty context) result
+  Core.Wrap {wrapped} -> declaration context wrapped
+  Core.Unwrap {expression, instanciation = _ ::<> Instanciation.Mono {}} -> object context expression
   -- A definition with nothing before its @=@ comes from the check as the
   -- one way out of a match that matches nothing, inside the definitions of
   -- a @where@ that has none. What it is is what is inside. A function
@@ -692,7 +697,7 @@ object context = \case
 delayed :: Context s scope -> Expression scope -> ST s Producer
 delayed context = \case
   expression | Just literal <- number expression -> pure (Literal literal)
-  Core.Variable {variable = index, instanciation = Instanciation.Mono {}} ->
+  Core.Variable {variable = index, instanciation = _ ::<> Instanciation.Mono {}} ->
     pure $ fst $ variable context index
   Core.Constructor
     { constructor = Constructor.Index {constructorIndex},
@@ -703,7 +708,9 @@ delayed context = \case
           pure $ Constructor constructorIndex arguments
   Core.Character {character} -> pure $ Literal $ Int $ fromIntegral $ ord character
   Core.Integer {integer} -> pure $ Literal $ Integer integer
-  Core.Newtype {argument} -> delayed context argument
+  Core.Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} ->
+    delayed (Context.evidenceBindings Vector.empty context) result
+  Core.Unwrap {expression, instanciation = _ ::<> Instanciation.Mono {}} -> delayed context expression
   expression -> object context expression
   where
     lazy = \case
@@ -724,7 +731,7 @@ evaluate context expression consumer = case expression of
           implicit context False method instanciation consumer
   Core.Variable {variable = index, instanciation} -> do
     let (producer, strict) = variable context index
-    case instanciation of
+    case Instanciation.strategy instanciation of
       -- What a newtype wrapped is evaluated to the function of evidence
       -- that it is.
       Instanciation arguments
@@ -747,7 +754,7 @@ evaluate context expression consumer = case expression of
       instanciation
     } -> do
       name <- fresh context
-      let field = case instanciation of
+      let field = case Instanciation.strategy instanciation of
             Instanciation.Mono {levity}
               | Info.strict levity -> consumer
             _ -> Force consumer
@@ -797,7 +804,13 @@ evaluate context expression consumer = case expression of
         pure $ Cut argument (MuTilde (byNeed name) body)
   Core.Join {statements} ->
     named context consumer $ \consumer -> attempt context statements consumer Abort
-  Core.Newtype {argument} -> evaluate context argument consumer
+  Core.Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} ->
+    evaluate (Context.evidenceBindings Vector.empty context) result consumer
+  Core.Wrap {wrapped} -> do
+    producer <- declaration context wrapped
+    pure $ Cut producer consumer
+  Core.Unwrap {expression, instanciation = _ ::<> Instanciation.Mono {}} -> evaluate context expression consumer
+  Core.Unwrap {} -> error "a newtype that holds something with a forall"
   Core.Dictionary {evidence} -> generateEvidence context evidence $ \dictionary ->
     pure $ Cut dictionary consumer
   Core.Helper {helperName} -> pure $ Cut (Global (Runtime.helperGlobal (unpack helperName))) (Force consumer)
@@ -927,14 +940,19 @@ data Head s where
 peel :: Context s scope -> Statements scope -> Maybe (Head s)
 peel context = \case
   Statements.LetOne
-    { declaration = Core.Variable {variable = index, instanciation = Instanciation.Mono {}},
+    { declaration =
+        TypeLambdaOver
+          { constraints = Value {},
+            result = Core.Variable {variable = index, instanciation = _ ::<> Instanciation.Mono {}}
+          },
       body
     }
-      | (Variable name, _) <- variable context index -> peel (singleBinding name context) body
+      | (Variable name, _) <- variable (Context.evidenceBindings Vector.empty context) index ->
+          peel (singleBinding name context) body
   Statements.Bind
     { constructor = constructor@Constructor.Index {constructorIndex},
       entryCount,
-      check = Core.Variable {variable = index, instanciation = Instanciation.Mono {}},
+      check = Core.Variable {variable = index, instanciation = _ ::<> Instanciation.Mono {}},
       thenx
     }
       | (Variable name, strict) <- variable context index ->
@@ -981,8 +999,11 @@ attemptOne context statements success failure = case statements of
     (context, bindings) <- generateDeclarations context declarations
     body <- attempt context letBody success failure
     pure $ letRec bindings body
-  Statements.LetOne {declaration = value, body} -> do
-    value <- delayed context value
+  Statements.LetOne {declaration = named, body} -> do
+    value <- case named of
+      TypeLambdaOver {constraints = Value {}, result} ->
+        delayed (Context.evidenceBindings Vector.empty context) result
+      _ -> declaration context named
     case value of
       -- Another name for a variable is the variable.
       Variable name -> attempt (singleBinding name context) body success failure
@@ -991,7 +1012,7 @@ attemptOne context statements success failure = case statements of
         body <- attempt (singleBinding name context) body success failure
         pure $ Cut value (MuTilde (byNeed name) body)
   -- A name for what something is evaluated to, which it is first.
-  Statements.LetStrict {declaration = value, body} -> do
+  Statements.LetStrict {forced = value, body} -> do
     name <- fresh context
     body <- attempt (strictBinding name context) body success failure
     evaluate context value (MuTilde (byValue name) body)
@@ -1051,8 +1072,8 @@ generateDeclarations context Declarations {terms, classInstances, dataInstances}
 -- An instance: a constructed value of the evidence for its superclasses and
 -- then its methods. It is a thunk, or a function of what it requires.
 generateInstance :: Context s scope -> Maybe Global.Global -> Instance scope -> ST s Producer
-generateInstance context lifted Instance {evidence = EvidenceSet supers, prerequisites, members} = do
-  let count = case prerequisites of
+generateInstance context lifted Instance {evidence = EvidenceSet supers, prerequisites = ForallOver {constraints}, members} = do
+  let count = case constraints of
         Constraints count -> length count
         Value {} -> 0
   names <- Vector.replicateM count (fresh context)
@@ -1065,6 +1086,6 @@ generateInstance context lifted Instance {evidence = EvidenceSet supers, prerequ
       Nothing -> for (toList members) $ \Definition {definition} ->
         declaration context definition
     pure $ Cut (Constructor 0 (supers ++ members)) (Covariable result)
-  pure $ case prerequisites of
+  pure $ case constraints of
     Value {} -> Thunk result body
     Constraints {} -> Function (byValue <$> toList names) result body

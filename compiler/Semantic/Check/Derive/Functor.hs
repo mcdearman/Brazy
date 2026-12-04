@@ -37,7 +37,7 @@ import Core.Tree.Evidence (Evidence, EvidenceF (..))
 import Core.Tree.Expression (Expression)
 import qualified Core.Tree.Expression as Expression
 import Core.Tree.Forall (ForallOver (..))
-import Core.Tree.Instanciation (Instanciation, InstanciationF (..))
+import Core.Tree.Instanciation (Instanciation, InstanciationF (..), StrategyF (..))
 import Core.Tree.Statements (Statements (Bottom))
 import qualified Core.Tree.Type as Core
 import Core.Tree.TypeLambda (TypeLambdaOver (..))
@@ -52,7 +52,7 @@ import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Context (Context)
 import Semantic.Check.Instanciate.Data (DataInstance (..))
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
-import Semantic.Check.Info.Constructor (ConstructorInfo)
+import Semantic.Tree.Info.Constructor (ConstructorInfo)
 import Semantic.Check.Simple.Data (instanciateApart)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Check.Temporary.Pattern as Apart (within)
@@ -295,7 +295,7 @@ fmap context position typeIndex datax scheme = do
       Inside evidence rest ->
         Expression.Lambda $
           Expression.Lambda $
-            method Method.fmap Functor.definition (shift (shift evidence)) (Mono {levity = Levity.lazy})
+            method Method.fmap Functor.definition (shift (shift evidence)) (Strict.Vector.empty ::<> Mono {levity = Levity.lazy})
               `Expression.call` (shift (shift (mapper rest)) `Expression.call` shift Expression.lambdaVariable)
               `Expression.call` Expression.lambdaVariable
 
@@ -375,7 +375,7 @@ foldr context position typeIndex datax scheme = do
         Expression.Lambda $
           Expression.Lambda $
             Expression.Lambda $
-              method Method.foldr Foldable.definition (shift (shift (shift evidence))) (Mono {levity = Levity.lazy})
+              method Method.foldr Foldable.definition (shift (shift (shift evidence))) (Strict.Vector.empty ::<> Mono {levity = Levity.lazy})
                 `Expression.call` ( Expression.Lambda $
                                       Expression.Lambda $
                                         shift (shift (shift (shift (shift (step rest)))))
@@ -410,7 +410,7 @@ traverse context position typeIndex datax scheme = do
     applicative =
       Variable
         { variable = Index.Evidence.Index (Evidence0.Assumed 0),
-          instanciation = Mono {levity = Levity.strict}
+          instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.strict}
         }
     definition constructorx@Made {constructor, info, shapes} =
       Definition
@@ -429,14 +429,14 @@ traverse context position typeIndex datax scheme = do
         built =
           foldl
             ( \before (index, fieldShape) ->
-                method Method.ap Applicative.definition given (Mono {levity = Levity.lazy})
+                method Method.ap Applicative.definition given (Strict.Vector.empty ::<> Mono {levity = Levity.lazy})
                   `Expression.call` before
                   `Expression.call` ( shift (shift (stepper applicative fieldShape))
                                         `Expression.call` shift (Expression.patternVariable Levity.lazy)
                                         `Expression.call` Expression.patternVariableAt' Levity.lazy index
                                     )
             )
-            ( method Method.pure Applicative.definition given (Mono {levity = Levity.lazy})
+            ( method Method.pure Applicative.definition given (Strict.Vector.empty ::<> Mono {levity = Levity.lazy})
                 `Expression.call` Expression.simplifyConstructor (shift (shift constructor)) (shift (shift info)) 0 Nil
             )
             (zip [0 ..] shapes)
@@ -446,7 +446,7 @@ traverse context position typeIndex datax scheme = do
       Fixed ->
         Expression.Lambda $
           Expression.Lambda $
-            method Method.pure Applicative.definition (shift (shift given)) (Mono {levity = Levity.lazy})
+            method Method.pure Applicative.definition (shift (shift given)) (Strict.Vector.empty ::<> Mono {levity = Levity.lazy})
               `Expression.call` Expression.lambdaVariable
       Whole ->
         Expression.Lambda $
@@ -459,6 +459,6 @@ traverse context position typeIndex datax scheme = do
               Method.traverse
               Traversable.definition
               (shift (shift evidence))
-              (Instanciation (Strict.Vector.singleton (shift (shift given))))
+              (Strict.Vector.empty ::<> Instanciation (Strict.Vector.singleton (shift (shift given))))
               `Expression.call` (shift (shift (stepper given rest)) `Expression.call` shift Expression.lambdaVariable)
               `Expression.call` Expression.lambdaVariable

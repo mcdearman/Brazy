@@ -7,123 +7,129 @@
 module Core.Substitute where
 
 import {-# SOURCE #-} Core.Tree.Evidence (EvidenceF)
+import {-# SOURCE #-} Core.Tree.Expression (Expression)
 import {-# SOURCE #-} Core.Tree.Type (TypeF)
 import qualified Data.Map as Map
-import Data.Vector (Vector)
-import qualified Data.Vector as Vector
+import qualified Data.Strict.Maybe as Strict (Maybe (..))
+import qualified Data.Vector.Strict as Strict (Vector)
+import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
-import qualified Semantic.Index.Constructor as Constructor
-import qualified Semantic.Index.Method as Method
-import qualified Semantic.Index.Selector as Selector
+import qualified Semantic.Index.Evidence0 as Evidence0
+import qualified Semantic.Index.Local as Local
 import qualified Semantic.Index.Term as Term
 import qualified Semantic.Index.Type2 as Type2
-import Semantic.Scope (Environment (..), Local, Singleton (Singleton))
+import Semantic.Scope (Environment (..), Local, SimpleDeclaration, Singleton (Singleton))
 import Semantic.Shift (shift)
 import qualified Semantic.Shift as Shift
-import qualified Semantic.Shift0 as Shift0
 import Prelude hiding (Functor, map)
 
-newtype Types logical scope = Types (Vector (TypeF logical scope))
+newtype Types logical scope = Types (Strict.Vector (TypeF logical scope))
 
 newtype Evidences logicalEvidence logicalType scope
-  = Evidences (Vector (EvidenceF logicalEvidence logicalType scope))
+  = Evidences (Strict.Vector (EvidenceF logicalEvidence logicalType scope))
 
-data Category types evidences scope1 scope2 where
-  Lift :: Shift.Category scope1 scope2 -> Category types evidences scope1 scope2
+data Category term types evidences scope1 scope2 where
+  Lift :: !(Shift.Category scope1 scope2) -> Category term types evidences scope1 scope2
   Over ::
-    Category types evidences scopes scopes' ->
-    Category types evidences (scope1 ':+ scopes) (scope1 ':+ scopes')
+    !(Category term types evidences scopes scopes') ->
+    Category term types evidences (scope1 ':+ scopes) (scope1 ':+ scopes')
   -- |
-  -- Replace rigid evidence with new evidence. Note that rigid evidence cannot
-  -- have an instanciation because quantified constraints are not supported.
-  Substitute ::
-    Shift.Category scope scope' ->
-    types scope' ->
-    evidences scope' ->
-    Category types evidences (Local ':+ scope) scope'
+  -- Replace rigid evidence with new evidence. Note that the instanciation must
+  -- be strict for the evidence being replaced.
+  SubstituteLocal ::
+    !(Shift.Category scope scope') ->
+    !(types scope') ->
+    !(evidences scope') ->
+    Category term types evidences (Local ':+ scope) scope'
+  -- |
+  -- Replace a variable with an expression. The expression with be instanicated
+  -- with whatever arguments the variable has.
+  SubstituteLet ::
+    !(Shift.Category scope scope') ->
+    !(term (Local ':+ scope')) ->
+    Category term types evidences (SimpleDeclaration ':+ scope) scope'
 
-anyType :: Category types evidence scope1 scope2 -> Category Singleton evidence scope1 scope2
+-- |
+-- 'Over', except that a shift under a binder is still a shift. The fields
+-- of a 'Category' are strict, so 'anyTerm', 'general' and their kin go
+-- through every 'Over' wherever a tree is mapped; a shift that grew one for
+-- each binder it went under made shifting a tree take as long as its size
+-- times its depth, and compiling the compiler natively took hours.
+over ::
+  Category term types evidences scopes scopes' ->
+  Category term types evidences (scope1 ':+ scopes) (scope1 ':+ scopes')
+over = \case
+  Lift category -> Lift (Shift.Over category)
+  category -> Over category
+
+anyTerm :: Category term types evidences scope1 scope2 -> Category Singleton types evidences scope1 scope2
+anyTerm = \case
+  Lift category -> Lift category
+  Over category -> Over (anyTerm category)
+  SubstituteLocal category types evidences -> SubstituteLocal category types evidences
+  SubstituteLet category _ -> SubstituteLet category Singleton
+
+anyType :: Category term types evidences scope1 scope2 -> Category term Singleton evidences scope1 scope2
 anyType = \case
   Lift category -> Lift category
   Over category -> Over (anyType category)
-  Substitute category _ evidences -> Substitute category Singleton evidences
+  SubstituteLocal category _ evidences -> SubstituteLocal category Singleton evidences
+  SubstituteLet category term -> SubstituteLet category term
 
-anyEvidence :: Category types evidences scope1 scope2 -> Category types Singleton scope1 scope2
+anyEvidence :: Category term types evidences scope1 scope2 -> Category term types Singleton scope1 scope2
 anyEvidence = \case
   Lift category -> Lift category
   Over category -> Over (anyEvidence category)
-  Substitute category types _ -> Substitute category types Singleton
+  SubstituteLocal category types _ -> SubstituteLocal category types Singleton
+  SubstituteLet category term -> SubstituteLet category term
 
-general :: Category logicalType logicalEvidence scope1 scope2 -> Shift.Category scope1 scope2
+general :: Category term types evidences scope1 scope2 -> Shift.Category scope1 scope2
 general = \case
   Lift category -> category
   Over category -> Shift.Over (general category)
-  Substitute general _ _ -> general Shift.:. Shift.Unshift (error "bad general")
+  SubstituteLocal general _ _ -> general Shift.:. Shift.Unshift (error "bad general")
+  SubstituteLet general _ -> general Shift.:. Shift.Unshift (error "bad general")
 
-class (Shift.Functor typex) => Functor typex where
-  map :: Category (Types Void) (Evidences Void Void) scope1 scope2 -> typex scope1 -> typex scope2
+lookupTerm ::
+  Category Expression types evidences scope1 scope2 ->
+  Term.Index scope1 ->
+  Strict.Maybe (Expression (Local ':+ scope2))
+lookupTerm (SubstituteLet _ term) Term.SimpleDeclaration = Strict.Just $ term
+lookupTerm (Over substitute) (Term.Shift index) =
+  Shift.map (Shift.Over Shift.Shift) <$> lookupTerm substitute index
+lookupTerm _ _ = Strict.Nothing
 
-instance Functor Type2.Index where
-  map = Shift.map . general
+lookupLocal ::
+  Category Singleton (Types logical) evidences scope1 scope2 ->
+  Local.Index scope1 ->
+  Strict.Maybe (TypeF logical scope2)
+lookupLocal (SubstituteLocal _ (Types types) _) (Local.Local index) =
+  Strict.Just $ types Strict.Vector.! index
+lookupLocal (Over substitute) (Local.Shift index) =
+  shift <$> lookupLocal substitute index
+lookupLocal _ _ = Strict.Nothing
 
-instance Functor Constructor.Index where
-  map = Shift.map . general
-
-instance Functor Selector.Index where
-  map = Shift.map . general
-
-instance Functor Method.Index where
-  map = Shift.map . general
-
-instance Functor Term.Index where
-  map = Shift.map . general
-
-class TypeFunctor typef where
-  mapType ::
-    Category (Types logical) Singleton scope1 scope2 ->
-    typef Void scope1 ->
-    typef logical scope2
-
-substituteType ::
-  (TypeFunctor typef) =>
-  Vector (TypeF logical scope2) ->
-  typef Void (Local ':+ scope2) ->
-  typef logical scope2
-substituteType substitution typex = mapType substitute typex
-  where
-    substitute = Substitute Shift.Id (Types substitution) Singleton
-
-logicalType ::
-  (TypeFunctor typef, Shift0.Functor (typef Void)) =>
-  typef Void scope2 -> typef logical scope2
-logicalType = substituteType Vector.empty . shift
-
-class EvidenceFunctor evidencef where
-  mapEvidence ::
-    Category (Types logicalType) (Evidences logicalEvidence logicalType) scope1 scope2 ->
-    evidencef Void Void scope1 ->
-    evidencef logicalEvidence logicalType scope2
-
-substituteEvidence ::
-  (EvidenceFunctor evidencef) =>
-  Vector (TypeF logicalType scope) ->
-  Vector (EvidenceF logicalEvidence logicalType scope) ->
-  evidencef Void Void (Local ':+ scope) ->
-  evidencef logicalEvidence logicalType scope
-substituteEvidence substitutionType substitutionEvidence evidence = mapEvidence substitute evidence
-  where
-    substitute = Substitute Shift.Id (Types substitutionType) (Evidences substitutionEvidence)
-
-logicalEvidence ::
-  (EvidenceFunctor evidencef, Shift0.Functor (evidencef Void Void)) =>
-  evidencef Void Void scope -> evidencef logicalEvidence logicalType scope
-logicalEvidence = substituteEvidence Vector.empty Vector.empty . shift
+lookupEvidence ::
+  Category Singleton types (Evidences logicalEvidence logicalType) scope1 scope2 ->
+  Evidence0.Index scope1 ->
+  Strict.Maybe (EvidenceF logicalEvidence logicalType scope2)
+lookupEvidence (SubstituteLocal _ _ (Evidences evidences)) (Evidence0.Assumed index) =
+  Strict.Just $ evidences Strict.Vector.! index
+lookupEvidence (Over substitute) (Evidence0.Shift index) =
+  Shift.shift <$> lookupEvidence substitute index
+lookupEvidence _ _ = Strict.Nothing
 
 mapInstances ::
-  Category (Types Void) (Evidences Void Void) scope scope' ->
+  Category term types evidences scope scope' ->
   Map.Map (Type2.Index scope) a ->
   Map.Map (Type2.Index scope') a
-mapInstances category = Map.mapKeysMonotonic (map category)
+mapInstances category = Map.mapKeysMonotonic (Shift.map $ general category)
+
+class (Shift.Functor typex) => Functor typex where
+  map ::
+    Category Expression (Types Void) (Evidences Void Void) scope1 scope2 ->
+    typex scope1 ->
+    typex scope2
 
 mapDefault :: (Functor typex) => Shift.Category scope1 scope2 -> typex scope1 -> typex scope2
 mapDefault = map . Lift

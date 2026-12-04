@@ -5,7 +5,7 @@
 -- of its parameters, which checking works out.
 module Semantic.Tree.Instance where
 
-import qualified Core.Tree.Constraints as Core
+import qualified Core.Tree.Forall as Core
 import Data.Functor.Classes (Show1, showsPrec1)
 import Data.Functor.Compose (Compose (..))
 import Data.Functor.Identity (Identity)
@@ -24,7 +24,7 @@ data Instance solve loeb layout stage scope = Instance
     -- what it requires.
     clause :: !Bool,
     definition :: !(InstanceDefinition2 solve loeb layout stage scope),
-    prerequisites :: loeb (Inferred Core.Prerequisites stage scope)
+    prerequisites :: loeb (Inferred Core.InstanceHeader stage scope)
   }
 
 instance (Show1 solve, Show1 loeb) => Show (Instance solve loeb layout stage scope) where

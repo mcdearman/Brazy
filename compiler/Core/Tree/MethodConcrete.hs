@@ -31,7 +31,7 @@ instance Shift.Functor MethodConcrete where
 instance Substitute.Functor MethodConcrete where
   map category Definition {definition} =
     Definition
-      { definition = Substitute.map (Substitute.Over category) definition
+      { definition = Substitute.map (Substitute.over category) definition
       }
 
 simplify :: Semantic.MethodConcrete origin Normal Check scope -> MethodConcrete scope

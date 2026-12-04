@@ -5,21 +5,19 @@
 -- type checker builds it with logical variables; finished evidence has none.
 module Core.Tree.Evidence (Evidence, EvidenceF (..)) where
 
-import qualified Core.Evidence.Functor as Core
-import Core.Substitute (Category (..), Evidences (..))
+import qualified Core.Evidence.Substitute as Evidence.Substitute
 import qualified Core.Substitute as Substitute
-import {-# SOURCE #-} Core.Tree.Instanciation (InstanciationF)
+import {-# SOURCE #-} Core.Tree.Instanciation (InstanciationF, StrategyF (..))
 import {-# SOURCE #-} qualified Core.Tree.Instanciation as Instanciation
 import qualified Core.Tree.Type as Type
-import qualified Data.Vector as Vector
+import qualified Data.Strict.Maybe as Strict
+import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
 import qualified Semantic.Index.Evidence as Evidence
-import qualified Semantic.Index.Evidence0 as Evidence0
 import qualified Semantic.Index.Term as Term
 import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
-import Semantic.Shift0 (shift)
 import qualified Semantic.Shift0 as Shift0
 
 type Evidence = EvidenceF Void Void
@@ -85,66 +83,38 @@ instance
   (logicalEvidence ~ Void, logicalType ~ Void) =>
   Substitute.Functor (EvidenceF logicalEvidence logicalType)
   where
-  map category = Substitute.mapEvidence category
+  map = Evidence.Substitute.mapDefault
 
-instance Substitute.EvidenceFunctor EvidenceF where
-  -- todo: Find a better way of doing this. Pattern matching on
-  -- `Type.Constructor Type2.Strict` will probably cause problems later
-  mapEvidence
-    (Substitute _ _ (Evidences replacements))
-    Variable
-      { variable = Evidence.Index (Evidence0.Assumed index),
-        instanciation = Instanciation.Mono {levity = Type.Constructor Type2.Strict}
-      } = replacements Vector.! index
-  mapEvidence
-    (Substitute.Over category)
-    Variable
-      { variable = Evidence.Index (Evidence0.Shift index),
-        instanciation = Instanciation.Mono {levity = Type.Constructor Type2.Strict}
-      } =
-      shift $
-        Substitute.mapEvidence
-          category
-          Variable
-            { variable = Evidence.Index index,
-              instanciation = Instanciation.Mono {levity = Type.Constructor Type2.Strict}
-            }
-  mapEvidence category evidence = case evidence of
+instance Evidence.Substitute.Functor EvidenceF where
+  map category = \case
+    Logical logical -> Logical (Evidence.Substitute.mapEvidence category logical)
+    Variable {variable, instanciation = parameters Instanciation.::<> strategy}
+      | Evidence.Index variable <- variable,
+        category <- Evidence.Substitute.category category,
+        Strict.Just evidence <- Substitute.lookupEvidence category variable ->
+          if
+            | Mono {levity = Type.Constructor Type2.Strict} <- strategy,
+              Strict.Vector.null parameters ->
+                evidence
+            | otherwise ->
+                error "evidence parameters must not have variables and must be strict during substitution"
     Variable {variable, instanciation} ->
       Variable
-        { variable = Shift.map general variable,
-          instanciation = Substitute.mapEvidence (Lift general) instanciation
+        { variable = Shift.map (Evidence.Substitute.general category) variable,
+          instanciation = Evidence.Substitute.map category instanciation
         }
-      where
-        general = Substitute.general category
     Super {base, index} ->
       Super
-        { base = Substitute.mapEvidence category base,
+        { base = Evidence.Substitute.map category base,
           index
         }
-    Held {term} -> Held {term = Shift.map (Substitute.general category) term}
-    Abstract {count, body} -> Abstract {count, body = Substitute.mapEvidence (Substitute.Over category) body}
+    Held {term} -> Held {term = Shift.map (Evidence.Substitute.general category) term}
+    Abstract {count, body} ->
+      Abstract {count, body = Evidence.Substitute.map (Evidence.Substitute.mapCategory Substitute.over category) body}
     Applied {function, arguments} ->
       Applied
-        { function = Substitute.mapEvidence category function,
-          arguments = Substitute.mapEvidence category <$> arguments
+        { function = Evidence.Substitute.map category function,
+          arguments = Evidence.Substitute.map category <$> arguments
         }
-
-instance Core.Functor EvidenceF where
-  map f g = \case
-    Logical logical -> Logical (f logical)
-    Variable {variable, instanciation} ->
-      Variable
-        { variable,
-          instanciation = Core.map f g instanciation
-        }
-    Super {base, index} ->
-      Super
-        { base = Core.map f g base,
-          index
-        }
-    Held {term} -> Held {term}
-    Abstract {count, body} -> Abstract {count, body = Core.map f g body}
-    Applied {function, arguments} -> Applied {function = Core.map f g function, arguments = Core.map f g <$> arguments}
 
 {-# UnorderedRecords Variable, Super, Abstract, Applied #-}

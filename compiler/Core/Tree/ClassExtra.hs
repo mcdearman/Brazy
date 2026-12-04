@@ -30,7 +30,7 @@ instance Shift.Functor ClassExtra where
 instance Substitute.Functor ClassExtra where
   map category ClassExtra {defaults} =
     ClassExtra
-      { defaults = Substitute.map (Substitute.Over (Substitute.Over category)) <$> defaults
+      { defaults = Substitute.map (Substitute.over (Substitute.over category)) <$> defaults
       }
 
 simplify ::

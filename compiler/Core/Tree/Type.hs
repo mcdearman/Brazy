@@ -6,17 +6,18 @@ module Core.Tree.Type where
 
 import Core.Substitute (Category (..))
 import qualified Core.Substitute as Substitute
-import qualified Core.Type.Functor as Core (Functor (..))
 import qualified Core.Type.Show as Core (Show (..))
-import qualified Data.Vector as Vector
+import qualified Core.Type.Substitute as Type.Substitute
+import qualified Data.Strict.Maybe as Strict
+import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
 import qualified Semantic.Index.Constructor as Constructor
-import Semantic.Index.Local (Index (Local))
+import Semantic.Index.Local (Index)
 import qualified Semantic.Index.Local as Local
 import qualified Semantic.Index.Type2 as Type2
+import Semantic.Scope (Singleton (Singleton))
 import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
-import Semantic.Shift0 (shift)
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check)
 import qualified Semantic.Tree.Type as Solved
@@ -87,7 +88,7 @@ instance Shift0.Functor (TypeF logical) where
   map = Shift.mapDefault
 
 instance Shift.Functor (TypeF logical) where
-  map category typex = case typex of
+  map category = \case
     Logical logical -> Logical logical
     Variable index -> Variable (Shift.map category index)
     Constructor index -> Constructor (Shift.map category index)
@@ -105,33 +106,22 @@ instance (Show logical) => Scope.Show (TypeF logical) where
   showsPrec = showsPrec
 
 instance (logical ~ Void) => Substitute.Functor (TypeF logical) where
-  map category = Substitute.mapType (Substitute.anyEvidence category)
+  map = Type.Substitute.mapDefault
 
-instance Substitute.TypeFunctor TypeF where
-  mapType (Substitute _ (Substitute.Types replacements) _) (Variable (Local index)) = replacements Vector.! index
-  mapType (Substitute.Over category) (Variable (Local.Shift index)) =
-    shift $ Substitute.mapType category (Variable index)
-  mapType category typex = case typex of
-    Variable index -> Variable $ Shift.map (Substitute.general category) index
-    Constructor index -> Constructor (Shift.map (Substitute.general category) index)
-    Call function argument -> Call (Substitute.mapType category function) (Substitute.mapType category argument)
+instance Type.Substitute.Functor TypeF where
+  map category = \case
+    Logical logical -> Logical (Type.Substitute.mapType category logical)
+    Variable index
+      | Strict.Just typex <- Substitute.lookupLocal (Type.Substitute.category category) index -> typex
+      | otherwise -> Variable $ Shift.map (Type.Substitute.general category) index
+    Constructor index -> Constructor (Shift.map (Type.Substitute.general category) index)
+    Call function argument ->
+      Call
+        (Type.Substitute.map category function)
+        (Type.Substitute.map category argument)
     Function parameter result ->
-      Function (Substitute.mapType category parameter) (Substitute.mapType category result)
-    Type universe -> Type (Substitute.mapType category universe)
-    Constraint -> Constraint
-    Small -> Small
-    Large -> Large
-    Universe -> Universe
-    Levity -> Levity
-
-instance Core.Functor TypeF where
-  map f = \case
-    Logical logical -> Logical (f logical)
-    Variable index -> Variable index
-    Constructor index -> Constructor index
-    Call function argument -> Call (Core.map f function) (Core.map f argument)
-    Function parameter result -> Function (Core.map f parameter) (Core.map f result)
-    Type universe -> Type (Core.map f universe)
+      Function (Type.Substitute.map category parameter) (Type.Substitute.map category result)
+    Type universe -> Type (Type.Substitute.map category universe)
     Constraint -> Constraint
     Small -> Small
     Large -> Large
@@ -205,11 +195,12 @@ simplify typex = simplifyWith typex []
 
 simplifyWith :: Solved.Type position Check scope -> [Type scope] -> Type scope
 simplifyWith Solved.Constructor {constructor, synonym} arguments = case synonym of
-  Solved.Synonym length synonym -> foldl Call (Substitute.map category synonym) kept
+  Solved.Synonym length synonym -> foldl Call (Type.Substitute.map category synonym) kept
     where
       erased = take length arguments
       kept = drop length arguments
-      category = Substitute Shift.Id (Substitute.Types $ Vector.fromList erased) (error "no evidence")
+      targets = Substitute.Types $ Strict.Vector.fromList erased
+      category = Type.Substitute.lift $ SubstituteLocal Shift.Id targets Singleton
   Solved.NoSynonym -> foldl Call (Constructor constructor) arguments
 simplifyWith Solved.Call {function, argument} arguments =
   simplifyWith function (simplify argument : arguments)

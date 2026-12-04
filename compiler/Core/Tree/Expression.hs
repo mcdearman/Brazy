@@ -28,7 +28,7 @@ import {-# SOURCE #-} Core.Tree.Declarations (Declarations)
 import {-# SOURCE #-} qualified Core.Tree.Declarations as Declarations
 import Core.Tree.Evidence (Evidence)
 import qualified Core.Tree.Evidence as Evidence
-import Core.Tree.Instanciation (Instanciation (..))
+import Core.Tree.Instanciation (Instanciation, StrategyF (..))
 import qualified Core.Tree.Instanciation as Instanciation
 import Core.Tree.Statements (Statements)
 import qualified Core.Tree.Statements as Statements
@@ -40,19 +40,12 @@ import Data.Foldable (toList)
 import qualified Data.Kind
 import Data.List.Reverse (List (..))
 import qualified Data.List.Reverse as Reverse
-import qualified Data.Map as Map
 import Data.Ratio (denominator, numerator)
 import Data.Text (Text, pack)
 import qualified Data.Strict.Maybe as Strict (Maybe (..))
 import qualified Data.Vector.Strict as Strict (Vector)
+import qualified Data.Map as Map
 import qualified Data.Vector.Strict as Strict.Vector
-import qualified Semantic.Check.Info.Constructor as Semantic (ConstructorInfo (..))
-import qualified Semantic.Check.Info.Constructor as Semantic.ConstructorInfo
-import Semantic.Check.Info.Entry (EntryInfo (..))
-import Semantic.Check.Info.Method (MethodInfo (..))
-import Semantic.Check.Info.Selector (Select (..), SelectorInfo (..))
-import Semantic.Check.Info.Update (Update (..))
-import qualified Semantic.Check.Info.Update as Semantic (UpdateInfo (..))
 import qualified Semantic.Index.Constructor as Constructor
 import qualified Semantic.Index.Evidence as Index.Evidence
 import qualified Semantic.Index.Method as Method
@@ -62,7 +55,7 @@ import qualified Semantic.Index.Type2 as Type2
 import Semantic.Layout (Normal)
 import Semantic.Scope (Environment ((:+)))
 import qualified Semantic.Scope as Scope
-import Semantic.Shift (shift)
+import Semantic.Shift (Category (Shift), shift)
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check)
@@ -72,7 +65,18 @@ import qualified Semantic.Tree.Declarations as Semantic.Declarations
 import qualified Semantic.Tree.Definition as Semantic (Definition)
 import Semantic.Tree.Expression (Explicit (Known))
 import qualified Semantic.Tree.Expression as Semantic (Expression (..), Field (..))
+import qualified Semantic.Tree.Info.Constructor as Semantic (ConstructorInfo (..))
+import qualified Semantic.Tree.Info.Constructor as Semantic.ConstructorInfo
+import Semantic.Tree.Info.Entry (EntryInfo (..))
+import Semantic.Tree.Info.Method (MethodInfo (..))
+import qualified Semantic.Tree.Info.Selector as Semantic (Select (..), SelectorInfo (Disjoint, Uniform))
+import qualified Semantic.Tree.Info.Selector as Semantic.Selector
+import Semantic.Tree.Info.Update (Update (..))
+import qualified Semantic.Tree.Info.Update as Semantic (UpdateInfo (..))
+import qualified Semantic.Tree.Info.Update as Semantic.Update
+import Semantic.Tree.Pattern (anonymize)
 import qualified Semantic.Tree.Pattern as Pattern
+import qualified Semantic.Tree.Pattern as Semantic (Pattern)
 import qualified Semantic.Tree.RightHandSide as Semantic (RightHandSide)
 import qualified Semantic.Tree.Statements as Semantic (Evidence, Statements, Syntax)
 import qualified Semantic.Tree.Statements as Semantic.Statements
@@ -120,10 +124,14 @@ data Expression scope
   | Join
       { statements :: !(Statements scope)
       }
-  | Newtype
-      { constructor :: !(Constructor.Index scope),
-        argument :: !(Expression scope),
-        direction :: !Direction
+  | Wrap
+      { newtypex :: !(Type2.Index scope),
+        wrapped :: !(TypeLambda scope)
+      }
+  | Unwrap
+      { newtypex :: !(Type2.Index scope),
+        expression :: !(Expression scope),
+        instanciation :: !(Instanciation scope)
       }
   | -- | Evidence as a value, for a constructor to hold.
     Dictionary
@@ -156,9 +164,6 @@ data Expression scope
       }
   deriving (Show)
 
-data Direction = Construct | Destruct
-  deriving (Show)
-
 instance Scope.Show Expression where
   showsPrec = showsPrec
 
@@ -173,25 +178,40 @@ instance Substitute.Functor Expression where
     Helper {helperName} -> Helper {helperName}
     Foreign {foreignCall} -> Foreign {foreignCall}
     ForeignExport {foreignCall, exported} -> ForeignExport {foreignCall, exported = Substitute.map category exported}
+    Variable {variable, instanciation = parameters Instanciation.::<> strategy}
+      | parameters <- Substitute.map category <$> parameters,
+        strategy <- Substitute.map category strategy,
+        Strict.Just term <- Substitute.lookupTerm category variable ->
+          let instanciation = case strategy of
+                Mono {levity = Type.Constructor Type2.Strict} -> Strict.Vector.empty
+                Mono {levity = Type.Constructor Type2.Lazy} -> Strict.Vector.empty
+                Instanciation instanciation -> instanciation
+                _ -> error "instanciation not known during substition"
+              category =
+                Substitute.SubstituteLocal
+                  Shift.Id
+                  (Substitute.Types parameters)
+                  (Substitute.Evidences instanciation)
+           in Substitute.map category term
     Variable {variable, instanciation} ->
       Variable
-        { variable = Substitute.map category variable,
+        { variable = Shift.map (Substitute.general category) variable,
           instanciation = Substitute.map category instanciation
         }
     Selector {selector, argument, instanciation} ->
       Selector
-        { selector = Substitute.map category selector,
+        { selector = Shift.map (Substitute.general category) selector,
           argument = Substitute.map category argument,
           instanciation = Substitute.map category instanciation
         }
     Constructor {constructor, arguments} ->
       Constructor
-        { constructor = Substitute.map category constructor,
+        { constructor = Shift.map (Substitute.general category) constructor,
           arguments = Substitute.map category <$> arguments
         }
     Method {method, evidence, instanciation, constraintCount} ->
       Method
-        { method = Substitute.map category method,
+        { method = Shift.map (Substitute.general category) method,
           evidence = Substitute.map category evidence,
           instanciation = Substitute.map category instanciation,
           constraintCount
@@ -206,12 +226,12 @@ instance Substitute.Functor Expression where
         }
     Let {declarations, letBody} ->
       Let
-        { declarations = Substitute.map (Substitute.Over category) declarations,
-          letBody = Substitute.map (Substitute.Over category) letBody
+        { declarations = Substitute.map (Substitute.over category) declarations,
+          letBody = Substitute.map (Substitute.over category) letBody
         }
     Lambda {body} ->
       Lambda
-        { body = Substitute.map (Substitute.Over category) body
+        { body = Substitute.map (Substitute.over category) body
         }
     Call {function, argument} ->
       Call
@@ -222,11 +242,16 @@ instance Substitute.Functor Expression where
       Join
         { statements = Substitute.map category statements
         }
-    Newtype {constructor, argument, direction} ->
-      Newtype
-        { constructor = Substitute.map category constructor,
-          argument = Substitute.map category argument,
-          direction
+    Wrap {newtypex, wrapped} ->
+      Wrap
+        { newtypex = Shift.map (Substitute.general category) newtypex,
+          wrapped = Substitute.map category wrapped
+        }
+    Unwrap {newtypex, expression, instanciation} ->
+      Unwrap
+        { newtypex = Shift.map (Substitute.general category) newtypex,
+          expression = Substitute.map category expression,
+          instanciation = Substitute.map category instanciation
         }
     Dictionary {evidence} ->
       Dictionary
@@ -245,7 +270,7 @@ monoVariable :: Type scope -> Term.Index scope -> Expression scope
 monoVariable levity variable =
   Variable
     { variable,
-      instanciation = Instanciation.Mono {levity}
+      instanciation = Strict.Vector.empty Instanciation.::<> Instanciation.Mono {levity}
     }
 
 bindingVariable :: Type scope -> Expression (Scope.SimpleDeclaration ':+ scope)
@@ -269,8 +294,13 @@ character_ character = Character {character}
 join_ :: Statements scope -> Expression scope
 join_ statements = Join {statements}
 
-newtype_ :: Constructor.Index scope -> Expression scope -> Direction -> Expression scope
-newtype_ constructor argument direction = Newtype {constructor, argument, direction}
+unwrap :: Type2.Index scope -> Expression scope -> Expression scope
+unwrap newtypex expression =
+  Unwrap
+    { newtypex,
+      expression,
+      instanciation = Instanciation.monoStrict
+    }
 
 nil :: Expression scope
 nil =
@@ -278,6 +308,20 @@ nil =
     { constructor = Constructor.nil,
       arguments = Strict.Vector.empty
     }
+
+cons :: Expression scope -> Expression scope -> Expression scope
+cons head tail =
+  Constructor
+    { constructor = Constructor.cons,
+      arguments =
+        Strict.Vector.fromList
+          [ TypeLambda.monoLazy head,
+            TypeLambda.monoLazy tail
+          ]
+    }
+
+singleton :: Expression scope -> Expression scope
+singleton element = cons element nil
 
 eqChar :: Expression scope -> Expression scope -> Expression scope
 eqChar =
@@ -374,47 +418,56 @@ maxBound evidence =
       constraintCount = Class.info Eq.definition
     }
 
-purex :: Evidence scope -> Expression scope -> Expression scope
-purex evidence value =
+purex :: Evidence scope -> Type scope -> Expression scope -> Expression scope
+purex evidence pureType value =
   Method
     { method = Method.pure,
       evidence,
-      instanciation = Instanciation.monoLazy,
+      instanciation = Instanciation.monoLazyWith [pureType],
       constraintCount = Class.info Applicative.definition
     }
     `call` value
 
-run :: Evidence scope -> Expression scope -> Expression scope -> Expression scope
-run evidence ignore thenx =
+run ::
+  Evidence scope ->
+  Type scope ->
+  Type scope ->
+  Expression scope ->
+  Expression scope ->
+  Expression scope
+run evidence ignoreType thenType ignore thenx =
   Method
     { method = Method.thenx,
       evidence,
-      instanciation = Instanciation.monoLazy,
+      instanciation = Instanciation.monoLazyWith [ignoreType, thenType],
       constraintCount = Class.info Monad.definition
     }
     `call` ignore
     `call` thenx
 
-bind :: Bool -> Evidence scope -> Expression scope -> Expression scope -> Expression scope
-bind fail evidence input output =
+bind ::
+  Evidence scope ->
+  Type scope ->
+  Type scope ->
+  Expression scope ->
+  Expression scope ->
+  Expression scope
+bind evidence argumentType afterType input output =
   Method
     { method = Method.bind,
-      evidence =
-        if fail
-          then Evidence.Super {base = evidence, index = 0}
-          else evidence,
-      instanciation = Instanciation.monoLazy,
+      evidence,
+      instanciation = Instanciation.monoLazyWith [argumentType, afterType],
       constraintCount = Class.info Monad.definition
     }
     `call` input
     `call` output
 
-failx :: Evidence scope -> Expression scope
-failx evidence =
+failx :: Evidence scope -> Type scope -> Expression scope
+failx evidence abortType =
   Method
     { method = Method.fail,
       evidence,
-      instanciation = Instanciation.monoLazy,
+      instanciation = Instanciation.monoLazyWith [abortType],
       constraintCount = Class.info MonadFail.definition
     }
     `call` nil
@@ -456,8 +509,8 @@ float_ float evidence =
           { constructor = Constructor.makeRatio,
             arguments =
               Strict.Vector.fromList
-                [ TypeLambda.mono Type.strict Integer {integer = numerator float},
-                  TypeLambda.mono Type.strict Integer {integer = denominator float}
+                [ TypeLambda.monoStrict Integer {integer = numerator float},
+                  TypeLambda.monoStrict Integer {integer = denominator float}
                 ]
           }
     }
@@ -563,78 +616,78 @@ type Proxy :: Semantic.Syntax -> Data.Kind.Type
 data Proxy syntax = Proxy
 
 class Monadic syntax where
-  action :: Semantic.Evidence syntax scope -> Expression scope -> Expression scope -> Expression scope
-  monad :: Bool -> Semantic.Evidence syntax scope -> Evidence scope
-  lift :: Proxy syntax -> Expression scope -> Expression scope
+  simplifyRun ::
+    Semantic.Evidence syntax scope ->
+    Expression scope ->
+    Expression scope ->
+    Expression scope
+  simplifyBind ::
+    Semantic.Evidence syntax scope ->
+    Bool ->
+    Expression scope ->
+    Semantic.Pattern () Check scope ->
+    Expression (Scope.Pattern ':+ scope) ->
+    Expression scope
+  simplifyPure :: Proxy syntax -> Expression scope -> Expression scope
 
 instance Monadic 'Semantic.Statements.Do where
-  action (Semantic.Statements.Monad evidence) = run evidence
-  monad _ (Semantic.Statements.Monad evidence) = evidence
-  lift _ = id
+  simplifyRun (Semantic.Statements.Monad evidence effectType afterType) =
+    run evidence effectType afterType
+  simplifyBind
+    (Semantic.Statements.Monad evidence effectType afterType)
+    fail
+    action
+    patternx
+    result =
+      let check = Statements.bind (shift patternx) lambdaVariable done
+            where
+              done = Statements.Done {done = (Shift.map (Shift.Over Shift) result)}
+          abort = Statements.Done {done = failx (shift evidence) (shift afterType)}
+          statements
+            | fail = check <> abort
+            | otherwise = check
+          lambda = Lambda {body = Join {statements}}
+          monadEvidence
+            | fail = Evidence.Super {base = evidence, index = 0}
+            | otherwise = evidence
+       in bind monadEvidence effectType afterType action lambda
+  simplifyPure _ = id
 
 instance Monadic 'Semantic.Statements.Comprehension where
-  action Semantic.Statements.List check thenx = ifx check thenx nil
-  monad fail Semantic.Statements.List =
-    if fail
-      then
-        Evidence.Variable
-          { variable = Index.Evidence.Direct Type2.MonadFail Type2.List,
-            instanciation = Instanciation.monoLazy
-          }
-      else
-        Evidence.Variable
-          { variable = Index.Evidence.Direct Type2.Monad Type2.List,
-            instanciation = Instanciation.monoLazy
-          }
-  lift _ =
-    purex
-      Evidence.Variable
-        { variable = Index.Evidence.Direct Type2.Applicative Type2.List,
-          instanciation = Instanciation.monoLazy
-        }
+  simplifyRun Semantic.Statements.List {} check thenx = ifx check thenx nil
+  simplifyBind
+    (Semantic.Statements.List effectType afterType)
+    fail
+    action
+    patternx
+    result =
+      let evidence = Evidence.Variable {variable, instanciation}
+            where
+              variable = Index.Evidence.Direct Type2.Monad Type2.List
+              instanciation = Instanciation.monoLazy
+          check = Statements.bind (shift patternx) lambdaVariable done
+            where
+              done = Statements.Done {done = (Shift.map (Shift.Over Shift) result)}
+          abort = Statements.Done {done = nil}
+          statements
+            | fail = check <> abort
+            | otherwise = check
+          lambda = Lambda {body = Join {statements}}
+       in bind evidence effectType afterType action lambda
+  simplifyPure _ = singleton
 
 instance (Monadic syntax) => Simplify (Semantic.Statements syntax) where
   simplify = \case
-    Semantic.Statements.Done {done} -> lift (Proxy :: Proxy syntax) (simplify done)
+    Semantic.Statements.Done {done} -> simplifyPure (Proxy :: Proxy syntax) (simplify done)
     Semantic.Statements.Let {declarations = Semantic.Declarations.Local declarations, body} ->
       Let
         { declarations = Declarations.simplify declarations,
           letBody = simplify body
         }
     Semantic.Statements.Run {evidence = Solved evidence, effect, after} ->
-      action evidence (simplify effect) (simplify after)
-    Semantic.Statements.Bind {patternx, evidence = Solved evidence, effect, thenx, fail} ->
-      bind fail monadic (simplify effect) $
-        Definition.desugar $
-          if fail
-            then Definition.Alternative {definition, alternative}
-            else Definition.Definition {definition}
-      where
-        monadic = monad fail evidence
-        definition =
-          Bound
-            { patternx = Pattern.anonymize patternx,
-              body = Function.Plain {plain = RightHandSide.Done {done = simplify thenx}}
-            }
-        alternative =
-          Definition
-            { definition =
-                Function.Bound
-                  { patternx =
-                      Pattern.Wildcard
-                        { startPosition = (),
-                          levity = Solved Type.lazy,
-                          names = Map.empty, forced = False
-                        },
-                    body =
-                      Function.Plain
-                        { plain =
-                            RightHandSide.Done
-                              { done = failx (shift monadic)
-                              }
-                        }
-                  }
-            }
+      simplifyRun evidence (simplify effect) (simplify after)
+    Semantic.Statements.Bind {patternx, evidence = Solved evidence, fail, effect, thenx} ->
+      simplifyBind evidence fail (simplify effect) (anonymize patternx) (simplify thenx)
 
 -- |
 -- A list comprehension, as GHC makes one: the list is made by @build@,
@@ -757,52 +810,44 @@ simplifyConstructorExact constructor Semantic.ConstructorInfo.Holding {entries, 
   where
     dictionary evidence = Dictionary {evidence}
     argument EntryInfo {levity} field = TypeLambda.mono levity field
-simplifyConstructorExact constructor Semantic.ConstructorInfo.Newtype arguments =
-  Newtype
-    { constructor,
-      argument = Strict.Vector.head arguments,
-      direction = Construct
+simplifyConstructorExact Constructor.Index {typeIndex} Semantic.ConstructorInfo.Newtype arguments =
+  Wrap
+    { newtypex = typeIndex,
+      wrapped = TypeLambda.monoStrict $ Strict.Vector.head arguments
     }
 
 simplifySelector ::
   Selector.Index scope ->
-  SelectorInfo scope ->
+  Semantic.SelectorInfo scope ->
   Expression scope ->
   Expression scope
-simplifySelector selector Uniform {levity} argument =
+simplifySelector Selector.Index {typeIndex} Semantic.Selector.Newtype argument =
+  Unwrap
+    { newtypex = typeIndex,
+      expression = argument,
+      instanciation = Instanciation.monoStrict
+    }
+simplifySelector selector Semantic.Uniform {levity} argument =
   Selector
     { selector,
       argument,
-      instanciation = Instanciation.Mono {levity}
+      instanciation = Strict.Vector.empty Instanciation.::<> Instanciation.Mono {levity}
     }
-simplifySelector Selector.Index {typeIndex} Disjoint {select} argument =
+simplifySelector Selector.Index {typeIndex} Semantic.Disjoint {select} argument =
   Join {statements = mconcat statements}
   where
-    generate index Select {selectIndex, constructorInfo} =
-      case constructorInfo of
-        Semantic.ConstructorInfo {entries} ->
-          Statements.Bind
-            { constructor = Constructor.Index {typeIndex, constructorIndex = index},
-              entryCount = length entries,
-              check = argument,
-              thenx = case selectIndex of
-                Strict.Just index
-                  | EntryInfo {levity} <- entries Strict.Vector.! index ->
-                      Statements.Done
-                        { done = monoVariable (shift levity) $ Term.SimplePattern index
-                        }
-                Strict.Nothing -> Statements.Bottom
-            }
-        Semantic.Newtype ->
-          Statements.Done
-            { done =
-                Newtype
-                  { constructor = Constructor.Index {typeIndex, constructorIndex = index},
-                    argument,
-                    direction = Destruct
-                  }
-            }
-        Semantic.Holding {} -> error "a selector of what a value is built with"
+    generate index select =
+      Statements.Bind
+        { constructor = Constructor.Index {typeIndex, constructorIndex = index},
+          entryCount = Semantic.entryCount select,
+          check = argument,
+          thenx = case select of
+            Semantic.Select {specificLevity, selection} ->
+              Statements.Done
+                { done = monoVariable (shift specificLevity) $ Term.SimplePattern selection
+                }
+            Semantic.Bottom {} -> Statements.Bottom
+        }
     statements = zipWith generate [0 ..] $ toList select
 
 instance Simplify Semantic.Expression where
@@ -833,60 +878,55 @@ instance Simplify Semantic.Expression where
       { base,
         updateType,
         updates,
-        updateInfo = Solved Semantic.UpdateInfo {updateInfo},
+        updateInfo = Solved updateInfo,
         permissive
-      } ->
-        Call
-          { function =
-              Lambda
-                { body =
-                    Join
-                      { statements = foldr1 (<>) $ Strict.Vector.imap update updateInfo
-                      }
-                },
-            argument = simplify base
-          }
+      } -> case updateInfo of
+        Semantic.Update.Newtype ->
+          Wrap
+            { newtypex = updateType,
+              wrapped = case Strict.Vector.last updates of
+                Semantic.Field {field} -> TypeLambda.monoStrict $ simplify field
+            }
+        Semantic.Updates {updates = updateInfo} ->
+          Call
+            { function =
+                Lambda
+                  { body =
+                      Join
+                        { statements = foldr1 (<>) $ Strict.Vector.imap update updateInfo
+                        }
+                  },
+              argument = simplify base
+            }
         where
-          update constructorIndex Update {constructorInfo, selectorIndexes} =
-            case constructorInfo of
-              Semantic.ConstructorInfo {entries} ->
-                Statements.Bind
-                  { constructor,
-                    entryCount = length entries,
-                    check = lambdaVariable,
-                    thenx =
-                      Statements.Done
-                        { done =
-                            if
-                              | not permissive, any illegal updates -> Join {statements = Statements.Bottom}
-                              | otherwise ->
-                                  simplifyConstructorExact
-                                    (shift constructor)
-                                    (shift $ shift constructorInfo)
-                                    (Strict.Vector.imap generate selectorIndexes)
-                        }
-                  }
-                where
-                  illegal Semantic.Field {index} = Strict.Just index `notElem` selectorIndexes
-                  generate index selectorIndex
-                    | EntryInfo {levity} <- entries Strict.Vector.! index =
-                        case [ shift $ shift $ simplify field
-                             | Semantic.Field {index, field} <- toList updates,
-                               selectorIndex == Strict.Just index
-                             ] of
-                          [] -> monoVariable (shift $ shift levity) $ Term.SimplePattern index
-                          expressions -> last expressions
-              Semantic.Newtype ->
-                Statements.Done
-                  { done =
-                      Newtype
-                        { constructor,
-                          argument = last [shift $ simplify field | Semantic.Field {field} <- toList updates],
-                          direction = Construct
-                        }
-                  }
-              Semantic.Holding {} -> error "an update of what a value is built with"
+          update constructorIndex Update {levities, selectorIndexes} =
+            Statements.Bind
+              { constructor,
+                entryCount = length levities,
+                check = lambdaVariable,
+                thenx =
+                  Statements.Done
+                    { done =
+                        if
+                          | not permissive, any illegal updates -> Join {statements = Statements.Bottom}
+                          | otherwise ->
+                              Constructor
+                                { constructor = shift constructor,
+                                  arguments = Strict.Vector.imap generate selectorIndexes
+                                }
+                    }
+              }
             where
+              illegal Semantic.Field {index} = Strict.Just index `notElem` selectorIndexes
+              generate index selectorIndex =
+                case [ shift $ shift $ simplify field
+                     | Semantic.Field {index, field} <- toList updates,
+                       selectorIndex == Strict.Just index
+                     ] of
+                  [] -> TypeLambda.mono levity $ monoVariable levity (Term.SimplePattern index)
+                  expressions -> TypeLambda.mono levity $ last expressions
+                where
+                  levity = shift $ shift $ levities Strict.Vector.! index
               constructor =
                 Constructor.Index
                   { typeIndex = shift updateType,
@@ -900,7 +940,7 @@ instance Simplify Semantic.Expression where
           arguments = Strict.Vector.map argument elements
         }
       where
-        argument element = TypeLambda.mono Type.lazy (simplify element)
+        argument element = TypeLambda.monoLazy (simplify element)
     Semantic.List {items} ->
       foldr (cons . simplify) nil items
     Semantic.Comprehension {statements} -> comprehension statements
@@ -945,12 +985,7 @@ instance Simplify Semantic.Expression where
               }
        in Definition.desugar Definition {definition}
     Semantic.MultiwayIf {branches} ->
-      Join
-        { statements =
-            foldr1
-              (<>)
-              (RightHandSide.desugar . RightHandSide.simplify <$> branches)
-        }
+      Join {statements = foldr1 (<>) (Statements.simplify <$> branches)}
     Semantic.Character {character} ->
       Character {character}
     Semantic.String {string} ->
@@ -1024,8 +1059,8 @@ instance Simplify Semantic.Expression where
           { constructor = Constructor.cons,
             arguments =
               Strict.Vector.fromList
-                [ TypeLambda.mono Type.lazy head,
-                  TypeLambda.mono Type.lazy tail
+                [ TypeLambda.monoLazy head,
+                  TypeLambda.monoLazy tail
                 ]
           }
       nil =
@@ -1034,4 +1069,4 @@ instance Simplify Semantic.Expression where
             arguments = Strict.Vector.empty
           }
 
-{-# UnorderedRecords Variable, Constructor, Selector, Method, Integer, Let, Call, Newtype #-}
+{-# UnorderedRecords Variable, Constructor, Selector, Method, Integer, Let, Call, Wrap, Unwrap #-}

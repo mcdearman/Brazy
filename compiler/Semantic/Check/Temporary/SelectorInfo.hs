@@ -2,43 +2,49 @@
 -- |
 -- What is known of a field selector where it is used, while checking: its
 -- levities are types still being worked out. Solving it gives the one in
--- "Semantic.Check.Info.Selector".
+-- "Semantic.Tree.Info.Selector".
 module Semantic.Check.Temporary.SelectorInfo where
 
-import qualified Data.Strict.Maybe as Strict (Maybe)
 import qualified Data.Vector.Strict as Strict (Vector)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
-import qualified Semantic.Check.Info.Selector as Solved
-import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
-import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
+import qualified Semantic.Tree.Info.Selector as Solved
 import qualified Semantic.Unify as Unify (Solve, Type, solve)
 import Syntax.Position (Position)
 
 data SelectorInfo s scope
-  = Uniform
+  = Newtype
+  | Uniform
       { position :: !Position,
         levity :: !(Unify.Type s scope)
       }
   | Disjoint
-      { select :: !(Strict.Vector (Select s scope))
+      { position :: !Position,
+        select :: !(Strict.Vector (Select s scope))
       }
 
 data Select s scope
   = Select
-  { selectIndex :: !(Strict.Maybe Int),
-    constructorInfo :: !(ConstructorInfo s scope)
-  }
+      { entryCount :: !Int,
+        specificLevity :: !(Unify.Type s scope),
+        selection :: !Int
+      }
+  | Bottom
+      { entryCount :: !Int
+      }
 
 solve :: Context s scope -> SelectorInfo s scope -> Unify.Solve s (Solved.SelectorInfo scope)
 solve context = \case
+  Newtype -> pure Solved.Newtype
   Uniform {position, levity} -> do
     levity <- Unify.solve context position levity
     pure Solved.Uniform {levity}
-  Disjoint {select} -> do
-    select <- traverse (solveSelect context) select
+  Disjoint {position, select} -> do
+    select <- traverse (solveSelect context position) select
     pure Solved.Disjoint {select}
 
-solveSelect :: Context s scope -> Select s scope -> Unify.Solve s (Solved.Select scope)
-solveSelect context Select {selectIndex, constructorInfo} = do
-  constructorInfo <- ConstructorInfo.solve context constructorInfo
-  pure Solved.Select {selectIndex, constructorInfo}
+solveSelect :: Context s scope -> Position -> Select s scope -> Unify.Solve s (Solved.Select scope)
+solveSelect context position = \case
+  Select {entryCount, specificLevity, selection} -> do
+    specificLevity <- Unify.solve context position specificLevity
+    pure Solved.Select {entryCount, specificLevity, selection}
+  Bottom {entryCount} -> pure Solved.Bottom {entryCount}

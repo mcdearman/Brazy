@@ -18,14 +18,12 @@ import qualified Core.Tree.Expression as Expression
 import qualified Core.Tree.Instanciation as Instanciation
 import qualified Core.Tree.Statements as Statements
 import qualified Core.Tree.Type as Simple (TypeF (Variable))
-import qualified Core.Tree.Type as Type
 import qualified Core.Tree.TypeLambda as TypeLambda
 import Data.Foldable (toList)
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
 import Error (derivingNonEnum)
 import Semantic.Check.Context (Context)
-import Semantic.Check.Info.Constructor (ConstructorInfo (..))
 import Semantic.Check.Instanciate.Constructor (ConstructorInstance (..))
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Instanciate.Data (DataInstance (..))
@@ -40,6 +38,7 @@ import Semantic.Scope (Environment (..), Local)
 import Semantic.Shift (shift)
 import Semantic.Stage (Check)
 import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
+import Semantic.Tree.Info.Constructor (ConstructorInfo (..))
 import Semantic.Tree.MethodConcrete (Auto, MethodConcrete (Generated))
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
@@ -138,7 +137,7 @@ fromEnum context position typeIndex datax = do
     body <- do
       fromEnum <- fromEnum' context (shift typeIndex) constructors
       pure fromEnum
-    pure $ Generated $ Solved $ TypeLambda.mono Type.lazy body
+    pure $ Generated $ Solved $ TypeLambda.monoLazy body
 toEnum context position typeIndex datax = do
   DataInstance {types, constructors} <- instanciateMark context position (shift datax)
   let unify index typex = Unify.unify context position typex (Simple.Variable $ Local.Local index)
@@ -146,7 +145,7 @@ toEnum context position typeIndex datax = do
   body <- toEnum' context position (shift typeIndex) constructors
   pure $ do
     body <- body
-    pure $ Generated $ Solved $ TypeLambda.mono Type.lazy $ body
+    pure $ Generated $ Solved $ TypeLambda.monoLazy $ body
 
 -- |
 -- Everything from a constructor on: @enumFrom x = enumFromTo x last@. What
@@ -180,7 +179,7 @@ enumFrom context position evidence typeIndex datax = do
                 Expression.Method
                   { method = Method.enumFromTo,
                     evidence = shift evidence,
-                    instanciation = Instanciation.Mono {levity = Levity.lazy},
+                    instanciation = Strict.Vector.empty Instanciation.::<> Instanciation.Mono {levity = Levity.lazy},
                     constraintCount = Class.info $ Enum.definition
                   }
                   `Expression.call` Expression.lambdaVariable
@@ -243,4 +242,4 @@ enumFromThen context position evidence typeIndex datax = do
                         `Expression.call` Expression.ifx condition max min
                   }
             }
-    pure $ Generated $ Solved $ TypeLambda.mono Type.lazy body
+    pure $ Generated $ Solved $ TypeLambda.monoLazy body

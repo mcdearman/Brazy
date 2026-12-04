@@ -8,7 +8,6 @@ module Semantic.Unify.Generalizable where
 import Control.Monad.ST (ST)
 import Core.Tree.Type (TypeF)
 import qualified Core.Tree.Type as Type
-import qualified Core.Type.Functor as Core
 import Data.STRef (STRef, readSTRef)
 import Semantic.Check.Mask (Mask)
 import qualified Semantic.Check.Mask as Mask
@@ -36,7 +35,7 @@ data Collector s s' where
   -- not made into variables, but an error that shows them has to name them.
   Naming :: Mask -> Collector s s
 
-class (Zonk typef, Core.Functor typef) => Generalizable typef where
+class (Zonk typef) => Generalizable typef where
   collect :: Collector s s' -> typef (Logical s scopes) scopes -> ST s [Collected s' scopes]
 
 instance Generalizable TypeF where

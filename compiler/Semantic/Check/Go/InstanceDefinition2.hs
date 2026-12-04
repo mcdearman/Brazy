@@ -12,14 +12,13 @@ import qualified Core.Tree.Type as Levity (lazy)
 import Control.Monad (filterM)
 import Control.Monad.ST (ST)
 import qualified Core.Builtin as Builtin
-import Core.Substitute (Category (Substitute), logicalType)
+import Core.Substitute (Category (SubstituteLocal))
 import qualified Core.Substitute as Substitute
 import qualified Core.Tree.Class as Core.Class
 import Core.Tree.ClassExtra (ClassExtra (..))
-import Core.Substitute (substituteType)
 import qualified Core.Tree.Constraint as Core (Constraint, ConstraintF (..))
 import qualified Core.Tree.Constraint as Core.Constraint (argument)
-import qualified Core.Tree.Constraints as Core.Constraints (ConstraintsF (..), Prerequisites (..), simplify)
+import qualified Core.Tree.Constraints as Core.Constraints (ConstraintsF (..), simplify)
 import qualified Core.Tree.Constructor as Core.Constructor (ConstructorF (..), Shape (..))
 import qualified Core.Tree.Data as Core.Data (Data (..), DefinitionF (..))
 import qualified Core.Tree.Entry as Core.Entry (EntryF (..))
@@ -29,7 +28,7 @@ import qualified Core.Tree.Evidence as Core.Evidence
 import Core.Tree.EvidenceSet (EvidenceSet (..))
 import Core.Tree.Forall (ForallOver)
 import qualified Core.Tree.Forall as Core (ForallOver (..))
-import qualified Core.Tree.Instanciation as Core (InstanciationF (Instanciation, Mono))
+import qualified Core.Tree.Instanciation as Core (StrategyF (..))
 import qualified Core.Tree.Instanciation as Core.Instanciation
 import Core.Tree.Type ((#), (-#>))
 import qualified Core.Tree.Type as Core (Type, TypeF, typeWith, universe)
@@ -37,13 +36,13 @@ import qualified Core.Tree.Type as Core.Type
 import Core.Tree.TypeDeclaration (assumeClass, assumeData)
 import qualified Core.Tree.TypeDeclarationExtra as Extra
 import qualified Core.Tree.TypeLambda as Core (TypeLambdaOver (..))
-import Core.Type.Functor (shiftLogical)
+import qualified Core.Type.Substitute as Substitute.Type
+import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (toList)
 import qualified Data.Map as Map
 import Data.STRef (modifySTRef, newSTRef, readSTRef)
 import Data.Functor.Identity (Identity (..))
 import Data.Traversable (for)
-import qualified Data.Vector as Vector
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
@@ -79,7 +78,7 @@ import qualified Semantic.Index.Type as Type (Index)
 import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Label.Go.Type as Type (label)
 import Semantic.Layout (Group)
-import Semantic.Scope (Environment (..), Local)
+import Semantic.Scope (Environment (..), Local, Singleton (Singleton))
 import Semantic.Shift (shift)
 import qualified Semantic.Shift as Shift
 import Semantic.Stage (Check, Resolve)
@@ -213,9 +212,9 @@ requirements Context {typeEnvironment} derived self datax
                 within
                   ((asked, head) : visiting)
                   asked
-                  (substituteType (Vector.fromList arguments) <$> held datax)
+                  (Substitute.Type.substitute (Strict.Vector.fromList arguments) <$> held datax)
               _ -> do
-                Core.Constraints.Prerequisites {required} <- prerequisites
+                Core.ForallOver {constraints = required} <- prerequisites
                 case required of
                   Core.Constraints.Value {} -> pure []
                   Core.Constraints.Constraints wanted ->
@@ -223,22 +222,15 @@ requirements Context {typeEnvironment} derived self datax
                       simplify
                         visiting
                         next
-                        (substituteType (Vector.fromList arguments) (Core.Constraint.argument constraint))
+                        (Substitute.Type.substitute (Strict.Vector.fromList arguments) (Core.Constraint.argument constraint))
         | otherwise -> do
             -- An instance that is built in says what it requires by asking
             -- for it.
             collected <- newSTRef []
-            let unused :: Unify.Evidence s (Local ':+ scope)
-                unused =
-                  Core.Evidence.Variable
-                    { variable = Evidence.Direct asked head,
-                      instanciation = Core.Instanciation.Mono {levity = Levity.lazy}
-                    }
-                record next typex = do
+            let record next typex = do
                   more <- simplify visiting next typex
                   modifySTRef collected (++ more)
-                  pure unused
-            _ <- Unify.Builtin.constrain (pure unused) record asked head arguments
+            Unify.Builtin.constrain (pure ()) () (const ()) record asked head arguments
             readSTRef collected
       _ -> pure []
     -- The declaration of a type, if it is one a program declares.
@@ -297,7 +289,7 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
         headKind <- Context.lookupKind position context (shift $ keyHead key)
         universe <- Unify.fresh Core.universe
         target <- Unify.fresh (Core.typeWith universe)
-        let types = [shiftLogical typex | Unsolved.TypePattern {typex} <- toList parameters]
+        let types = [Substitute.Type.shift typex | Unsolved.TypePattern {typex} <- toList parameters]
             headKind' = foldr (-#>) target types
         Unify.unify context position headKind' headKind
         Unify.unify context position (target -#> Core.Type.Constraint) indexKind
@@ -311,7 +303,7 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
           Constraints wanted | lenient -> do
             let fits = \case
                   Semantic.Constraint {head} ->
-                    Unify.alike (shiftLogical (Unsolved.typex (parameters Strict.Vector.! head))) target
+                    Unify.alike (Substitute.Type.shift (Unsolved.typex (parameters Strict.Vector.! head))) target
                   Semantic.Equality {} -> pure True
             kept <- filterM fits (toList wanted)
             pure $ case kept of
@@ -336,7 +328,7 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
               levity -> (levity, [])
         prerequisites <- Unsolved.Constraints.check context classes
         equated <- for equalities $ \(index, typex) -> do
-          let kind = shiftLogical (Unsolved.typex (parameters Strict.Vector.! index))
+          let kind = Substitute.Type.shift (Unsolved.typex (parameters Strict.Vector.! index))
           typex <- Unsolved.Type.check context kind typex
           pure (index, typex)
         parameters <- Unify.runSolve $ traverse (Unsolved.solve outer) parameters
@@ -397,7 +389,7 @@ checkMethod ::
   ST s (Unify.Solve s (MethodConcrete origin Group Check scope))
 checkMethod Method {position, context} Manual _ scheme (Definition (Resolve member)) = do
   let Core.ForallOver {parameters, constraints, result} = scheme
-  result <- pure $ logicalType result
+  result <- pure $ Substitute.Type.logical result
   context <- Core.Scheme.augmentForall position scheme Mask.Runtime context
   definition <- Definition.check context result member
   pure $ do
@@ -489,9 +481,9 @@ checkMethod Method {context, position, base, self, extra} source index scheme Ge
             constraints,
             result = defaults Strict.Vector.! index
           }
-    let typeReplacements = Substitute.Types $ Vector.singleton base
-        evidenceReplacements = Substitute.Evidences $ Vector.singleton self
-        category = Substitute Shift.Shift typeReplacements evidenceReplacements
+    let typeReplacements = Substitute.Types $ Strict.Vector.singleton base
+        evidenceReplacements = Substitute.Evidences $ Strict.Vector.singleton self
+        category = SubstituteLocal Shift.Shift typeReplacements evidenceReplacements
     pure $ Generated $ Solved $ Substitute.map category defaultx
 
 -- |
@@ -534,29 +526,31 @@ checkBody position key Solve {solve} reflection information lookup members =
                 pure (Extra.assumeClass <$> extra)
           Builtin.index (pure . pure) get index
         source <- lookup context index head
-        let base = foldl (#) (shift $ Core.Type.Constructor head) variables
-              where
-                variables = [Core.Type.Variable $ Local.Local i | i <- [0 .. length parameters - 1]]
+        let variables =
+              Strict.Vector.fromList
+                [Core.Type.Variable $ Local.Local i | i <- [0 .. length parameters - 1]]
+            base = foldl (#) (shift $ Core.Type.Constructor head) variables
             self = Core.Evidence.Variable {variable = shift variable, instanciation}
               where
                 variable = case key of
                   Data {index1, head1} -> Evidence.Direct index1 (Type2.Index head1)
                   Class {index2, head2} -> Evidence.Direct (Type2.Index index2) head2
-                instanciation = case prerequisites of
+                instanciation = variables Core.Instanciation.::<> strategy
+                strategy = case prerequisites of
                   Core.Constraints.Value {} -> Core.Mono {levity = Core.Type.lazy}
                   Core.Constraints.Constraints prerequisites -> Core.Instanciation $ Strict.Vector.fromList $ do
                     i <- [0 .. length prerequisites - 1]
                     pure
                       Core.Evidence.Variable
                         { variable = Evidence.Index (Evidence0.Assumed i),
-                          instanciation = Core.Instanciation.Mono {levity = Core.Type.strict}
+                          instanciation = Core.Instanciation.monoStrict
                         }
         context <- Scheme.augmentNeeding position parameters prerequisites Mask.Runtime context
         -- Inside the instance, a parameter that is required to be a type
         -- is known to be it.
         context <- pure $ case context of
           Context {equalities} ->
-            let known (index, typex) = Equality (Local.Local index) (logicalType (Core.Type.simplify typex))
+            let known (index, typex) = Equality (Local.Local index) (Substitute.Type.logical (Core.Type.simplify typex))
              in context {equalities = fmap known (toList equated) ++ equalities}
         {-
           instances where the constraints contain the variable in the non head part
@@ -566,13 +560,14 @@ checkBody position key Solve {solve} reflection information lookup members =
         -}
         methods <-
           pure $
-            let replacements = Substitute.Types $ Vector.singleton base
-                category = Substitute.Over $ Substitute Shift.Shift replacements (error "no evidence")
+            let replacements = Substitute.Types $ Strict.Vector.singleton base
+                precategory = SubstituteLocal Shift.Shift replacements Singleton
+                category = Type.Substitute.lift $ Substitute.over precategory
                 substitute Core.ForallOver {parameters, constraints, result} =
                   Core.ForallOver
                     { parameters,
                       constraints,
-                      result = Substitute.map category result
+                      result = Type.Substitute.map category result
                     }
              in substitute <$> methods
         evidence <- for constraints $
@@ -589,12 +584,12 @@ checkBody position key Solve {solve} reflection information lookup members =
                   kind = Core.Type.Type Core.Type.Small
               inner <- Core.Scheme.augment position (Strict.Vector.singleton kind) given Mask.Runtime context
               let parameter = foldl (#) (shift base) (shift <$> reverse before) # Core.Type.Variable (Local.Local 0)
-              evidence <- Unify.constrain inner position (shift (shift classx)) (logicalType parameter)
+              evidence <- Unify.constrain inner position (shift (shift classx)) (Substitute.Type.logical parameter)
               body <- Unify.runSolve $ Unify.solveEvidence inner position evidence
               pure Core.Evidence.Abstract {count = 1, body}
             _ -> do
               let parameter = foldl (#) base arguments
-              evidence <- Unify.constrain context position (shift classx) (logicalType parameter)
+              evidence <- Unify.constrain context position (shift classx) (Substitute.Type.logical parameter)
               Unify.runSolve $ Unify.solveEvidence context position evidence
         let arguments =
               Method

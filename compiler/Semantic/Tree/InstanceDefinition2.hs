@@ -92,7 +92,7 @@ data Header stage scope = Header
   { parameters :: !(Strict.Vector (TypePattern Position stage scope)),
     prerequisites :: !(Constraints Position stage scope),
     -- | The parameters that are required to be particular types, once the
-    -- instance is checked: see 'Core.Prerequisites'. Before that they are
+    -- instance is checked: see 'Core.Tree.Forall.Instance'. Before that they are
     -- among what is required.
     equated :: !(Strict.Vector (Int, Semantic.Type Position stage (Local ':+ scope))),
     -- | What the instance requires with evidence, once it is checked. For

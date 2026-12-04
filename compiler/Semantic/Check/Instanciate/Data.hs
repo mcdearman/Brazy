@@ -15,11 +15,11 @@ import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
 import Order (orderListInt')
 import Semantic.Check.Instanciate.Constructor (ConstructorInstance (..))
-import qualified Semantic.Check.Instanciate.Constructor as Constructor (info)
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
 import Semantic.Check.Temporary.SelectorInfo (Select (..), SelectorInfo (..))
+import qualified Semantic.Check.Temporary.SelectorInfo as SelectorInfo
 import Semantic.Check.Temporary.UpdateInfo (UpdateInfo (..))
 import qualified Semantic.Check.Temporary.UpdateInfo as UpdateInfo
 import qualified Semantic.Index.Constructor as Constructor (Index (..))
@@ -29,6 +29,7 @@ import Semantic.Tree.Selector (Selector (..))
 import qualified Semantic.Tree.Selector as Selector (Uniform (..))
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
+import qualified Syntax.Tree.Brand as Brand
 
 data DataInstance s scope = DataInstance
   { position :: !Position,
@@ -85,32 +86,56 @@ selectorEntry DataInstance {constructors, selectors} selectorIndex = entries Str
     ConstructorInstance {entries} = constructors Strict.Vector.! first
 
 selectorInfo :: DataInstance s scope -> Int -> SelectorInfo s scope
-selectorInfo DataInstance {position, constructors, selectors} index = case selectors Strict.Vector.! index of
-  Selector {first, index, uniform = Selector.Uniform} -> Uniform {position, levity}
-    where
-      ConstructorInstance {entries} = constructors Strict.Vector.! first
-      EntryInstance {levity} = entries Strict.Vector.! index
-  Selector {uniform = Selector.Disjoint {indexes}} ->
-    Disjoint
-      { select = Strict.Vector.imap pick indexes
-      }
-    where
-      pick index selectIndex =
-        Select
-          { selectIndex,
-            constructorInfo = Constructor.info (constructors Strict.Vector.! index)
-          }
+-- A constructor holds its fields and then the evidence for what it
+-- requires, so that is how many things it holds.
+selectorInfo DataInstance {position, constructors, selectors} index = case brand of
+  Brand.Newtype -> SelectorInfo.Newtype
+  Brand.Boxed -> case selector of
+    Selector {first, index, uniform = Selector.Uniform} -> Uniform {position, levity}
+      where
+        ConstructorInstance {entries} = constructors Strict.Vector.! first
+        EntryInstance {levity} = entries Strict.Vector.! index
+    Selector {uniform = Selector.Disjoint {indexes}} ->
+      Disjoint
+        { position,
+          select = Strict.Vector.imap pick indexes
+        }
+      where
+        pick index = \case
+          Strict.Just select -> case constructors Strict.Vector.! index of
+            constructor@ConstructorInstance {entries} -> case entries Strict.Vector.! select of
+              EntryInstance {levity} ->
+                Select
+                  { entryCount = length (holding constructor),
+                    specificLevity = levity,
+                    selection = select
+                  }
+          Strict.Nothing -> Bottom {entryCount = length (holding (constructors Strict.Vector.! index))}
+  where
+    selector@Selector {first} = selectors Strict.Vector.! index
+    ConstructorInstance {brand} = constructors Strict.Vector.! first
+
+-- |
+-- The levity of each thing a value of a constructor holds: its fields, and
+-- then the evidence for what it requires, which is held lazily.
+holding :: ConstructorInstance s scope -> Strict.Vector (Unify.Type s scope)
+holding constructor@ConstructorInstance {asked} =
+  ConstructorInstance.levities constructor <> Strict.Vector.fromList [Core.constructor Type2.Lazy | _ <- asked]
 
 updateInfo :: DataInstance s scope -> UpdateInfo s scope
-updateInfo DataInstance {constructors, selectors} =
-  UpdateInfo
-    { updateInfo = Strict.Vector.imap update constructors
-    }
+updateInfo DataInstance {position, constructors, selectors} = case brand of
+  Brand.Newtype -> UpdateInfo.Newtype
+  Brand.Boxed ->
+    Updates
+      { position,
+        updates = Strict.Vector.imap update constructors
+      }
   where
+    ConstructorInstance {brand} = Strict.Vector.head constructors
     update :: Int -> ConstructorInstance s scope -> UpdateInfo.Update s scope
-    update constructorIndex constructorInstance@ConstructorInstance {entries, asked} =
+    update constructorIndex constructor@ConstructorInstance {entries, asked} =
       UpdateInfo.Update
-        { constructorInfo = ConstructorInstance.info constructorInstance,
+        { levities = holding constructor,
           selectorIndexes =
             -- Where each selector's field is in this constructor, with which
             -- selector it is. A field need not be in the same place in every

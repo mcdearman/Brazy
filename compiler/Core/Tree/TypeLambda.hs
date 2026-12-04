@@ -9,6 +9,7 @@ import qualified Core.Substitute as Substitute
 import Core.Tree.Constraints (Constraints, ConstraintsF (..))
 import {-# SOURCE #-} Core.Tree.Expression (Expression)
 import Core.Tree.Type (Type)
+import qualified Core.Tree.Type as Type
 import qualified Data.Kind as Kind
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
@@ -42,7 +43,7 @@ instance (Substitute.Functor term) => Substitute.Functor (TypeLambdaOver term) w
     TypeLambdaOver
       { parameters = Substitute.map category <$> parameters,
         constraints = Substitute.map category constraints,
-        result = Substitute.map (Substitute.Over category) result
+        result = Substitute.map (Substitute.over category) result
       }
 
 instance (Scope.Show term) => Scope.Show (TypeLambdaOver term) where
@@ -69,6 +70,10 @@ mono levity result =
       constraints = Value {levity},
       result = shift result
     }
+
+monoLazy, monoStrict :: (Shift0.Functor term) => term scope -> TypeLambdaOver term scope
+monoLazy = mono Type.lazy
+monoStrict = mono Type.strict
 
 type Map :: (Environment -> Kind.Type) -> (Environment -> Kind.Type) -> Kind.Type
 newtype Map typex typex' = Map (forall scope. typex scope -> typex' scope)

@@ -5,8 +5,8 @@
 module Core.Tree.Instance where
 
 import qualified Core.Substitute as Substitute
-import Core.Tree.Constraints (Constraints, Prerequisites (..))
 import Core.Tree.EvidenceSet (EvidenceSet)
+import Core.Tree.Forall (InstanceHeader)
 import Core.Tree.MethodConcrete (MethodConcrete)
 import qualified Core.Tree.MethodConcrete as MethodConcrete
 import Data.Functor.Identity (Identity (..))
@@ -22,7 +22,7 @@ import Semantic.Tree.InstanceDefinition2 (InstanceDefinition2 (..))
 
 data Instance scope = Instance
   { evidence :: !(EvidenceSet scope),
-    prerequisites :: !(Constraints scope),
+    prerequisites :: !(InstanceHeader scope),
     members :: !(Strict.Vector (MethodConcrete scope))
   }
   deriving (Show)
@@ -45,7 +45,7 @@ simplify :: Semantic.Instance Identity Identity Normal Check scope -> Instance s
 simplify
   Semantic.Instance
     { definition = _ ::: Identity definition,
-      prerequisites = Identity (Solved Prerequisites {required = prerequisites})
+      prerequisites = Identity (Solved prerequisites)
     } = case definition of
     Identity InstanceDefinition {evidence = Solved evidence, members} ->
       Instance

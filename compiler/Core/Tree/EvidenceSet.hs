@@ -24,4 +24,4 @@ instance Shift.Functor EvidenceSet where
   map category (EvidenceSet evidence) = EvidenceSet (Shift.map (Shift.Over category) <$> evidence)
 
 instance Substitute.Functor EvidenceSet where
-  map category (EvidenceSet evidence) = EvidenceSet $ Substitute.map (Substitute.Over category) <$> evidence
+  map category (EvidenceSet evidence) = EvidenceSet $ Substitute.map (Substitute.over category) <$> evidence

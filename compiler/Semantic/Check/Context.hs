@@ -10,9 +10,9 @@ module Semantic.Check.Context where
 import Control.Monad.ST (ST)
 import qualified Semantic.Default as Default
 import qualified Core.Builtin as Builtin
-import Core.Substitute (logicalType)
 import qualified Core.Tree.Type as Core
 import Core.Tree.TypeDeclaration (assumeData)
+import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Kind
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
@@ -40,7 +40,7 @@ import Semantic.Layout (Group)
 import qualified Semantic.Locality as Locality
 import Semantic.Scope (Environment (..))
 import qualified Semantic.Scope as Scope (Declaration, Global, GroupTerm, GroupType)
-import qualified Semantic.Shift as Shift
+import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check, Resolve)
 import Semantic.Tree.Declarations (Declarations (..))
 import Semantic.Tree.Module (Module (..))
@@ -68,7 +68,7 @@ data Context s scope = Context
 -- |
 -- The types to default to, from inside a scope that the context goes into.
 shiftDefaulting :: [Type2.Index scope] -> [Type2.Index (scope' ':+ scope)]
-shiftDefaulting = map Shift.shift
+shiftDefaulting = map Shift0.shift
 
 typeEnvironment_ = typeEnvironment
 
@@ -109,17 +109,25 @@ postponing Context {termEnvironment, localEnvironment, typeEnvironment, equaliti
   finish
   pure result
 
-instance Shift.Unshift (Context s) where
-  unshift Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting} =
+instance Shift0.ContraFunctor (Context s) where
+  contramap category context = case category of
+    Shift0.Id -> context
+    after Shift0.:. before -> Shift0.contramap before (Shift0.contramap after context)
+    Shift0.Shift -> outward context
+
+-- |
+-- The context one scope further out.
+outward :: Context s (scope ':+ scopes) -> Context s scopes
+outward Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting} =
     Context
-      { termEnvironment = Shift.unshift termEnvironment,
-        localEnvironment = Shift.unshift localEnvironment,
-        typeEnvironment = Shift.unshift typeEnvironment,
+      { termEnvironment = Shift0.unshift termEnvironment,
+        localEnvironment = Shift0.unshift localEnvironment,
+        typeEnvironment = Shift0.unshift typeEnvironment,
         -- What is known here is known further out as far as it can be
         -- said there.
         equalities = mapMaybe Unify.lowerEquality equalities,
         -- They are types of the module's, which are there further out too.
-        defaulting = map (fromMaybe (error "bad default") . Shift.partialUnshift Nothing) defaulting
+        defaulting = map (fromMaybe (error "bad default") . Type2.partialUnshift Nothing) defaulting
       }
 
 globalBindings ::
@@ -281,7 +289,7 @@ lookupKind position context@Context {typeEnvironment} index = do
           TypeBinding {kind} -> do
             kind <- kind
             case kind of
-              TypeBinding.Rigid kind -> pure $ logicalType kind
+              TypeBinding.Rigid kind -> pure $ Type.Substitute.logical kind
               TypeBinding.Wobbly wobbly -> pure wobbly
       indexLift constructor@Constructor.Index {typeIndex} = do
         datax <- do
@@ -289,4 +297,4 @@ lookupKind position context@Context {typeEnvironment} index = do
           datax <- Builtin.index pure get typeIndex
           Simple.Data.instanciateMark context position datax
         pure $ DataInstance.constructorFunction datax constructor
-  Builtin.kind (pure . logicalType) indexType indexLift index
+  Builtin.kind (pure . Type.Substitute.logical) indexType indexLift index

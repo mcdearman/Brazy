@@ -13,15 +13,13 @@ import {-# SOURCE #-} Core.Tree.Expression (Expression)
 import {-# SOURCE #-} qualified Core.Tree.Expression as Expression
 import Core.Tree.Type (Type)
 import qualified Core.Tree.Type as Type
+import Core.Tree.TypeLambda (TypeLambda)
+import qualified Core.Tree.TypeLambda as TypeLambda
 import Data.Foldable (toList)
 import qualified Data.Map as Map
 import Data.Strict.Vector1 as Strict.Vector1 (fromList', uncons)
 import Data.Vector.Strict ((//))
-import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
-import qualified Semantic.Check.Info.Constructor as Semantic (ConstructorInfo (..))
-import qualified Semantic.Check.Info.Constructor as Semantic.ConstructorInfo
-import Semantic.Check.Info.Entry (EntryInfo (..))
 import qualified Semantic.Index.Constructor as Constructor
 import qualified Semantic.Index.Constructor as Constructor2
 import qualified Semantic.Index.Term as Term
@@ -32,12 +30,17 @@ import qualified Semantic.Shift as Shift
 import Semantic.Shift0 (shift)
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check)
+import qualified Semantic.Tree.Body as Semantic (Body (..))
 import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import qualified Semantic.Tree.Declarations as Semantic.Declarations
-import Semantic.Tree.Pattern (Failable (Unused), Pattern (..))
+import qualified Semantic.Tree.Info.Constructor as Semantic (ConstructorInfo (..))
+import qualified Semantic.Tree.Info.Constructor as Semantic.ConstructorInfo
+import Semantic.Tree.Info.Entry (EntryInfo (..))
+import Semantic.Tree.Pattern (Bounded (..), Failable (Unused), Pattern (..))
 import qualified Semantic.Tree.Pattern as Pattern
 import qualified Semantic.Tree.Statements as Semantic (Guard, Statements (..))
 import qualified Syntax.StringLiteral as StringLiteral
+import Prelude hiding (Bounded)
 
 data Statements scope
   = Done {done :: !(Expression scope)}
@@ -52,14 +55,13 @@ data Statements scope
         letBody :: !(Statements (Scope.Declaration ':+ scope))
       }
   | LetOne
-      { levity :: !(Type scope),
-        declaration :: !(Expression scope),
+      { declaration :: !(TypeLambda scope),
         body :: !(Statements (Scope.SimpleDeclaration ':+ scope))
       }
   | -- | A name for what something is once it is evaluated, which it is
     -- before what follows: what a bang pattern on a name makes.
     LetStrict
-      { declaration :: !(Expression scope),
+      { forced :: !(Expression scope),
         body :: !(Statements (Scope.SimpleDeclaration ':+ scope))
       }
   | Branch
@@ -89,26 +91,25 @@ instance Substitute.Functor Statements where
         }
     Bind {constructor, entryCount, check, thenx} ->
       Bind
-        { constructor = Substitute.map category constructor,
+        { constructor = Shift.map (Substitute.general category) constructor,
           entryCount,
           check = Substitute.map category check,
-          thenx = Substitute.map (Substitute.Over category) thenx
+          thenx = Substitute.map (Substitute.over category) thenx
         }
-    LetOne {levity, declaration, body} ->
+    LetOne {declaration, body} ->
       LetOne
-        { levity = Substitute.map category levity,
-          declaration = Substitute.map category declaration,
-          body = Substitute.map (Substitute.Over category) body
-        }
-    LetStrict {declaration, body} ->
-      LetStrict
         { declaration = Substitute.map category declaration,
-          body = Substitute.map (Substitute.Over category) body
+          body = Substitute.map (Substitute.over category) body
+        }
+    LetStrict {forced, body} ->
+      LetStrict
+        { forced = Substitute.map category forced,
+          body = Substitute.map (Substitute.over category) body
         }
     Let {declarations, letBody} ->
       Let
-        { declarations = Substitute.map (Substitute.Over category) declarations,
-          letBody = Substitute.map (Substitute.Over category) letBody
+        { declarations = Substitute.map (Substitute.over category) declarations,
+          letBody = Substitute.map (Substitute.over category) letBody
         }
     Branch {left, right} ->
       Branch
@@ -130,21 +131,31 @@ bind :: Pattern () Check scope -> Expression scope -> Statements (Scope.Pattern 
 bind Pattern.Signature {} _ _ = error "a pattern the checker does not leave"
 bind Pattern.Wildcard {levity = Solved levity, forced = False} check thenx =
   LetOne
-    { levity,
-      declaration = check,
+    { declaration = TypeLambda.mono levity check,
       body = Shift.map Shift.ReplaceWildcard thenx
     }
 bind Pattern.Wildcard {forced = True} check thenx =
   LetStrict
-    { declaration = check,
+    { forced = check,
       body = Shift.map Shift.ReplaceWildcard thenx
     }
-bind Pattern.Match {levity = Solved levity, match, irrefutable} check thenx = case match of
+bind patternx@Pattern.Match {levity = Solved levity, match, irrefutable} check thenx
+  | irrefutable =
+      LetOne
+        { declaration = TypeLambda.mono levity check,
+          body =
+            replace
+              (Pattern.children False $ shift match)
+              (shift patternx {irrefutable = False})
+              (Expression.bindingVariable levity)
+              (Shift.map Shift.LetPattern thenx)
+        }
+bind Pattern.Match {levity = Solved levity, match} check thenx = case match of
   Pattern.Constructor {constructor, patterns, constructorInfo = Solved constructorInfo} ->
     go (length patterns - 1)
     where
       -- todo this is `O(n^2)`
-      go (-1) = expand irrefutable levity constructor patterns constructorInfo check thenx
+      go (-1) = finalize levity constructor constructorInfo check thenx
       go index = case patterns Strict.Vector.! index of
         Pattern.Wildcard {forced = False} -> go (index - 1)
         target
@@ -173,7 +184,7 @@ bind Pattern.Match {levity = Solved levity, match, irrefutable} check thenx = ca
                   levity = Solved levity,
                   names = Map.empty,
                   match,
-                  irrefutable
+                  irrefutable = False
                 },
             target <- shift target,
             variable <- Term.Pattern $ Term.Select index Term.At,
@@ -184,23 +195,9 @@ bind Pattern.Match {levity = Solved levity, match, irrefutable} check thenx = ca
     go (length fields - 1)
     where
       go (-1)
-        | entryCount <- Semantic.ConstructorInfo.entryCount constructorInfo,
-          indexes <- (\Pattern.Field {index} -> index) <$> fields,
-          patterns <-
-            Strict.Vector.generate entryCount $ \index ->
-              Pattern.Wildcard
-                { startPosition = (),
-                  levity = Solved $ case constructorInfo of
-                    Semantic.ConstructorInfo {entries}
-                      | EntryInfo {levity} <- entries Strict.Vector.! index -> levity
-                    Semantic.Holding {entries}
-                      | EntryInfo {levity} <- entries Strict.Vector.! index -> levity
-                    Semantic.Newtype {} -> Type.lazy,
-                  names = Map.empty,
-                  forced = False
-                },
+        | indexes <- (\Pattern.Field {index} -> index) <$> fields,
           thenx <- Shift.map (Shift.RenamePattern (indexes Strict.Vector.!)) thenx =
-            expand irrefutable levity constructor patterns constructorInfo check thenx
+            finalize levity constructor constructorInfo check thenx
       go index = case fields Strict.Vector.! index of
         Pattern.Field {index = field, field = patternx} -> case patternx of
           Pattern.Wildcard {forced = False} -> go (index - 1)
@@ -233,7 +230,7 @@ bind Pattern.Match {levity = Solved levity, match, irrefutable} check thenx = ca
                   { startPosition = (),
                     levity = Solved levity,
                     match,
-                    irrefutable,
+                    irrefutable = False,
                     names = Map.empty
                   },
               target <- shift target,
@@ -262,7 +259,7 @@ bind Pattern.Match {levity = Solved levity, match, irrefutable} check thenx = ca
           { startPosition = (),
             levity = Solved Type.lazy,
             match,
-            irrefutable,
+            irrefutable = False,
             names = Map.empty
           },
       patterns <- Strict.Vector.fromList [head, tail],
@@ -287,7 +284,7 @@ bind Pattern.Match {levity = Solved levity, match, irrefutable} check thenx = ca
           { startPosition = (),
             levity = Solved levity,
             match,
-            irrefutable,
+            irrefutable = False,
             names = Map.empty
           } ->
         bind cons check (Shift.map Shift.SimplifyList thenx)
@@ -320,7 +317,7 @@ bind Pattern.Match {levity = Solved levity, match, irrefutable} check thenx = ca
           { startPosition = (),
             levity = Solved levity,
             match,
-            irrefutable,
+            irrefutable = False,
             names = Map.empty
           } ->
         bind patternx check thenx
@@ -369,94 +366,75 @@ bind Pattern.Match {levity = Solved levity, match, irrefutable} check thenx = ca
           (Expression.patternVariable levity)
           (Expression.float_ float $ shift evidence)
 
-expand ::
-  Bool ->
+replace ::
+  [Bounded scope] ->
+  Pattern () Check scope ->
+  Expression scope ->
+  Statements (Scope.Pattern ':+ scope) ->
+  Statements scope
+replace bounded patternx check thenx = case bounded of
+  [] -> Shift.map (Shift.Unshift $ error "bad irrefutable replace") thenx
+  Bounded bound lazy levity : bounded ->
+    LetOne
+      { declaration =
+          let done =
+                Expression.monoVariable
+                  (if lazy then Type.lazy else shift levity)
+                  (Term.Pattern bound)
+           in TypeLambda.monoLazy $ Expression.join_ $ bind patternx check Done {done},
+        body =
+          replace
+            (shift <$> bounded)
+            (shift patternx)
+            (shift check)
+            (Shift.map (Shift.ReplaceIrrefutable bound) thenx)
+      }
+
+finalize ::
   Type scope ->
   Constructor.Index scope ->
-  Strict.Vector (Pattern position Check scope) ->
   Semantic.ConstructorInfo scope ->
   Expression scope ->
   Statements (Scope.Pattern ':+ scope) ->
   Statements scope
-expand irrefutable levity constructor patterns constructorInfo check thenx =
+finalize levity constructor constructorInfo check thenx =
   LetOne
-    { levity,
-      declaration = check,
+    { declaration = TypeLambda.mono levity check,
       body =
         finish
-          irrefutable
-          (shift levity)
           (shift constructor)
-          (shift <$> patterns)
           (shift constructorInfo)
-          Expression.lambdaVariable
+          (Expression.bindingVariable levity)
           (Shift.map Shift.LetPattern thenx)
     }
 
-replace ::
-  Type scope ->
-  Constructor2.Index scope ->
-  Int ->
-  Expression scope ->
-  Statements (Scope.SimplePattern ':+ scope) ->
-  Int ->
-  Statements scope
-replace _ _ _ _ thenx (-1) = Shift.map (Shift.Unshift fail) thenx
-  where
-    fail = error "bad irrefutable replace"
-replace levity constructor entryCount check thenx n =
-  LetOne
-    { levity = Type.lazy,
-      declaration =
-        Expression.join_
-          Bind
-            { constructor,
-              entryCount,
-              check,
-              thenx =
-                Done
-                  { done = Expression.patternVariableAt levity n
-                  }
-            },
-      body =
-        replace
-          (shift levity)
-          (shift constructor)
-          entryCount
-          (shift check)
-          (Shift.map (Shift.ReplaceIrrefutable n) thenx)
-          (n - 1)
-    }
-
 finish ::
-  Bool ->
-  Type scope ->
   Constructor.Index scope ->
-  Strict.Vector (Pattern position Check scope) ->
   Semantic.ConstructorInfo scope ->
   Expression scope ->
   Statements (Scope.Pattern ':+ scope) ->
   Statements scope
-finish irrefutable levity constructor patterns constructorInfo check thenx
-  | all wildcard patterns,
-    thenx <- Shift.map Shift.FinishPattern thenx =
-      case constructorInfo of
-        Semantic.Newtype ->
-          LetOne
-            { levity,
-              declaration = Expression.newtype_ constructor check Expression.Destruct,
-              body = Shift.map Shift.FinishNewtype thenx
-            }
-        Semantic.ConstructorInfo {entries}
-          | irrefutable -> replace levity constructor entryCount check thenx (length patterns - 1)
-          | otherwise -> Bind {constructor, entryCount, check, thenx}
-          where
-            entryCount = length entries
-        Semantic.Holding {} -> error "a pattern holds nothing"
-  where
-    wildcard Pattern.Wildcard {forced = False} = True
-    wildcard _ = False
-finish _ _ _ _ _ _ _ = error "bad finish"
+finish constructor constructorInfo check thenx =
+  case constructorInfo of
+    -- What the newtype holds is named, and not put where the name is used:
+    -- what it holds may have a @forall@ of its own that requires something,
+    -- and a use of the name gives it the evidence, which putting it there
+    -- would lose.
+    Semantic.Newtype ->
+      LetOne
+        { declaration = TypeLambda.monoLazy $ Expression.unwrap newtypex check,
+          body = Shift.map (Shift.FinishNewtype Shift.:. Shift.FinishPattern) thenx
+        }
+      where
+        Constructor.Index {typeIndex = newtypex} = constructor
+    Semantic.ConstructorInfo {entries} ->
+      Bind
+        { constructor,
+          entryCount = length entries,
+          check,
+          thenx = Shift.map Shift.FinishPattern thenx
+        }
+    Semantic.Holding {} -> error "a pattern holds nothing"
 
 true :: Pattern () Check scope
 true =
@@ -479,24 +457,34 @@ true =
 ifx :: Expression scope -> Expression scope -> Statements scope
 ifx condition thenx = bind true condition Done {done = shift thenx}
 
-simplify :: Semantic.Statements Semantic.Guard Normal Check scope -> Statements scope
-simplify = \case
-  Semantic.Done {done} -> Done {done = Expression.simplify done}
-  Semantic.Run {effect, after} ->
-    bind
-      true
-      (Expression.simplify effect)
-      (shift $ simplify after)
-  Semantic.Bind {patternx, effect, thenx} ->
-    bind
-      (Pattern.anonymize patternx)
-      (Expression.simplify effect)
-      (simplify thenx)
-  Semantic.Let {declarations = Semantic.Declarations.Local declarations, body} ->
-    Let
-      { declarations = Declarations.simplify declarations,
-        letBody = simplify body
-      }
+class Simplify statements where
+  simplify :: statements Normal Check scope -> Statements scope
+
+instance (guard ~ Semantic.Guard) => Simplify (Semantic.Statements guard) where
+  simplify = \case
+    Semantic.Done {done} -> Done {done = Expression.simplify done}
+    Semantic.Run {effect, after} ->
+      bind
+        true
+        (Expression.simplify effect)
+        (shift $ simplify after)
+    Semantic.Bind {patternx, effect, thenx} ->
+      bind
+        (Pattern.anonymize patternx)
+        (Expression.simplify effect)
+        (simplify thenx)
+    Semantic.Let {declarations = Semantic.Declarations.Local declarations, body} ->
+      Let
+        { declarations = Declarations.simplify declarations,
+          letBody = simplify body
+        }
+
+instance Simplify Semantic.Body where
+  simplify = \case
+    Semantic.Body {body} ->
+      Done {done = Expression.simplify body}
+    Semantic.Guards {guards} ->
+      foldr1 (<>) (simplify <$> guards)
 
 call :: Statements scope -> Expression scope -> Statements scope
 call statements argument = case statements of
@@ -513,15 +501,14 @@ call statements argument = case statements of
       { declarations,
         letBody = call letBody (shift argument)
       }
-  LetOne {levity, declaration, body} ->
+  LetOne {declaration, body} ->
     LetOne
-      { levity,
-        declaration,
+      { declaration,
         body = call body (shift argument)
       }
-  LetStrict {declaration, body} ->
+  LetStrict {forced, body} ->
     LetStrict
-      { declaration,
+      { forced,
         body = call body (shift argument)
       }
   Branch {left, right} ->

@@ -35,7 +35,7 @@ instance Substitute.Functor Data where
   map category Data {parameters, definition} =
     Data
       { parameters = Substitute.map category <$> parameters,
-        definition = Substitute.map (Substitute.Over category) definition
+        definition = Substitute.map (Substitute.over category) definition
       }
 
 type Definition = DefinitionF Normal Void

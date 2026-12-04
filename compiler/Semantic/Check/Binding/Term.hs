@@ -8,7 +8,7 @@ import Control.Monad.ST (ST)
 import qualified Core.Tree.Forall as Core (mono)
 import qualified Core.Tree.Forall as Simple (Forall)
 import qualified Core.Tree.Type as Type
-import qualified Core.Type.Functor as Core (mapLogical, shiftLogical)
+import qualified Core.Type.Substitute as Type.Substitute
 import Data.Void (Void)
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment (..), GroupTerm)
@@ -27,7 +27,7 @@ newtype TermBinding s scope = TermBinding
 
 instance Shift0.Functor (Type s) where
   map category = \case
-    Wobbly typex -> Wobbly (Core.mapLogical category typex)
+    Wobbly typex -> Wobbly (Type.Substitute.shiftWith category typex)
     Rigid typex -> Rigid (Shift0.map category typex)
 
 instance Shift0.Functor (TermBinding s) where
@@ -52,4 +52,4 @@ local Declaration {typex} = TermBinding $ do
 group :: ST s () -> Unify.Type s scopes -> TermBinding s (GroupTerm ':+ scopes)
 group used typex = TermBinding $ do
   used
-  pure $ Wobbly $ Core.mono (Type.Constructor Type2.Lazy) $ Core.shiftLogical typex
+  pure $ Wobbly $ Core.mono (Type.Constructor Type2.Lazy) $ Type.Substitute.shift typex

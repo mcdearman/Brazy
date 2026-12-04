@@ -33,14 +33,15 @@
 -- that are another definition at the top of a module given arguments.
 module Core.Eta (expand, standing) where
 
-import Core.Arity (Arity (..), alias)
+import Core.Arity (Arity (..), aliasing)
+import Core.Tree.Constraints (ConstraintsF (Value))
 import qualified Core.Arity as Arity (measure)
 import Core.Tree.Declaration (Declaration (..))
 import Core.Tree.Declarations (Declarations (..))
 import qualified Core.Tree.Declarations as Declarations (none)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Core.Tree.Expression (Expression (..), lambdaVariable)
-import Core.Tree.Instanciation (Instanciation, InstanciationF (Instanciation, Mono))
+import Core.Tree.Instanciation (Instanciation, InstanciationF ((::<>)), StrategyF (Instanciation, Mono))
 import qualified Core.Tree.Statements as Flow (Statements (..))
 import qualified Core.Tree.Module as Core (Module (..))
 import Core.Tree.TypeLambda (TypeLambdaOver (..))
@@ -104,14 +105,15 @@ left known Declaration {definition = TypeLambdaOver {result}} = under result
     under :: Expression scope -> Int
     under = \case
       Lambda {body} -> under body
-      Newtype {argument} -> under argument
+      Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} -> under result
+      Unwrap {expression} -> under expression
       Join {statements} -> flow statements
       expression -> wanting known expression
     flow :: Flow.Statements scope -> Int
     flow = \case
       Flow.Done {done} -> under done
       Flow.Let {declarations, letBody} | Declarations.none declarations -> flow letBody
-      Flow.LetOne {declaration, body} | alias declaration -> flow body
+      Flow.LetOne {declaration, body} | aliasing declaration -> flow body
       _ -> 0
 
 -- |
@@ -124,14 +126,15 @@ standing Declaration {definition = TypeLambdaOver {result}} = under result
     under :: Expression scope -> Maybe (Int, Int)
     under = \case
       Lambda {body} -> under body
-      Newtype {argument} -> under argument
+      Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} -> under result
+      Unwrap {expression} -> under expression
       Join {statements} -> flow statements
       expression -> heading expression
     flow :: Flow.Statements scope -> Maybe (Int, Int)
     flow = \case
       Flow.Done {done} -> under done
       Flow.Let {declarations, letBody} | Declarations.none declarations -> flow letBody
-      Flow.LetOne {declaration, body} | alias declaration -> flow body
+      Flow.LetOne {declaration, body} | aliasing declaration -> flow body
       _ -> Nothing
     heading :: Expression scope -> Maybe (Int, Int)
     heading = \case
@@ -152,7 +155,9 @@ declaration known original@Declaration {name, definition = TypeLambdaOver {param
     under :: Expression scope -> Expression scope
     under = \case
       Lambda {body} -> Lambda {body = under body}
-      Newtype {constructor, argument, direction} -> Newtype {constructor, argument = under argument, direction}
+      Wrap {newtypex, wrapped = wrapped@TypeLambdaOver {constraints = Value {}, result}} ->
+        Wrap {newtypex, wrapped = wrapped {result = under result}}
+      Unwrap {newtypex, expression, instanciation} -> Unwrap {newtypex, expression = under expression, instanciation}
       Join {statements} -> Join {statements = flow statements}
       expression -> wrap (wanting known expression) expression
     flow :: Flow.Statements scope -> Flow.Statements scope
@@ -160,8 +165,8 @@ declaration known original@Declaration {name, definition = TypeLambdaOver {param
       Flow.Done {done} -> Flow.Done {done = under done}
       Flow.Let {declarations, letBody}
         | Declarations.none declarations -> Flow.Let {declarations, letBody = flow letBody}
-      Flow.LetOne {levity, declaration = named, body}
-        | alias named -> Flow.LetOne {levity, declaration = named, body = flow body}
+      Flow.LetOne {declaration = named, body}
+        | aliasing named -> Flow.LetOne {declaration = named, body = flow body}
       other -> other
     wrap :: Int -> Expression scope -> Expression scope
     wrap count expression
@@ -200,14 +205,14 @@ top = \case
 -- out.
 atom :: Expression scope -> Bool
 atom = \case
-  Variable {instanciation = Mono {}} -> True
+  Variable {instanciation = _ ::<> Mono {}} -> True
   Integer {} -> True
   Character {} -> True
   Constructor {arguments} -> null arguments
   -- A method of evidence that is there.
-  Method {evidence, instanciation = Mono {}} -> held evidence
+  Method {evidence, instanciation = _ ::<> Mono {}} -> held evidence
   -- A number that is written.
-  Call {function = Method {method, evidence, instanciation = Mono {}}, argument = Integer {}} ->
+  Call {function = Method {method, evidence, instanciation = _ ::<> Mono {}}, argument = Integer {}} ->
     method == Method.fromInteger && held evidence
   _ -> False
 
@@ -215,13 +220,13 @@ atom = \case
 -- Whether the evidence a definition is given is there already.
 ready :: Instanciation scope -> Bool
 ready = \case
-  Mono {} -> True
-  Instanciation evidence -> all held evidence
+  _ ::<> Mono {} -> True
+  _ ::<> Instanciation evidence -> all held evidence
 
 -- |
 -- Whether evidence is there already, and not made of other evidence.
 held :: Evidence.EvidenceF logicalEvidence logicalType scope -> Bool
 held = \case
-  Evidence.Variable {instanciation = Mono {}} -> True
+  Evidence.Variable {instanciation = _ ::<> Mono {}} -> True
   Evidence.Super {base} -> held base
   _ -> False

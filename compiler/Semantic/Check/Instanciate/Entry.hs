@@ -7,15 +7,15 @@
 module Semantic.Check.Instanciate.Entry where
 
 import Control.Monad.ST (ST)
-import Core.Substitute (substituteType)
 import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Entry (Entry, EntryF (..))
 import Core.Tree.Forall (ForallOver (..))
-import Core.Tree.Instanciation (InstanciationF (..))
+import Core.Tree.Instanciation (StrategyF (..))
+import qualified Core.Tree.Instanciation as Instanciation (strategy)
 import qualified Core.Tree.Forall as Forall (mono)
 import Core.Tree.Type (TypeF (Constructor))
+import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Vector.Strict as Strict
-import qualified Data.Vector.Strict as Strict.Vector
 import Error (unsupportedFeaturePolymorphicComponents)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import qualified Semantic.Check.Mask as Mask
@@ -43,30 +43,30 @@ instanciate :: Position -> Strict.Vector (Unify.Type s scope) -> Entry (Local ':
 instanciate position fresh Entry {entry = scheme@ForallOver {parameters, constraints, result}, levity}
   | null parameters,
     Value {} <- constraints,
-    entry <- substituteType types (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result) =
+    entry <- Type.Substitute.substitute types (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result) =
       EntryInstance
         { position,
           entry,
-          scheme = Forall.mono (substituteType types levity) entry,
+          scheme = Forall.mono (Type.Substitute.substitute types levity) entry,
           quantified = False,
-          levity = substituteType types levity
+          levity = Type.Substitute.substitute types levity
         }
   | otherwise =
       EntryInstance
         { position,
           entry = unsupportedFeaturePolymorphicComponents position,
-          scheme = substituteType types scheme,
+          scheme = Type.Substitute.substitute types scheme,
           quantified = True,
           -- What requires something is a function of the evidence for it.
           -- That function is what is held, and not something that is yet to
           -- be worked out to be it, so that it can be given the evidence
           -- wherever it is taken out.
           levity = case constraints of
-            Value {} -> substituteType types levity
+            Value {} -> Type.Substitute.substitute types levity
             Constraints {} -> Constructor Type2.Strict
         }
   where
-    types = Strict.Vector.toLazy fresh
+    types = fresh
 
 -- |
 -- The type of what is held, where it is taken out with nothing said of what
@@ -78,7 +78,7 @@ taken context position EntryInstance {entry, scheme, quantified}
   | not quantified = pure entry
   | otherwise = do
       (typex, instanciation) <- Unify.instanciate context position scheme
-      case instanciation of
+      case Instanciation.strategy instanciation of
         Mono {} -> pure typex
         Instanciation {} -> unsupportedFeaturePolymorphicComponents position
 

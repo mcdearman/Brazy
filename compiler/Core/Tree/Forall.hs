@@ -10,8 +10,8 @@ import Core.Tree.Constraints (ConstraintsF (Value))
 import qualified Core.Tree.Constraints as Constraints
 import Core.Tree.Type (TypeF)
 import qualified Core.Tree.Type as Type
-import qualified Core.Type.Functor as Core (Functor (..))
 import qualified Core.Type.Show as Core (Show (..))
+import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Kind as Kind
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
@@ -26,6 +26,8 @@ import qualified Semantic.Tree.Scheme as Solved
 import qualified Semantic.Tree.TypePattern as Solved.TypePattern
 
 type Forall = ForallOver TypeF Void
+
+type InstanceHeader = ForallOver Instance Void
 
 -- todo: Having `constraints` here makes sense if `result` is a `Type` but it
 -- makes less sence for binding groups. The problem is that `constraints` stores
@@ -66,25 +68,17 @@ instance (Shift.Functor (typef logical)) => Shift.Functor (ForallOver typef logi
       }
 
 instance
-  (logical ~ Void, Substitute.TypeFunctor typef, Shift.Functor (typef Void)) =>
+  (logical ~ Void, Type.Substitute.Functor typef, Shift.Functor (typef Void)) =>
   Substitute.Functor (ForallOver typef logical)
   where
-  map category = Substitute.mapType (Substitute.anyEvidence category)
+  map = Type.Substitute.mapDefault
 
-instance (Substitute.TypeFunctor typex) => Substitute.TypeFunctor (ForallOver typex) where
-  mapType category ForallOver {parameters, constraints, result} =
+instance (Type.Substitute.Functor typex) => Type.Substitute.Functor (ForallOver typex) where
+  map category ForallOver {parameters, constraints, result} =
     ForallOver
-      { parameters = Substitute.mapType category <$> parameters,
-        constraints = Substitute.mapType category constraints,
-        result = Substitute.mapType (Substitute.Over category) result
-      }
-
-instance (Core.Functor typex) => Core.Functor (ForallOver typex) where
-  map f ForallOver {parameters, constraints, result} =
-    ForallOver
-      { parameters = Core.map f <$> parameters,
-        constraints = Core.map f constraints,
-        result = Core.map f result
+      { parameters = Type.Substitute.map category <$> parameters,
+        constraints = Type.Substitute.map category constraints,
+        result = Type.Substitute.map (Type.Substitute.over category) result
       }
 
 mono ::
@@ -124,3 +118,41 @@ map (Map map) ForallOver {parameters, constraints, result} =
       constraints,
       result = map result
     }
+
+-- |
+-- What an instance's header says once its parameters and what it requires
+-- of them are said. That something holds of its parameters is required with
+-- evidence, in the constraints. That a parameter is a particular type,
+--
+-- > instance (a ~ Int) => C (T a)
+--
+-- needs none: the instance is one for the type whatever it is given, and
+-- where it is used what the type is given is made that type. Each such
+-- parameter is here by its place, with the type it is to be.
+type Instance :: Kind.Type -> Environment -> Kind.Type
+data Instance logical scope = Instance
+  { -- | The types it is an instance for, in terms of its parameters.
+    types :: !(Strict.Vector (TypeF logical scope)),
+    equated :: !(Strict.Vector (Int, TypeF logical scope))
+  }
+  deriving (Show)
+
+instance Shift0.Functor (Instance logical) where
+  map = Shift.mapDefault
+
+instance Shift.Functor (Instance logical) where
+  map category Instance {types, equated} =
+    Instance
+      { types = Shift.map category <$> types,
+        equated = fmap (\(index, typex) -> (index, Shift.map category typex)) equated
+      }
+
+instance Type.Substitute.Functor Instance where
+  map category Instance {types, equated} =
+    Instance
+      { types = Type.Substitute.map category <$> types,
+        equated = fmap (\(index, typex) -> (index, Type.Substitute.map category typex)) equated
+      }
+
+instance Core.Show Instance where
+  showsPrec = showsPrec

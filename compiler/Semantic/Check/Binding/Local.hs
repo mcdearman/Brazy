@@ -10,8 +10,8 @@ module Semantic.Check.Binding.Local where
 import Control.Monad.ST (ST)
 import qualified Core.Tree.Evidence as Simple (Evidence)
 import Core.Tree.Type as Simple (Type)
-import qualified Core.Evidence.Functor as Core.Evidence
-import qualified Core.Type.Functor as Core
+import qualified Core.Evidence.Substitute as Evidence.Substitute
+import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Kind (Type)
 import Data.Map (Map)
 import Data.STRef (STRef)
@@ -54,7 +54,7 @@ instance Shift0.Functor (LocalBinding s) where
     Wobbly {label, wobbly} ->
       Wobbly
         { label,
-          wobbly = Core.mapLogical category wobbly
+          wobbly = Type.Substitute.shiftWith category wobbly
         }
 
 -- |
@@ -96,13 +96,13 @@ data Equality s scope
 
 shiftEquality :: Equality s scope -> Equality s (scope' ':+ scope)
 shiftEquality = \case
-  Equality index typex -> Equality (Shift0.map Shift0.Shift index) (Core.shiftLogical typex)
-  Hidden logical typex -> Hidden (Shift0.map Shift0.Shift logical) (Core.shiftLogical typex)
+  Equality index typex -> Equality (Shift0.map Shift0.Shift index) (Type.Substitute.shift typex)
+  Hidden logical typex -> Hidden (Shift0.map Shift0.Shift logical) (Type.Substitute.shift typex)
   Given classx subject evidence ->
-    Given (Shift0.map Shift0.Shift classx) (Core.shiftLogical subject) (Core.Evidence.shiftLogical evidence)
+    Given (Shift0.map Shift0.Shift classx) (Type.Substitute.shift subject) (Evidence.Substitute.shift Shift0.Shift evidence)
   Late waiting -> Late waiting
   Grouping members ->
-    Grouping [(Shift0.map Shift0.Shift index, Core.shiftLogical kind) | (index, kind) <- members]
+    Grouping [(Shift0.map Shift0.Shift index, Type.Substitute.shift kind) | (index, kind) <- members]
   Expanding index -> Expanding (Shift0.map Shift0.Shift index)
 
 data Constraint scope = Constraint

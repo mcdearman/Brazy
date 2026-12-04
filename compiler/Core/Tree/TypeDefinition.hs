@@ -55,7 +55,7 @@ instance Substitute.Functor TypeDefinition where
     Class classx ->
       Class (Substitute.map category classx)
     Synonym definition ->
-      Synonym (Substitute.map (Substitute.Over category) definition)
+      Synonym (Substitute.map (Substitute.over category) definition)
 
 simplify :: Solved.TypeDefinition2 locality Identity Normal Check scope -> TypeDefinition scope
 simplify (Solved.Synonym (Identity (_ Solved.Synonym.::: body))) = case body of

@@ -7,15 +7,14 @@
 module Semantic.Check.Binding.Type where
 
 import Control.Monad.ST (ST)
-import Core.Tree.Constraints (Prerequisites)
+import Core.Tree.Forall (InstanceHeader)
 import qualified Core.Tree.Type as Core.Type
 import qualified Core.Tree.Type as Simple (Type)
 import qualified Core.Tree.TypeDeclaration as Core.TypeDeclaration
 import qualified Core.Tree.TypeDeclaration as Simple (TypeDeclaration)
 import qualified Core.Tree.TypeDeclarationExtra as Core.TypeDeclarationExtra
 import {-# SOURCE #-} qualified Core.Tree.TypeDeclarationExtra as Simple (TypeDeclarationExtra)
-import Core.Type.Functor (shiftLogical)
-import qualified Core.Type.Functor as Core
+import qualified Core.Type.Substitute as Type.Substitute
 import Data.Functor.Compose (Compose (..))
 import Data.Functor.Identity (Identity (..))
 import qualified Data.Kind
@@ -33,7 +32,6 @@ import Semantic.Layout (Group)
 import qualified Semantic.Locality as Locality
 import Semantic.Scope (Environment (..), GroupType)
 import qualified Semantic.Scope as Scope
-import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check, Resolve)
 import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
@@ -55,7 +53,7 @@ data Kind s scope
 
 instance Shift0.Functor (Kind s) where
   map category = \case
-    Wobbly typex -> Wobbly (Core.mapLogical category typex)
+    Wobbly typex -> Wobbly (Type.Substitute.shiftWith category typex)
     Rigid typex -> Rigid (Shift0.map category typex)
 
 type TypeBinding :: Data.Kind.Type -> Environment -> Data.Kind.Type
@@ -79,27 +77,25 @@ data TypeBinding s scope = TypeBinding
 -- a @deriving@ clause asks for.
 data Requires s scope = Requires
   { clause :: !Bool,
-    prerequisites :: ST s (Prerequisites scope)
+    prerequisites :: ST s (InstanceHeader scope)
   }
 
-mapRequires :: Shift.Category scope scope' -> Requires s scope -> Requires s scope'
+mapRequires :: Shift0.Category scope scope' -> Requires s scope -> Requires s scope'
 mapRequires category Requires {clause, prerequisites} =
-  Requires {clause, prerequisites = fmap (Shift.map category) prerequisites}
+  Requires {clause, prerequisites = fmap (Shift0.map category) prerequisites}
 
 instance Shift0.Functor (TypeBinding s) where
-  map category0 TypeBinding {label, kind, synonym, source, extra, content, dataInstances, classInstances} =
+  map category TypeBinding {label, kind, synonym, source, extra, content, dataInstances, classInstances} =
     TypeBinding
       { label,
-        kind = fmap (Shift0.map category0) kind,
-        synonym = fmap (Shift.map category) synonym,
-        source = fmap (Shift.map category) source,
-        content = fmap (Shift.map category) content,
-        extra = fmap (Shift.map category) <$> extra,
-        dataInstances = Map.map (mapRequires category) $ Shift.mapInstances category dataInstances,
-        classInstances = Map.map (mapRequires category) $ Shift.mapInstances category classInstances
+        kind = Shift0.map category <$> kind,
+        synonym = Shift0.map category <$> synonym,
+        source = Shift0.map category <$> source,
+        content = Shift0.map category <$> content,
+        extra = fmap (Shift0.map category) <$> extra,
+        dataInstances = Map.map (mapRequires category) $ Shift0.mapInstances category dataInstances,
+        classInstances = Map.map (mapRequires category) $ Shift0.mapInstances category classInstances
       }
-    where
-      category = Shift.lift category0
 
 global ::
   ( Type.Link Locality.Global ->
@@ -221,7 +217,7 @@ group :: Position -> Label.TypeBinding scope -> Unify.Type s scopes -> TypeBindi
 group position Label.TypeBinding {name, constructorNames} binding =
   TypeBinding
     { label = Label.TypeBinding {name, constructorNames},
-      kind = pure $ Wobbly $ shiftLogical binding,
+      kind = pure $ Wobbly $ Type.Substitute.shift binding,
       content = abort,
       extra = abort,
       synonym = pure Type.NoSynonym,

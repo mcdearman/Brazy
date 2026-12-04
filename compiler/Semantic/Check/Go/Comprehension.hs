@@ -8,7 +8,6 @@ import Control.Monad.ST (ST)
 import Core.Tree.Type ((#))
 import qualified Core.Tree.Type as Core
 import qualified Core.Tree.Type as Type
-import Core.Type.Functor (shiftLogical)
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.Declarations as Declarations
 import {-# SOURCE #-} qualified Semantic.Check.Go.Expression as Expression
@@ -20,6 +19,7 @@ import qualified Semantic.Tree.Pattern as Semantic.Pattern
 import qualified Semantic.Tree.Statements as Semantic
 import qualified Semantic.Tree.Statements as Solved
 import qualified Semantic.Unify as Unify
+import qualified Core.Type.Substitute as Type.Substitute
 
 check ::
   Context s scope ->
@@ -42,12 +42,14 @@ check context typex = \case
     effect <- Expression.check context Core.bool effect
     after <- check context typex after
     pure $ do
+      effectType <- Unify.solve context startPosition Core.bool
+      afterType <- Unify.solve context startPosition kept
       effect <- effect
       after <- after
       pure
         Solved.Run
           { startPosition,
-            evidence = Solved Semantic.List,
+            evidence = Solved (Semantic.List effectType afterType),
             effect,
             after
           }
@@ -59,24 +61,26 @@ check context typex = \case
     Unify.unify context startPosition (monad # output) typex
     effect <- Expression.check context (monad # input) effect
     patternx <- Pattern.check context Type.lazy input patternx
-    thenx <- check (Pattern.augment patternx context) (shiftLogical $ monad # output) thenx
+    thenx <- check (Pattern.augment patternx context) (Type.Substitute.shift $ monad # output) thenx
     Pattern.sealed context patternx [input, monad # output]
     pure $ do
       patternx <- Pattern.solve context patternx
+      effectType <- Unify.solve context startPosition input
+      afterType <- Unify.solve context startPosition output
       effect <- effect
       thenx <- thenx
       pure
         Solved.Bind
           { startPosition,
             patternx,
-            evidence = Solved Semantic.List,
+            evidence = Solved (Semantic.List effectType afterType),
             effect,
             thenx,
             fail = not neverFail
           }
   Semantic.Let {startPosition, declarations, body} -> do
     context Declarations.:& declarations <- Declarations.check context declarations
-    body <- check context (shiftLogical typex) body
+    body <- check context (Type.Substitute.shift typex) body
     pure $ do
       declarations <- declarations
       body <- body

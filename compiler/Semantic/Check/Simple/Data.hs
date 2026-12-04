@@ -5,7 +5,6 @@
 module Semantic.Check.Simple.Data where
 
 import Control.Monad.ST (ST)
-import Core.Substitute (logicalType)
 import Core.Tree.Data (Data (..), DefinitionF (..))
 import Semantic.Check.Instanciate.Constructor (Use (..))
 import {-# SOURCE #-} Semantic.Check.Context (Context)
@@ -14,10 +13,11 @@ import qualified Semantic.Check.Instanciate.Data as DataInstance
 import qualified Semantic.Check.Simple.Constructor as Constructor
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
+import qualified Core.Type.Substitute as Type.Substitute
 
 instanciate :: Use -> Context s scope -> Position -> Data scope -> ST s (DataInstance s scope)
 instanciate use _ position Data {parameters, definition = Definition {constructors, selectors, brand}} = do
-  types <- traverse (Unify.fresh . logicalType) parameters
+  types <- traverse (Unify.fresh . Type.Substitute.logical) parameters
   constructors <- traverse (Constructor.instanciate use position brand types) constructors
   let datax =
         DataInstance

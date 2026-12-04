@@ -6,7 +6,6 @@ module Semantic.Check.Go.Alternative where
 
 import Control.Monad.ST (ST)
 import qualified Core.Tree.Type as Core.Type
-import Core.Type.Functor (shiftLogical)
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.RightHandSide as RightHandSide
 import qualified Semantic.Check.Temporary.Pattern as Pattern
@@ -15,6 +14,7 @@ import Semantic.Stage (Check, Resolve)
 import qualified Semantic.Tree.Alternative as Semantic
 import qualified Semantic.Tree.Alternative as Solved
 import qualified Semantic.Unify as Unify
+import qualified Core.Type.Substitute as Type.Substitute
 
 check ::
   Context s scope ->
@@ -24,7 +24,7 @@ check ::
   ST s (Unify.Solve s (Solved.Alternative Group Check scope))
 check context typex binder Semantic.Alternative {parameter, rightHandSide} = do
   parameter <- Pattern.check context Core.Type.lazy binder parameter
-  rightHandSide <- RightHandSide.check (Pattern.augment parameter context) (shiftLogical typex) rightHandSide
+  rightHandSide <- RightHandSide.check (Pattern.augment parameter context) (Type.Substitute.shift typex) rightHandSide
   Pattern.sealed context parameter [binder, typex]
   pure $ do
     parameter <- Pattern.solve context parameter

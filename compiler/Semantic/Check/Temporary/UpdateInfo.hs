@@ -2,32 +2,36 @@
 -- |
 -- What is known of a record update, while checking: what is known of each
 -- constructor is still being worked out. Solving it gives the one in
--- "Semantic.Check.Info.Update".
+-- "Semantic.Tree.Info.Update".
 module Semantic.Check.Temporary.UpdateInfo where
 
 import qualified Data.Strict.Maybe as Strict (Maybe)
 import qualified Data.Vector.Strict as Strict (Vector)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
-import qualified Semantic.Check.Info.Update as Solved
-import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
-import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
+import qualified Semantic.Tree.Info.Update as Solved
 import qualified Semantic.Unify as Unify
+import Syntax.Position (Position)
 
-newtype UpdateInfo s scope = UpdateInfo
-  { updateInfo :: Strict.Vector (Update s scope)
-  }
+data UpdateInfo s scope
+  = Newtype
+  | Updates
+      { position :: !Position,
+        updates :: !(Strict.Vector (Update s scope))
+      }
 
 data Update s scope = Update
-  { constructorInfo :: !(ConstructorInfo s scope),
+  { levities :: !(Strict.Vector (Unify.Type s scope)),
     selectorIndexes :: !(Strict.Vector (Strict.Maybe Int))
   }
 
 solve :: Context s scope -> UpdateInfo s scope -> Unify.Solve s (Solved.UpdateInfo scope)
-solve context UpdateInfo {updateInfo} = do
-  updateInfo <- traverse (solveUpdate context) updateInfo
-  pure Solved.UpdateInfo {updateInfo}
+solve context = \case
+  Newtype -> pure Solved.Newtype
+  Updates {position, updates} -> do
+    updates <- traverse (solveUpdate context position) updates
+    pure Solved.Updates {updates}
 
-solveUpdate :: Context s scope -> Update s scope -> Unify.Solve s (Solved.Update scope)
-solveUpdate context Update {constructorInfo, selectorIndexes} = do
-  constructorInfo <- ConstructorInfo.solve context constructorInfo
-  pure Solved.Update {constructorInfo, selectorIndexes}
+solveUpdate :: Context s scope -> Position -> Update s scope -> Unify.Solve s (Solved.Update scope)
+solveUpdate context position Update {levities, selectorIndexes} = do
+  levities <- traverse (Unify.solve context position) levities
+  pure Solved.Update {levities, selectorIndexes}

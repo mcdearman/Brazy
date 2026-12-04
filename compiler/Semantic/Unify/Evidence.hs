@@ -64,10 +64,10 @@ unify context position Variable {variable = index, instanciation} Variable {vari
       Instanciation.unify context position instanciation instanciation'
 unify context position (Logical (Shift logical)) evidence' = do
   evidence' <- unshift context position evidence'
-  unify (Shift.unshift context) position (Logical logical) evidence'
+  unify (Shift0.unshift context) position (Logical logical) evidence'
 unify context position evidence (Logical (Shift logical')) = do
   evidence <- unshift context position evidence
-  unify (Shift.unshift context) position evidence (Logical logical')
+  unify (Shift0.unshift context) position evidence (Logical logical')
 unify _ _ (Held term) (Held term')
   | term == term' = pure ()
 unify context position Applied {function, arguments} Applied {function = function', arguments = arguments'} = do

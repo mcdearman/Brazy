@@ -106,7 +106,7 @@ instance (logical ~ Void) => Substitute.Functor (ConstructorF instanciate logica
       }
     where
       mapAsked Asked {classx, subject} =
-        Asked {classx = Substitute.map category classx, subject = Substitute.map category subject}
+        Asked {classx = Shift.map (Substitute.general category) classx, subject = Substitute.map category subject}
 
 simplifyAsked :: Solved.Asked Check scope -> Asked scope
 simplifyAsked Solved.Asked {classx, subject} = Asked {classx, subject = Type.simplify subject}
