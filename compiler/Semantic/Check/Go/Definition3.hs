@@ -16,7 +16,7 @@ import Semantic.Check.Context (Context (..))
 import qualified Semantic.Check.Binding.Type as TypeBinding
 import qualified Semantic.Index.Constructor as Constructor
 import qualified Semantic.Index.Table.Type as Type
-import qualified Semantic.Shift as Shift
+import qualified Semantic.Index.Type2 as Type2 (partialUnshift)
 import qualified Semantic.Tree.Alternative as Alternative (Alternative (..))
 import qualified Semantic.Tree.Body as Body (Body (..))
 import qualified Semantic.Tree.Expression as Expression (Expression (..))
@@ -101,7 +101,7 @@ indexed Context {typeEnvironment} (Semantic.Label _ definition) = case definitio
     -- The patterns are two scopes in: that of the definitions this one is
     -- defined with, and that of what it defines for itself. A type that
     -- is defined in the second is not looked for.
-    constructor Constructor.Index {typeIndex} = case Shift.partialUnshift Nothing typeIndex >>= Shift.partialUnshift Nothing of
+    constructor Constructor.Index {typeIndex} = case Type2.partialUnshift Nothing typeIndex >>= Type2.partialUnshift Nothing of
       Nothing -> pure False
       Just typeIndex -> do
         let get index = assumeData <$> TypeBinding.content (typeEnvironment Type.! index)

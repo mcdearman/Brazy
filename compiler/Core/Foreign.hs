@@ -51,7 +51,7 @@ callThrough definition = callWith unwrap
   where
     unwrap typex = case spine typex [] of
       (Type.Constructor (Type2.Index index), arguments)
-        | Just found <- Shift.partialUnshift Nothing (Type2.Index index) -> do
+        | Just found <- Type2.partialUnshift Nothing (Type2.Index index) -> do
             Data {definition = Definition {brand, constructors}} <- definition found
             pure $ case (brand, toList constructors) of
               (Brand.Newtype, [Constructor {entries}])

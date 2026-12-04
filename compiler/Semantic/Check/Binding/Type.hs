@@ -33,7 +33,6 @@ import Semantic.Layout (Group)
 import qualified Semantic.Locality as Locality
 import Semantic.Scope (Environment (..), GroupType)
 import qualified Semantic.Scope as Scope
-import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check, Resolve)
 import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
@@ -82,24 +81,22 @@ data Requires s scope = Requires
     prerequisites :: ST s (Prerequisites scope)
   }
 
-mapRequires :: Shift.Category scope scope' -> Requires s scope -> Requires s scope'
+mapRequires :: Shift0.Category scope scope' -> Requires s scope -> Requires s scope'
 mapRequires category Requires {clause, prerequisites} =
-  Requires {clause, prerequisites = fmap (Shift.map category) prerequisites}
+  Requires {clause, prerequisites = fmap (Shift0.map category) prerequisites}
 
 instance Shift0.Functor (TypeBinding s) where
-  map category0 TypeBinding {label, kind, synonym, source, extra, content, dataInstances, classInstances} =
+  map category TypeBinding {label, kind, synonym, source, extra, content, dataInstances, classInstances} =
     TypeBinding
       { label,
-        kind = fmap (Shift0.map category0) kind,
-        synonym = fmap (Shift.map category) synonym,
-        source = fmap (Shift.map category) source,
-        content = fmap (Shift.map category) content,
-        extra = fmap (Shift.map category) <$> extra,
-        dataInstances = Map.map (mapRequires category) $ Shift.mapInstances category dataInstances,
-        classInstances = Map.map (mapRequires category) $ Shift.mapInstances category classInstances
+        kind = Shift0.map category <$> kind,
+        synonym = Shift0.map category <$> synonym,
+        source = Shift0.map category <$> source,
+        content = Shift0.map category <$> content,
+        extra = fmap (Shift0.map category) <$> extra,
+        dataInstances = Map.map (mapRequires category) $ Shift0.mapInstances category dataInstances,
+        classInstances = Map.map (mapRequires category) $ Shift0.mapInstances category classInstances
       }
-    where
-      category = Shift.lift category0
 
 global ::
   ( Type.Link Locality.Global ->

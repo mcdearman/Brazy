@@ -27,10 +27,10 @@ import qualified Semantic.Check.Context as Context
 import qualified Semantic.Check.Binding.Local as Local (Equality (..))
 import qualified Semantic.Index.Local as Local.Index (Index)
 import qualified Semantic.Check.Mask as Mask
+import qualified Semantic.Index.Local as Local (partialUnshift)
 import qualified Semantic.Index.Table.Local as Local.Table
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment (..))
-import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import {-# SOURCE #-} Semantic.Unify.Error (Error (..), abort)
 import Semantic.Unify.Evidence (Evidence)
@@ -143,7 +143,7 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
             Skolem {} -> error "assigned to a type that stands for itself"
         assign (Shift logical) term = do
           term <- unshift context position term
-          unifyWith (Shift.unshift context) (Logical logical) term
+          unifyWith (Shift0.unshift context) (Logical logical) term
         plain ::
           Type s scope ->
           Type s scope ->
@@ -222,13 +222,13 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
             Just term -> unify (shiftLogical term) term'
             Nothing -> do
               term' <- unshift context position term'
-              unifyWith (Shift.unshift context) (Logical logical) term'
+              unifyWith (Shift0.unshift context) (Logical logical) term'
         plain term (Logical (Shift logical)) =
           solution logical >>= \case
             Just term' -> unify term (shiftLogical term')
             Nothing -> do
               term <- unshift context position term
-              unifyWith (Shift.unshift context) term (Logical logical)
+              unifyWith (Shift0.unshift context) term (Logical logical)
         plain (Variable index) (Variable index')
           | index == index' = pure ()
         -- A variable that is known here to be some type is that type.
@@ -367,22 +367,22 @@ sealed context position own typex = do
 -- every variable and every unknown in what it is known to be.
 lowerEquality :: Local.Equality s (scope' ':+ scope) -> Maybe (Local.Equality s scope)
 lowerEquality = \case
-  Local.Equality index typex -> Local.Equality <$> Shift.partialUnshift Nothing index <*> lower typex
+  Local.Equality index typex -> Local.Equality <$> Local.partialUnshift Nothing index <*> lower typex
   Local.Hidden (Shift logical) typex -> Local.Hidden logical <$> lower typex
   Local.Hidden (Box _) _ -> Nothing
   -- The evidence is named by the match, and there is no match further out.
   Local.Given {} -> Nothing
   Local.Late waiting -> Just (Local.Late waiting)
   Local.Grouping members ->
-    Local.Grouping <$> traverse (\(index, kind) -> (,) <$> Shift.partialUnshift Nothing index <*> lower kind) members
-  Local.Expanding index -> Local.Expanding <$> Shift.partialUnshift Nothing index
+    Local.Grouping <$> traverse (\(index, kind) -> (,) <$> Type2.partialUnshift Nothing index <*> lower kind) members
+  Local.Expanding index -> Local.Expanding <$> Type2.partialUnshift Nothing index
   where
     lower :: Type s (scope' ':+ scope) -> Maybe (Type s scope)
     lower = \case
       Logical (Shift logical) -> Just (Logical logical)
       Logical (Box _) -> Nothing
-      Variable index -> Variable <$> Shift.partialUnshift Nothing index
-      Constructor index -> Constructor <$> Shift.partialUnshift Nothing index
+      Variable index -> Variable <$> Local.partialUnshift Nothing index
+      Constructor index -> Constructor <$> Type2.partialUnshift Nothing index
       Call function argument -> Call <$> lower function <*> lower argument
       Function argument result -> Function <$> lower argument <*> lower result
       Type universe -> Type <$> lower universe
@@ -519,7 +519,7 @@ typeCheck context_ position = typeCheckWith context_
                 unify context position kind kind'
           Logical (Shift logical) -> do
             kind <- unshift context position kind
-            typeCheckWith (Shift.unshift context) kind (Logical logical)
+            typeCheckWith (Shift0.unshift context) kind (Logical logical)
           Variable index -> case localEnvironment Local.Table.! index of
             Local.Rigid {rigid} -> do
               unify context position kind (logicalType rigid)
@@ -569,7 +569,7 @@ mark context position erasure term_ = mark context term_
               Solved typex -> mark context typex
               Skolem {} -> pure ()
       Logical (Shift logical) -> do
-        mark (Shift.unshift context) (Logical logical)
+        mark (Shift0.unshift context) (Logical logical)
       Variable index -> case localEnvironment Local.Table.! index of
         Local.Rigid {mask}
           | Mask.valid mask erasure -> pure ()
@@ -758,7 +758,7 @@ unshiftBox ::
   ST s (Logical s scopes)
 unshiftBox context position misshift unshift reference kind constraints erasure = do
   let unshiftDelay (key, delays) = do
-        key <- Shift.partialUnshift misshift key
+        key <- Type2.partialUnshift misshift key
         delays <- for delays $ \Delay {arguments, evidence} -> do
           arguments <- traverse unshift arguments
           evidence <- Evidence.unshift context position evidence
@@ -793,8 +793,8 @@ unshift context position typex = unshift typex
           -- It is of this scope, and cannot be said further out.
           Skolem {} -> abort position $ Unshift context typex
       Logical (Shift logical) -> pure (Logical logical)
-      Variable index -> Variable <$> Shift.partialUnshift misshift index
-      Constructor index -> Constructor <$> Shift.partialUnshift misshift index
+      Variable index -> Variable <$> Local.partialUnshift misshift index
+      Constructor index -> Constructor <$> Type2.partialUnshift misshift index
       Call term1 term2 -> do
         term1 <- unshift term1
         term2 <- unshift term2
