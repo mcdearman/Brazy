@@ -241,7 +241,7 @@ levityOf = \case
 augment :: Pattern s scope -> Context s scope -> Context s (Scope.Pattern ':+ scope)
 augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting} =
   Context
-    { termEnvironment = Term.Pattern (augmentPattern patternx) termEnvironment,
+    { termEnvironment = Term.Pattern (augmentPattern Prelude.False patternx) termEnvironment,
       localEnvironment = Local.Pattern localEnvironment,
       typeEnvironment = Type.Pattern typeEnvironment,
       equalities = fmap shiftEquality (learnt patternx ++ equalities) ++ given id patternx,
@@ -264,11 +264,15 @@ learnt = \case
     Character {} -> []
     String {} -> []
 
-augmentPattern :: Pattern s scopes -> Term.Bound (TermBinding s) (scope ':+ scopes)
-augmentPattern patternx = Term.Bound {at, select}
+-- |
+-- What a pattern binds, for the checker. What a lazy pattern binds is lazy,
+-- and so is what the patterns inside it bind, whatever the constructor
+-- holds strictly: nothing is matched until one of them is wanted.
+augmentPattern :: Prelude.Bool -> Pattern s scopes -> Term.Bound (TermBinding s) (scope ':+ scopes)
+augmentPattern lazy patternx = Term.Bound {at, select}
   where
     visible
-      | Match {irrefutable} <- patternx, irrefutable = Type.lazy
+      | lazy = Type.lazy
       | otherwise = levityOf patternx
     at = TermBinding $ pure $ Wobbly $ case patternx of
       Polymorphic {scheme} -> shiftLogical scheme
@@ -276,16 +280,17 @@ augmentPattern patternx = Term.Bound {at, select}
     select = case patternx of
       Wildcard {} -> Strict.Vector.empty
       Polymorphic {} -> Strict.Vector.empty
-      Match {match} -> case match of
-        List {items} -> Strict.Vector.map augmentPattern items
-        Constructor {patterns} -> fmap augmentPattern patterns
-        Record {fields} -> fmap augmentField fields
-          where
-            augmentField Field {field} = augmentPattern field
-        Integer {} -> Strict.Vector.empty
-        Float {} -> Strict.Vector.empty
-        Character {} -> Strict.Vector.empty
-        String {} -> Strict.Vector.empty
+      Match {match, irrefutable}
+        | lazy <- lazy || irrefutable -> case match of
+            List {items} -> Strict.Vector.map (augmentPattern lazy) items
+            Constructor {patterns} -> fmap (augmentPattern lazy) patterns
+            Record {fields} -> fmap augmentField fields
+              where
+                augmentField Field {field} = augmentPattern lazy field
+            Integer {} -> Strict.Vector.empty
+            Float {} -> Strict.Vector.empty
+            Character {} -> Strict.Vector.empty
+            String {} -> Strict.Vector.empty
 
 -- |
 -- The types that the constructors of a pattern hide, each with where its
