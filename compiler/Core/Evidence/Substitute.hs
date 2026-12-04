@@ -1,3 +1,9 @@
+-- |
+-- Substitution in Core evidence and the trees that hold it, together with
+-- what is done to the logical variables of evidence and of types in them.
+-- With it, moving such a tree and its logical variables into a larger
+-- scope, and taking finished evidence as evidence that may hold logical
+-- variables.
 module Core.Evidence.Substitute where
 
 import Core.Substitute (Evidences, Types)

@@ -1,3 +1,10 @@
+-- |
+-- Substitution in Core types and the trees made of them, together with what
+-- is done to their logical variables: the unknowns the type checker leaves
+-- in a type while it works, which a finished type has none of. With it,
+-- giving a type what its @forall@ is given, moving a tree and its logical
+-- variables into a larger scope, and taking a finished type as one that
+-- may hold logical variables.
 module Core.Type.Substitute where
 
 import Core.Substitute (Types)
