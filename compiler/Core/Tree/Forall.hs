@@ -131,7 +131,9 @@ map (Map map) ForallOver {parameters, constraints, result} =
 -- parameter is here by its place, with the type it is to be.
 type Instance :: Kind.Type -> Environment -> Kind.Type
 data Instance logical scope = Instance
-  { equated :: !(Strict.Vector (Int, TypeF logical scope))
+  { -- | The types it is an instance for, in terms of its parameters.
+    types :: !(Strict.Vector (TypeF logical scope)),
+    equated :: !(Strict.Vector (Int, TypeF logical scope))
   }
   deriving (Show)
 
@@ -139,12 +141,18 @@ instance Shift0.Functor (Instance logical) where
   map = Shift.mapDefault
 
 instance Shift.Functor (Instance logical) where
-  map category Instance {equated} =
-    Instance {equated = fmap (\(index, typex) -> (index, Shift.map category typex)) equated}
+  map category Instance {types, equated} =
+    Instance
+      { types = Shift.map category <$> types,
+        equated = fmap (\(index, typex) -> (index, Shift.map category typex)) equated
+      }
 
 instance Type.Substitute.Functor Instance where
-  map category Instance {equated} =
-    Instance {equated = fmap (\(index, typex) -> (index, Type.Substitute.map category typex)) equated}
+  map category Instance {types, equated} =
+    Instance
+      { types = Type.Substitute.map category <$> types,
+        equated = fmap (\(index, typex) -> (index, Type.Substitute.map category typex)) equated
+      }
 
 instance Core.Show Instance where
   showsPrec = showsPrec

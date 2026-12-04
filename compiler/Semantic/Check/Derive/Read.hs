@@ -15,7 +15,7 @@ import Core.Tree.Data (Data)
 import Core.Tree.Evidence (Evidence, EvidenceF (Variable, instanciation, variable))
 import Core.Tree.Expression (Expression)
 import qualified Core.Tree.Expression as Expression
-import Core.Tree.Instanciation (InstanciationF (..))
+import Core.Tree.Instanciation (InstanciationF (..), StrategyF (..))
 import qualified Core.Tree.Type as Core
 import qualified Core.Tree.TypeLambda as TypeLambda
 import Data.Foldable (toList)
@@ -145,7 +145,7 @@ chain (step : steps) held constructor info rest =
         ( Expression.Method
             { method = Method.readsPrec,
               evidence,
-              instanciation = Mono {levity = Levity.lazy},
+              instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.lazy},
               constraintCount = Class.info Read.definition
             }
             `Expression.call` Expression.int precedence
@@ -241,8 +241,8 @@ readsPrec context position typeIndex datax = do
         append left right =
           Expression.Method
             { method = Method.combine,
-              evidence = Variable {variable = Index.Evidence.Direct Type2.Semigroup Type2.List, instanciation = Mono {levity = Levity.lazy}},
-              instanciation = Mono {levity = Levity.lazy},
+              evidence = Variable {variable = Index.Evidence.Direct Type2.Semigroup Type2.List, instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.lazy}},
+              instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.lazy},
               constraintCount = Class.info Semigroup.definition
             }
             `Expression.call` left

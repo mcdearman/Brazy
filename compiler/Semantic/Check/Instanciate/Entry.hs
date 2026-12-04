@@ -10,7 +10,8 @@ import Control.Monad.ST (ST)
 import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Entry (Entry, EntryF (..))
 import Core.Tree.Forall (ForallOver (..))
-import Core.Tree.Instanciation (InstanciationF (..))
+import Core.Tree.Instanciation (StrategyF (..))
+import qualified Core.Tree.Instanciation as Instanciation (strategy)
 import qualified Core.Tree.Forall as Forall (mono)
 import Core.Tree.Type (TypeF (Constructor))
 import qualified Core.Type.Substitute as Type.Substitute
@@ -77,7 +78,7 @@ taken context position EntryInstance {entry, scheme, quantified}
   | not quantified = pure entry
   | otherwise = do
       (typex, instanciation) <- Unify.instanciate context position scheme
-      case instanciation of
+      case Instanciation.strategy instanciation of
         Mono {} -> pure typex
         Instanciation {} -> unsupportedFeaturePolymorphicComponents position
 

@@ -25,7 +25,7 @@ module Core.Arity (Arity (..), measure, alias, aliasing) where
 import Core.Tree.Constraints (ConstraintsF (..))
 import {-# SOURCE #-} qualified Core.Tree.Declarations as Declarations (none)
 import Core.Tree.Expression (Expression (..))
-import Core.Tree.Instanciation (InstanciationF (Mono))
+import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono))
 import qualified Core.Tree.Statements as Flow (Statements (..))
 import Core.Tree.TypeLambda (TypeLambda, TypeLambdaOver (..))
 
@@ -72,5 +72,5 @@ aliasing = \case
 -- for a name.
 alias :: Expression scope -> Bool
 alias = \case
-  Variable {instanciation = Mono {}} -> True
+  Variable {instanciation = _ ::<> Mono {}} -> True
   _ -> False

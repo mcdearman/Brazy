@@ -16,7 +16,7 @@ import qualified Core.Tree.Data (Data (..), DefinitionF (..))
 import qualified Core.Tree.Entry (quantified)
 import Core.Tree.Constraints (ConstraintsF (Value, levity))
 import Core.Tree.Forall (ForallOver (..))
-import Core.Tree.Instanciation (InstanciationF (Mono, levity))
+import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono, levity))
 import qualified Core.Tree.Data as Data
 import qualified Core.Tree.Forall as Forall
 import Core.Tree.Type ((#), (-#>))
@@ -175,7 +175,7 @@ holding
               pure Solved.CallHead {callHead, arguments = Strict.Vector.fromList given}
         pure $ Just $ case (through, reverse arguments) of
           (Just (variablePosition, variable), final : before) -> do
-            callHead <- CallHead.variable context variablePosition variable Mono {levity = Levity.lazy}
+            callHead <- CallHead.variable context variablePosition variable (Strict.Vector.empty ::<> Mono {levity = Levity.lazy})
             made <- made (reverse before)
             final <- final
             pure Solved.CallHead {callHead, arguments = Strict.Vector.fromList [made, final]}

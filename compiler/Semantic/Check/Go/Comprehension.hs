@@ -42,12 +42,14 @@ check context typex = \case
     effect <- Expression.check context Core.bool effect
     after <- check context typex after
     pure $ do
+      effectType <- Unify.solve context startPosition Core.bool
+      afterType <- Unify.solve context startPosition kept
       effect <- effect
       after <- after
       pure
         Solved.Run
           { startPosition,
-            evidence = Solved Semantic.List,
+            evidence = Solved (Semantic.List effectType afterType),
             effect,
             after
           }
@@ -63,13 +65,15 @@ check context typex = \case
     Pattern.sealed context patternx [input, monad # output]
     pure $ do
       patternx <- Pattern.solve context patternx
+      effectType <- Unify.solve context startPosition input
+      afterType <- Unify.solve context startPosition output
       effect <- effect
       thenx <- thenx
       pure
         Solved.Bind
           { startPosition,
             patternx,
-            evidence = Solved Semantic.List,
+            evidence = Solved (Semantic.List effectType afterType),
             effect,
             thenx,
             fail = not neverFail

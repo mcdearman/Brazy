@@ -8,10 +8,10 @@ module Semantic.Tree.CallHead where
 
 import qualified Core.Tree.Evidence as Simple (Evidence)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (Variable, instanciation, variable))
-import qualified Core.Tree.Instanciation as Instanciation (InstanciationF (Instanciation, Mono, levity))
+import qualified Core.Tree.Instanciation as Instanciation (InstanciationF ((::<>)), StrategyF (Instanciation, Mono, levity))
 import qualified Core.Tree.Instanciation as Simple (Instanciation)
 import qualified Core.Tree.Type as Core.Type (strict)
-import qualified Data.Vector.Strict as Strict.Vector (fromList)
+import qualified Data.Vector.Strict as Strict.Vector (empty, fromList)
 import qualified Semantic.Index.Evidence as Evidence (Index (Index))
 import Data.Kind (Type)
 import Semantic.Tree.Info.Constructor (ConstructorInfo)
@@ -100,14 +100,20 @@ given ::
   Inferred Simple.Instanciation stage scope ->
   Inferred Simple.Instanciation stage scope'
 given category variable = \case
-  Solved Instanciation.Mono {}
+  Solved (parameters Instanciation.::<> Instanciation.Mono {})
     | Just evidence <- Shift.grouped category variable ->
-        Solved $
-          Instanciation.Instanciation $
-            Strict.Vector.fromList
-              [ Evidence.Variable {variable = Evidence.Index assumed, instanciation = Instanciation.Mono {levity = Core.Type.strict}}
-              | assumed <- evidence
-              ]
+        Solved
+          ( fmap (Shift.map category) parameters
+              Instanciation.::<> Instanciation.Instanciation
+                ( Strict.Vector.fromList
+                    [ Evidence.Variable
+                        { variable = Evidence.Index assumed,
+                          instanciation = Strict.Vector.empty Instanciation.::<> Instanciation.Mono {levity = Core.Type.strict}
+                        }
+                    | assumed <- evidence
+                    ]
+                )
+          )
   instanciation -> Shift.map category instanciation
 
 instance FreeTermVariables CallHead where

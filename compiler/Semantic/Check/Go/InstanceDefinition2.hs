@@ -28,7 +28,7 @@ import qualified Core.Tree.Evidence as Core.Evidence
 import Core.Tree.EvidenceSet (EvidenceSet (..))
 import Core.Tree.Forall (ForallOver)
 import qualified Core.Tree.Forall as Core (ForallOver (..))
-import qualified Core.Tree.Instanciation as Core (InstanciationF (Instanciation, Mono))
+import qualified Core.Tree.Instanciation as Core (StrategyF (..))
 import qualified Core.Tree.Instanciation as Core.Instanciation
 import Core.Tree.Type ((#), (-#>))
 import qualified Core.Tree.Type as Core (Type, TypeF, typeWith, universe)
@@ -227,17 +227,10 @@ requirements Context {typeEnvironment} derived self datax
             -- An instance that is built in says what it requires by asking
             -- for it.
             collected <- newSTRef []
-            let unused :: Unify.Evidence s (Local ':+ scope)
-                unused =
-                  Core.Evidence.Variable
-                    { variable = Evidence.Direct asked head,
-                      instanciation = Core.Instanciation.Mono {levity = Levity.lazy}
-                    }
-                record next typex = do
+            let record next typex = do
                   more <- simplify visiting next typex
                   modifySTRef collected (++ more)
-                  pure unused
-            _ <- Unify.Builtin.constrain (pure unused) record asked head arguments
+            Unify.Builtin.constrain (pure ()) () (const ()) record asked head arguments
             readSTRef collected
       _ -> pure []
     -- The declaration of a type, if it is one a program declares.
@@ -533,22 +526,24 @@ checkBody position key Solve {solve} reflection information lookup members =
                 pure (Extra.assumeClass <$> extra)
           Builtin.index (pure . pure) get index
         source <- lookup context index head
-        let base = foldl (#) (shift $ Core.Type.Constructor head) variables
-              where
-                variables = [Core.Type.Variable $ Local.Local i | i <- [0 .. length parameters - 1]]
+        let variables =
+              Strict.Vector.fromList
+                [Core.Type.Variable $ Local.Local i | i <- [0 .. length parameters - 1]]
+            base = foldl (#) (shift $ Core.Type.Constructor head) variables
             self = Core.Evidence.Variable {variable = shift variable, instanciation}
               where
                 variable = case key of
                   Data {index1, head1} -> Evidence.Direct index1 (Type2.Index head1)
                   Class {index2, head2} -> Evidence.Direct (Type2.Index index2) head2
-                instanciation = case prerequisites of
+                instanciation = variables Core.Instanciation.::<> strategy
+                strategy = case prerequisites of
                   Core.Constraints.Value {} -> Core.Mono {levity = Core.Type.lazy}
                   Core.Constraints.Constraints prerequisites -> Core.Instanciation $ Strict.Vector.fromList $ do
                     i <- [0 .. length prerequisites - 1]
                     pure
                       Core.Evidence.Variable
                         { variable = Evidence.Index (Evidence0.Assumed i),
-                          instanciation = Core.Instanciation.Mono {levity = Core.Type.strict}
+                          instanciation = Core.Instanciation.monoStrict
                         }
         context <- Scheme.augmentNeeding position parameters prerequisites Mask.Runtime context
         -- Inside the instance, a parameter that is required to be a type

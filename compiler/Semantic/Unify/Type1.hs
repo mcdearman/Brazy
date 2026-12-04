@@ -6,20 +6,18 @@ module Semantic.Unify.Type1 where
 
 import Control.Monad.ST (ST)
 import qualified Core.Evidence.Substitute as Evidence.Substitute
-import qualified Core.Tree.Constraint as Simple (argument)
 import qualified Core.Tree.Constraint as Simple.Constraint
-import Core.Tree.Constraints (ConstraintsF (..))
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
-import Core.Tree.Forall (ForallOver (..))
 import qualified Core.Tree.Forall as Header (Instance (..))
-import Core.Tree.Instanciation (InstanciationF (Instanciation))
+import Core.Tree.Instanciation (StrategyF (..))
 import qualified Core.Tree.Instanciation as Instanciation (InstanciationF (..))
 import Core.Tree.Type (TypeF (..), (#))
+import qualified Core.Tree.Type as Type
 import qualified Core.Type.Substitute as Substitute.Type
+import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (toList, traverse_)
 import qualified Data.Map as Map
 import Data.STRef (newSTRef, readSTRef, writeSTRef)
-import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict.Vector
 import Semantic.Check.Context (Context (..))
 import qualified Semantic.Check.Context as Context
@@ -35,6 +33,7 @@ import qualified Semantic.Unify.Builtin as Builtin (constrain)
 import {-# SOURCE #-} Semantic.Unify.Error (Error (..), abort)
 import Semantic.Unify.Evidence (Evidence)
 import qualified Semantic.Unify.Evidence as Evidence (Box (..), Logical (..))
+import {-# SOURCE #-} Semantic.Unify.Forall (instanciate)
 import Semantic.Unify.Type
   ( Box (..),
     Delay (..),
@@ -201,43 +200,23 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
     plainly context@Context {typeEnvironment} (Type2.Index classx) (Constructor index) arguments
       | TypeBinding {classInstances} <- typeEnvironment Type.Table.! classx,
         Just instancex <- Map.lookup index classInstances = do
-          ForallOver {constraints = dependencies, result = Header.Instance {Header.equated = fixed}} <- TypeBinding.prerequisites instancex
+          scheme <- TypeBinding.prerequisites instancex
+          (Header.Instance {Header.types, Header.equated = fixed}, instanciation) <- instanciate context position (Type.Substitute.logical scheme)
+          sequence_ $ zipWith (unify context position) (toList types) arguments
           -- What the instance requires its type to be given, it is given.
-          for_ fixed $ \(index, typex) -> case drop index arguments of
-            argument : _ -> unify context position argument (Substitute.Type.substitute (Strict.Vector.fromList arguments) typex)
-            [] -> pure ()
-          case dependencies of
-            Constraints dependencies -> do
-              arguments <- for dependencies $ \constraint@Simple.Constraint.Constraint {classx} ->
-                let argument =
-                      Substitute.Type.substitute
-                        (Strict.Vector.fromList arguments)
-                        (Simple.argument constraint)
-                 in constrain context position classx argument
-              pure Evidence.Variable {variable, instanciation = Instanciation arguments}
-            Value {levity} ->
-              pure Evidence.Variable {variable, instanciation = Instanciation.Mono {levity = Substitute.Type.logical levity}}
+          for_ fixed $ \(index, typex) -> unify context position (types Strict.Vector.! index) typex
+          pure Evidence.Variable {variable, instanciation}
       where
         variable = Evidence.Direct (Type2.Index classx) index
     plainly context@Context {typeEnvironment} classx (Constructor (Type2.Index index)) arguments
       | TypeBinding {dataInstances} <- typeEnvironment Type.Table.! index,
         Just instancex <- Map.lookup classx dataInstances = do
-          ForallOver {constraints = dependencies, result = Header.Instance {Header.equated = fixed}} <- TypeBinding.prerequisites instancex
+          scheme <- TypeBinding.prerequisites instancex
+          (Header.Instance {Header.types, Header.equated = fixed}, instanciation) <- instanciate context position (Type.Substitute.logical scheme)
+          sequence_ $ zipWith (unify context position) (toList types) arguments
           -- What the instance requires its type to be given, it is given.
-          for_ fixed $ \(index, typex) -> case drop index arguments of
-            argument : _ -> unify context position argument (Substitute.Type.substitute (Strict.Vector.fromList arguments) typex)
-            [] -> pure ()
-          case dependencies of
-            Constraints dependencies -> do
-              arguments <- for dependencies $ \constraint@Simple.Constraint.Constraint {classx} ->
-                let argument =
-                      Substitute.Type.substitute
-                        (Strict.Vector.fromList arguments)
-                        (Simple.argument constraint)
-                 in constrain context position classx argument
-              pure Evidence.Variable {variable, instanciation = Instanciation arguments}
-            Value {levity} ->
-              pure Evidence.Variable {variable, instanciation = Instanciation.Mono {levity = Substitute.Type.logical levity}}
+          for_ fixed $ \(index, typex) -> unify context position (types Strict.Vector.! index) typex
+          pure Evidence.Variable {variable, instanciation}
       where
         variable = Evidence.Direct classx (Type2.Index index)
     plainly context classx (Call function argument) arguments =
@@ -247,10 +226,17 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
       typeCheck context position (Type Small) result
       constrainWith context classx (Constructor Type2.Arrow `Call` argument `Call` result) arguments
     plainly context classx typex arguments = case typex of
-      Constructor typex -> Builtin.constrain quit constrain classx typex arguments
+      Constructor typex -> do
+        instanciation <- Builtin.constrain quit doneSingle doneCall constrain classx typex arguments
+        pure $ Evidence.Variable (Evidence.Direct classx typex) instanciation
       _ -> quit
       where
+        doneSingle = Strict.Vector.fromList arguments Instanciation.::<> Mono {levity = Type.lazy}
+        doneCall parameters = Strict.Vector.fromList arguments Instanciation.::<> strategy
+          where
+            strategy = Instanciation $ Strict.Vector.fromList parameters
         constrain classx typex = constrainWith context classx typex []
+        quit :: ST s x
         quit = abort position (Constrain context_ classx_ term_ arguments_)
 
 -- |
@@ -323,4 +309,4 @@ instanced Context {typeEnvironment} classx typex = ofClass || ofType || builtin
       Type2.Index index
         | TypeBinding {dataInstances} <- typeEnvironment Type.Table.! index -> Map.member classx dataInstances
       _ -> False
-    builtin = isJust (Builtin.constrain Nothing (\_ () -> Nothing) classx typex [])
+    builtin = isJust (Builtin.constrain Nothing () (const ()) (\_ () -> Nothing) classx typex [])

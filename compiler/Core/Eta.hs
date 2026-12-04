@@ -40,7 +40,7 @@ import Core.Tree.Declarations (Declarations (..))
 import qualified Core.Tree.Declarations as Declarations (none)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Core.Tree.Expression (Expression (..), lambdaVariable)
-import Core.Tree.Instanciation (Instanciation, InstanciationF (Instanciation, Mono))
+import Core.Tree.Instanciation (Instanciation, InstanciationF ((::<>)), StrategyF (Instanciation, Mono))
 import qualified Core.Tree.Statements as Flow (Statements (..))
 import qualified Core.Tree.Module as Core (Module (..))
 import Core.Tree.TypeLambda (TypeLambdaOver (..))
@@ -200,14 +200,14 @@ top = \case
 -- out.
 atom :: Expression scope -> Bool
 atom = \case
-  Variable {instanciation = Mono {}} -> True
+  Variable {instanciation = _ ::<> Mono {}} -> True
   Integer {} -> True
   Character {} -> True
   Constructor {arguments} -> null arguments
   -- A method of evidence that is there.
-  Method {evidence, instanciation = Mono {}} -> held evidence
+  Method {evidence, instanciation = _ ::<> Mono {}} -> held evidence
   -- A number that is written.
-  Call {function = Method {method, evidence, instanciation = Mono {}}, argument = Integer {}} ->
+  Call {function = Method {method, evidence, instanciation = _ ::<> Mono {}}, argument = Integer {}} ->
     method == Method.fromInteger && held evidence
   _ -> False
 
@@ -215,13 +215,13 @@ atom = \case
 -- Whether the evidence a definition is given is there already.
 ready :: Instanciation scope -> Bool
 ready = \case
-  Mono {} -> True
-  Instanciation evidence -> all held evidence
+  _ ::<> Mono {} -> True
+  _ ::<> Instanciation evidence -> all held evidence
 
 -- |
 -- Whether evidence is there already, and not made of other evidence.
 held :: Evidence.EvidenceF logicalEvidence logicalType scope -> Bool
 held = \case
-  Evidence.Variable {instanciation = Mono {}} -> True
+  Evidence.Variable {instanciation = _ ::<> Mono {}} -> True
   Evidence.Super {base} -> held base
   _ -> False

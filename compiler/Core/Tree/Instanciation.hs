@@ -1,8 +1,8 @@
 {-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- What a use of a variable gives the @forall@ of its type in Core: the
--- evidence for each constraint it requires, or, when it requires none, the
--- levity of the value.
+-- types it is given, and the evidence for each constraint it requires, or,
+-- when it requires none, the levity of the value.
 module Core.Tree.Instanciation where
 
 import qualified Core.Evidence.Substitute as Evidence.Substitute
@@ -12,6 +12,7 @@ import Core.Tree.Type (TypeF)
 import qualified Core.Tree.Type as Type
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Vector.Strict as Strict
+import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
 import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
@@ -20,12 +21,16 @@ import Prelude hiding (null)
 
 type Instanciation = InstanciationF Void Void
 
+-- |
+-- The types the @forall@ is given, and then how what has the type is used.
 data InstanciationF logicalEvidence logicalType scope
-  = Instanciation !(Strict.Vector (EvidenceF logicalEvidence logicalType scope))
-  | Mono
-      { levity :: !(TypeF logicalType scope)
-      }
-  deriving (Show)
+  = !(Strict.Vector (TypeF logicalType scope)) ::<> !(StrategyF logicalEvidence logicalType scope)
+
+infix 5 ::<>
+
+instance (Show logicalEvidence, Show logicalType) => Show (InstanciationF logicalEvidence logicalType scope) where
+  showsPrec d (parameters ::<> strategy) =
+    showParen (d > 5) $ showsPrec 6 parameters . showString " ::<> " . showsPrec 6 strategy
 
 instance
   (Show logicalEvidence, Show logicalType) =>
@@ -37,9 +42,8 @@ instance Shift0.Functor (InstanciationF logicalEvidence logicalType) where
   map = Shift.mapDefault
 
 instance Shift.Functor (InstanciationF logicalEvidence logicalType) where
-  map category = \case
-    Instanciation instanciation -> Instanciation (Shift.map category <$> instanciation)
-    Mono {levity} -> Mono {levity = Shift.map category levity}
+  map category (parameters ::<> strategy) =
+    fmap (Shift.map category) parameters ::<> Shift.map category strategy
 
 instance
   (logicalEvidence ~ Void, logicalType ~ Void) =>
@@ -48,6 +52,39 @@ instance
   map = Evidence.Substitute.mapDefault
 
 instance Evidence.Substitute.Functor InstanciationF where
+  map category (parameters ::<> strategy)
+    | typeCategory <- Evidence.Substitute.typex category,
+      typeCategory <- Type.Substitute.mapCategory Substitute.anyEvidence typeCategory =
+        fmap (Type.Substitute.map typeCategory) parameters ::<> Evidence.Substitute.map category strategy
+
+data StrategyF logicalEvidence logicalType scope
+  = Instanciation !(Strict.Vector (EvidenceF logicalEvidence logicalType scope))
+  | Mono
+      { levity :: !(TypeF logicalType scope)
+      }
+  deriving (Show)
+
+instance
+  (Show logicalEvidence, Show logicalType) =>
+  Scope.Show (StrategyF logicalEvidence logicalType)
+  where
+  showsPrec = showsPrec
+
+instance Shift0.Functor (StrategyF logicalEvidence logicalType) where
+  map = Shift.mapDefault
+
+instance Shift.Functor (StrategyF logicalEvidence logicalType) where
+  map category = \case
+    Instanciation instanciation -> Instanciation (Shift.map category <$> instanciation)
+    Mono {levity} -> Mono {levity = Shift.map category levity}
+
+instance
+  (logicalEvidence ~ Void, logicalType ~ Void) =>
+  Substitute.Functor (StrategyF logicalEvidence logicalType)
+  where
+  map = Evidence.Substitute.mapDefault
+
+instance Evidence.Substitute.Functor StrategyF where
   map category = \case
     Instanciation instanciation ->
       Instanciation (Evidence.Substitute.map category <$> instanciation)
@@ -58,5 +95,14 @@ instance Evidence.Substitute.Functor InstanciationF where
             { levity = Type.Substitute.map category levity
             }
 
-monoLazy :: InstanciationF logicalEvidence logicalType scope
-monoLazy = Mono {levity = Type.lazy}
+-- |
+-- How what has the type is used, whatever types it is given.
+strategy :: InstanciationF logicalEvidence logicalType scope -> StrategyF logicalEvidence logicalType scope
+strategy (_ ::<> strategy) = strategy
+
+monoLazy, monoStrict :: InstanciationF logicalEvidence logicalType scope
+monoLazy = Strict.Vector.empty ::<> Mono {levity = Type.lazy}
+monoStrict = Strict.Vector.empty ::<> Mono {levity = Type.strict}
+
+monoLazyWith :: [TypeF logicalType scope] -> InstanciationF logicalEvidence logicalType scope
+monoLazyWith parameters = Strict.Vector.fromList parameters ::<> Mono {levity = Type.lazy}

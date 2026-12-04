@@ -180,7 +180,7 @@ enumFrom context position evidence typeIndex datax = do
                 Expression.Method
                   { method = Method.enumFromTo,
                     evidence = shift evidence,
-                    instanciation = Instanciation.Mono {levity = Levity.lazy},
+                    instanciation = Strict.Vector.empty Instanciation.::<> Instanciation.Mono {levity = Levity.lazy},
                     constraintCount = Class.info $ Enum.definition
                   }
                   `Expression.call` Expression.lambdaVariable

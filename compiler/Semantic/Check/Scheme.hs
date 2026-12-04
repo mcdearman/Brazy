@@ -14,7 +14,6 @@ import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Core.Tree.Forall (Forall, ForallOver (..))
 import qualified Core.Tree.Instanciation as Instanciation
 import Core.Tree.Type (Type)
-import qualified Core.Tree.Type as Type (strict)
 import Core.Tree.TypeDeclaration (assumeClass)
 import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (toList)
@@ -74,7 +73,7 @@ augmentNamed name _ parameters constraints mask Context {termEnvironment, localE
             let evidence =
                   Evidence.Variable
                     { variable = Evidence.assumed index,
-                      instanciation = Instanciation.Mono {levity = Type.strict}
+                      instanciation = Instanciation.monoStrict
                     }
             entail <- entailed classx arguments evidence
             pure (head, entail)

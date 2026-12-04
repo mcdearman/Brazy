@@ -30,7 +30,7 @@ import Semantic.Tree.Info.Entry (EntryInfo (..))
 import Core.Tree.Evidence (Evidence, EvidenceF (Variable, instanciation, variable))
 import Core.Tree.Expression (Expression)
 import qualified Core.Tree.Expression as Expression
-import Core.Tree.Instanciation (InstanciationF (..))
+import Core.Tree.Instanciation (InstanciationF (..), StrategyF (..))
 import qualified Core.Tree.Type as Core
 import qualified Core.Tree.TypeLambda as TypeLambda
 import Data.Foldable (toList)
@@ -130,7 +130,7 @@ through context position typeIndex datax = do
             back <- back
             pure
               Through
-                { evidence = Variable {variable = Index.Evidence.Direct Type2.Ix Type2.Int, instanciation = Mono {levity = Levity.lazy}},
+                { evidence = Variable {variable = Index.Evidence.Direct Type2.Ix Type2.Int, instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.lazy}},
                   to,
                   back
                 }
@@ -190,7 +190,7 @@ method methodIndex evidence =
   Expression.Method
     { method = methodIndex,
       evidence,
-      instanciation = Mono {levity = Levity.lazy},
+      instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.lazy},
       constraintCount = Class.info Ix.definition
     }
 
@@ -211,8 +211,8 @@ range context position typeIndex datax = do
         done =
           Expression.Method
             { method = Method.fmap,
-              evidence = Variable {variable = Index.Evidence.Direct Type2.Functor Type2.List, instanciation = Mono {levity = Levity.lazy}},
-              instanciation = Mono {levity = Levity.lazy},
+              evidence = Variable {variable = Index.Evidence.Direct Type2.Functor Type2.List, instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.lazy}},
+              instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.lazy},
               constraintCount = Class.info Functor.definition
             }
             `Expression.call` shift back

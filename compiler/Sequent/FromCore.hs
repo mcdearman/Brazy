@@ -23,7 +23,7 @@ import Core.Tree.EvidenceSet (EvidenceSet (..))
 import Core.Tree.Expression (Expression)
 import qualified Core.Tree.Expression as Core (Expression (..))
 import Core.Tree.Instance (Instance (..))
-import Core.Tree.Instanciation (Instanciation, InstanciationF (Instanciation))
+import Core.Tree.Instanciation (Instanciation, InstanciationF ((::<>)), StrategyF (Instanciation))
 import qualified Core.Tree.Instanciation as Instanciation
 import Core.Tree.MethodConcrete (MethodConcrete (..))
 import qualified Core.Tree.Module as Core (Module (..))
@@ -507,9 +507,9 @@ named context consumer continue = case consumer of
 -- |
 -- Use a variable or call a function of evidence.
 implicit :: Context s scope -> Bool -> Producer -> Instanciation scope -> Consumer -> ST s Statement
-implicit _ False producer Instanciation.Mono {} consumer = pure $ Cut producer (Force consumer)
-implicit _ True producer Instanciation.Mono {} consumer = pure $ Cut producer consumer
-implicit context _ producer (Instanciation arguments) consumer =
+implicit _ False producer (_ ::<> Instanciation.Mono {}) consumer = pure $ Cut producer (Force consumer)
+implicit _ True producer (_ ::<> Instanciation.Mono {}) consumer = pure $ Cut producer consumer
+implicit context _ producer (_ ::<> Instanciation arguments) consumer =
   generateEvidences context (toList arguments) $ \arguments ->
     pure $ Cut producer (Apply arguments consumer)
 
@@ -552,7 +552,7 @@ instanceOf context = \case
 knownMethod :: Context s scope -> Evidence scope -> Int -> Maybe Producer
 knownMethod context dictionary index = case dictionary of
   Evidence.Variable {variable = Direct _ (Tuple _)} -> Nothing
-  Evidence.Variable {variable = variable@Direct {}, instanciation = Instanciation.Mono {}}
+  Evidence.Variable {variable = variable@Direct {}, instanciation = _ ::<> Instanciation.Mono {}}
     | (Global global, _) <- instanceOf context variable -> Just (Global (Runtime.member global index))
   _ -> Nothing
 
@@ -566,7 +566,7 @@ number = \case
     { function =
         Core.Method
           { method = Method.Index {typeIndex = Type2.Num, methodIndex},
-            evidence = Evidence.Variable {variable = Direct Type2.Num target, instanciation = Instanciation.Mono {}}
+            evidence = Evidence.Variable {variable = Direct Type2.Num target, instanciation = _ ::<> Instanciation.Mono {}}
           },
       argument = Core.Integer {integer}
     }
@@ -582,7 +582,7 @@ number = \case
     { function =
         Core.Method
           { method = Method.Index {typeIndex = Type2.Fractional, methodIndex},
-            evidence = Evidence.Variable {variable = Direct Type2.Fractional target, instanciation = Instanciation.Mono {}}
+            evidence = Evidence.Variable {variable = Direct Type2.Fractional target, instanciation = _ ::<> Instanciation.Mono {}}
           },
       argument = Core.Constructor {arguments}
     }
@@ -606,7 +606,7 @@ generateEvidence ::
   ST s Statement
 generateEvidence context = \case
   Evidence.Variable {variable = Direct classx (Tuple number), instanciation}
-    | Just global <- Runtime.tuple classx number -> \continue -> case instanciation of
+    | Just global <- Runtime.tuple classx number -> \continue -> case Instanciation.strategy instanciation of
         Instanciation arguments ->
           generateEvidences context (toList arguments) $ \arguments -> do
             name <- fresh context
@@ -615,7 +615,7 @@ generateEvidence context = \case
         Instanciation.Mono {} -> error "bad tuple instance"
   Evidence.Variable {variable, instanciation} -> \continue -> do
     let (producer, strict) = instanceOf context variable
-    case instanciation of
+    case Instanciation.strategy instanciation of
       Instanciation.Mono {}
         | strict -> continue producer
         | otherwise -> do
@@ -693,7 +693,7 @@ object context = \case
 delayed :: Context s scope -> Expression scope -> ST s Producer
 delayed context = \case
   expression | Just literal <- number expression -> pure (Literal literal)
-  Core.Variable {variable = index, instanciation = Instanciation.Mono {}} ->
+  Core.Variable {variable = index, instanciation = _ ::<> Instanciation.Mono {}} ->
     pure $ fst $ variable context index
   Core.Constructor
     { constructor = Constructor.Index {constructorIndex},
@@ -725,7 +725,7 @@ evaluate context expression consumer = case expression of
           implicit context False method instanciation consumer
   Core.Variable {variable = index, instanciation} -> do
     let (producer, strict) = variable context index
-    case instanciation of
+    case Instanciation.strategy instanciation of
       -- What a newtype wrapped is evaluated to the function of evidence
       -- that it is.
       Instanciation arguments
@@ -748,7 +748,7 @@ evaluate context expression consumer = case expression of
       instanciation
     } -> do
       name <- fresh context
-      let field = case instanciation of
+      let field = case Instanciation.strategy instanciation of
             Instanciation.Mono {levity}
               | Info.strict levity -> consumer
             _ -> Force consumer
@@ -931,7 +931,7 @@ peel context = \case
     { declaration =
         TypeLambdaOver
           { constraints = Value {},
-            result = Core.Variable {variable = index, instanciation = Instanciation.Mono {}}
+            result = Core.Variable {variable = index, instanciation = _ ::<> Instanciation.Mono {}}
           },
       body
     }
@@ -940,7 +940,7 @@ peel context = \case
   Statements.Bind
     { constructor = constructor@Constructor.Index {constructorIndex},
       entryCount,
-      check = Core.Variable {variable = index, instanciation = Instanciation.Mono {}},
+      check = Core.Variable {variable = index, instanciation = _ ::<> Instanciation.Mono {}},
       thenx
     }
       | (Variable name, strict) <- variable context index ->
