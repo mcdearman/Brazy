@@ -657,7 +657,7 @@ main'' args = case getOpt order options args of
         strip
           | os == "darwin" = ["-Wl,-dead_strip"]
           | os == "mingw32" =
-              ["-Wl,/OPT:REF"] ++ map ("-l" ++) ["kernel32", "ntdll", "userenv", "ws2_32", "dbghelp"]
+              ["-Wl,/OPT:REF"] ++ map ("-l" ++) ["kernel32", "ntdll", "userenv", "ws2_32", "dbghelp", "synchronization"]
           | otherwise = ["-Wl,--gc-sections", "-lm"]
         sections
           | os == "darwin" = []
