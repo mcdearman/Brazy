@@ -94,22 +94,22 @@ instance Substitute.Functor Statements where
         { constructor = Shift.map (Substitute.general category) constructor,
           entryCount,
           check = Substitute.map category check,
-          thenx = Substitute.map (Substitute.Over category) thenx
+          thenx = Substitute.map (Substitute.over category) thenx
         }
     LetOne {declaration, body} ->
       LetOne
         { declaration = Substitute.map category declaration,
-          body = Substitute.map (Substitute.Over category) body
+          body = Substitute.map (Substitute.over category) body
         }
     LetStrict {forced, body} ->
       LetStrict
         { forced = Substitute.map category forced,
-          body = Substitute.map (Substitute.Over category) body
+          body = Substitute.map (Substitute.over category) body
         }
     Let {declarations, letBody} ->
       Let
-        { declarations = Substitute.map (Substitute.Over category) declarations,
-          letBody = Substitute.map (Substitute.Over category) letBody
+        { declarations = Substitute.map (Substitute.over category) declarations,
+          letBody = Substitute.map (Substitute.over category) letBody
         }
     Branch {left, right} ->
       Branch

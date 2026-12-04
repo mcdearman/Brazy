@@ -226,12 +226,12 @@ instance Substitute.Functor Expression where
         }
     Let {declarations, letBody} ->
       Let
-        { declarations = Substitute.map (Substitute.Over category) declarations,
-          letBody = Substitute.map (Substitute.Over category) letBody
+        { declarations = Substitute.map (Substitute.over category) declarations,
+          letBody = Substitute.map (Substitute.over category) letBody
         }
     Lambda {body} ->
       Lambda
-        { body = Substitute.map (Substitute.Over category) body
+        { body = Substitute.map (Substitute.over category) body
         }
     Call {function, argument} ->
       Call

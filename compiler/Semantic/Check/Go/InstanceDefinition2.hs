@@ -562,7 +562,7 @@ checkBody position key Solve {solve} reflection information lookup members =
           pure $
             let replacements = Substitute.Types $ Strict.Vector.singleton base
                 precategory = SubstituteLocal Shift.Shift replacements Singleton
-                category = Type.Substitute.lift $ Substitute.Over precategory
+                category = Type.Substitute.lift $ Substitute.over precategory
                 substitute Core.ForallOver {parameters, constraints, result} =
                   Core.ForallOver
                     { parameters,

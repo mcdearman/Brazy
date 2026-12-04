@@ -74,7 +74,7 @@ over ::
     (scopex ':+ scopes')
     logicalType
     logicalType'
-over = mapCategory Substitute.Over
+over = mapCategory Substitute.over
 
 lift ::
   Substitute.Category term types evidences scope1 scope2 ->

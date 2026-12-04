@@ -110,7 +110,7 @@ instance Evidence.Substitute.Functor EvidenceF where
         }
     Held {term} -> Held {term = Shift.map (Evidence.Substitute.general category) term}
     Abstract {count, body} ->
-      Abstract {count, body = Evidence.Substitute.map (Evidence.Substitute.mapCategory Substitute.Over category) body}
+      Abstract {count, body = Evidence.Substitute.map (Evidence.Substitute.mapCategory Substitute.over category) body}
     Applied {function, arguments} ->
       Applied
         { function = Evidence.Substitute.map category function,

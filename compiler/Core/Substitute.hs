@@ -49,6 +49,19 @@ data Category term types evidences scope1 scope2 where
     !(term (Local ':+ scope')) ->
     Category term types evidences (SimpleDeclaration ':+ scope) scope'
 
+-- |
+-- 'Over', except that a shift under a binder is still a shift. The fields
+-- of a 'Category' are strict, so 'anyTerm', 'general' and their kin go
+-- through every 'Over' wherever a tree is mapped; a shift that grew one for
+-- each binder it went under made shifting a tree take as long as its size
+-- times its depth, and compiling the compiler natively took hours.
+over ::
+  Category term types evidences scopes scopes' ->
+  Category term types evidences (scope1 ':+ scopes) (scope1 ':+ scopes')
+over = \case
+  Lift category -> Lift (Shift.Over category)
+  category -> Over category
+
 anyTerm :: Category term types evidences scope1 scope2 -> Category Singleton types evidences scope1 scope2
 anyTerm = \case
   Lift category -> Lift category

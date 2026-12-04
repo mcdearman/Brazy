@@ -43,7 +43,7 @@ instance (Substitute.Functor term) => Substitute.Functor (TypeLambdaOver term) w
     TypeLambdaOver
       { parameters = Substitute.map category <$> parameters,
         constraints = Substitute.map category constraints,
-        result = Substitute.map (Substitute.Over category) result
+        result = Substitute.map (Substitute.over category) result
       }
 
 instance (Scope.Show term) => Scope.Show (TypeLambdaOver term) where

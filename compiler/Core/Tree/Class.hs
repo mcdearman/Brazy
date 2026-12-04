@@ -36,7 +36,7 @@ instance Substitute.Functor Class where
     Class
       { parameter = Substitute.map category parameter,
         constraints = Substitute.map category <$> constraints,
-        definition = Substitute.map (Substitute.Over category) definition
+        definition = Substitute.map (Substitute.over category) definition
       }
 
 type Definition = DefinitionF Normal Void Void
