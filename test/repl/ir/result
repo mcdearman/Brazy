@@ -8,11 +8,16 @@ TypeLambdaOver {
   result = Lambda {
     body = Join {
       statements = LetOne {
-        levity = Constructor Lazy,
-        declaration = Variable {
-          variable = SimpleDeclaration,
-          instanciation = Mono {
+        declaration = TypeLambdaOver {
+          parameters = [],
+          constraints = Value {
             levity = Constructor Lazy
+          },
+          result = Variable {
+            variable = Shift SimpleDeclaration,
+            instanciation = [] ::<> Mono {
+              levity = Constructor Lazy
+            }
           }
         },
         body = Let {
@@ -33,25 +38,25 @@ TypeLambdaOver {
                   },
                   evidence = Variable {
                     variable = Direct Num Int,
-                    instanciation = Mono {
+                    instanciation = [] ::<> Mono {
                       levity = Constructor Lazy
                     }
                   },
-                  instanciation = Mono {
+                  instanciation = [] ::<> Mono {
                     levity = Constructor Lazy
                   },
                   constraintCount = 0
                 },
                 argument = Variable {
                   variable = Shift SimpleDeclaration,
-                  instanciation = Mono {
+                  instanciation = [] ::<> Mono {
                     levity = Constructor Lazy
                   }
                 }
               },
               argument = Variable {
                 variable = Shift SimpleDeclaration,
-                instanciation = Mono {
+                instanciation = [] ::<> Mono {
                   levity = Constructor Lazy
                 }
               }

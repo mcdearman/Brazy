@@ -6,7 +6,6 @@
 -- program are made into matches on one constructor at a time.
 module Core.Tree.Statements where
 
-import Core.Substitute (Category (SubstituteLet))
 import qualified Core.Substitute as Substitute
 import {-# SOURCE #-} Core.Tree.Declarations (Declarations)
 import {-# SOURCE #-} qualified Core.Tree.Declarations as Declarations
@@ -417,13 +416,17 @@ finish ::
   Statements scope
 finish constructor constructorInfo check thenx =
   case constructorInfo of
-    Semantic.Newtype -> Substitute.map category $ Shift.map precategory thenx
+    -- What the newtype holds is named, and not put where the name is used:
+    -- what it holds may have a @forall@ of its own that requires something,
+    -- and a use of the name gives it the evidence, which putting it there
+    -- would lose.
+    Semantic.Newtype ->
+      LetOne
+        { declaration = TypeLambda.monoLazy $ Expression.unwrap newtypex check,
+          body = Shift.map (Shift.FinishNewtype Shift.:. Shift.FinishPattern) thenx
+        }
       where
-        precategory = Shift.FinishNewtype Shift.:. Shift.FinishPattern
-        replacement = shift $ Expression.unwrap newtypex check
-          where
-            Constructor.Index {typeIndex = newtypex} = constructor
-        category = SubstituteLet Shift.Id replacement
+        Constructor.Index {typeIndex = newtypex} = constructor
     Semantic.ConstructorInfo {entries} ->
       Bind
         { constructor,
