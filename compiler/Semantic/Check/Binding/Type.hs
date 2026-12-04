@@ -7,7 +7,7 @@
 module Semantic.Check.Binding.Type where
 
 import Control.Monad.ST (ST)
-import Core.Tree.Constraints (Prerequisites)
+import Core.Tree.Forall (InstanceHeader)
 import qualified Core.Tree.Type as Core.Type
 import qualified Core.Tree.Type as Simple (Type)
 import qualified Core.Tree.TypeDeclaration as Core.TypeDeclaration
@@ -77,7 +77,7 @@ data TypeBinding s scope = TypeBinding
 -- a @deriving@ clause asks for.
 data Requires s scope = Requires
   { clause :: !Bool,
-    prerequisites :: ST s (Prerequisites scope)
+    prerequisites :: ST s (InstanceHeader scope)
   }
 
 mapRequires :: Shift0.Category scope scope' -> Requires s scope -> Requires s scope'

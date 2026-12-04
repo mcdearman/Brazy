@@ -18,7 +18,7 @@ import qualified Core.Tree.Class as Core.Class
 import Core.Tree.ClassExtra (ClassExtra (..))
 import qualified Core.Tree.Constraint as Core (Constraint, ConstraintF (..))
 import qualified Core.Tree.Constraint as Core.Constraint (argument)
-import qualified Core.Tree.Constraints as Core.Constraints (ConstraintsF (..), Prerequisites (..), simplify)
+import qualified Core.Tree.Constraints as Core.Constraints (ConstraintsF (..), simplify)
 import qualified Core.Tree.Constructor as Core.Constructor (ConstructorF (..), Shape (..))
 import qualified Core.Tree.Data as Core.Data (Data (..), DefinitionF (..))
 import qualified Core.Tree.Entry as Core.Entry (EntryF (..))
@@ -214,7 +214,7 @@ requirements Context {typeEnvironment} derived self datax
                   asked
                   (Substitute.Type.substitute (Strict.Vector.fromList arguments) <$> held datax)
               _ -> do
-                Core.Constraints.Prerequisites {required} <- prerequisites
+                Core.ForallOver {constraints = required} <- prerequisites
                 case required of
                   Core.Constraints.Value {} -> pure []
                   Core.Constraints.Constraints wanted ->

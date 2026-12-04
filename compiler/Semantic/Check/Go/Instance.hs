@@ -5,7 +5,7 @@
 module Semantic.Check.Go.Instance (check, solve, Key (..)) where
 
 import Control.Monad.ST (ST)
-import qualified Core.Tree.Constraints as Core.Constraints
+import qualified Core.Tree.Forall as Core (ForallOver (..), Instance (..))
 import qualified Core.Tree.Type as Core.Type (simplify)
 import Data.Functor.Identity (Identity (..))
 import Error (cyclicalTypeChecking)
@@ -21,6 +21,7 @@ import qualified Semantic.Tree.Combinators.Inferred as Inferred (get)
 import Semantic.Tree.Instance (Instance (..))
 import qualified Semantic.Tree.Instance as Semantic (Instance (..))
 import Semantic.Tree.InstanceDefinition2 (Annotation (..), Header (..), InstanceDefinition2 (..))
+import qualified Semantic.Tree.TypePattern as TypePattern
 import qualified Semantic.Unify as Unify
 import Prelude hiding (head)
 
@@ -47,14 +48,18 @@ check key solve reflection information Instance {startPosition, clause, definiti
               let Instance {definition} = reflection declarations
               case definition of
                 annotation ::: _ -> do
-                  Header {needed, equated} <- case annotation of
+                  Header {parameters, needed, equated} <- case annotation of
                     Standard header -> header
                     DerivedInstance header -> header
                   pure $
                     Solved
-                      Core.Constraints.Prerequisites
-                        { required = Inferred.get needed,
-                          equated = fmap (\(index, typex) -> (index, Core.Type.simplify typex)) equated
+                      Core.ForallOver
+                        { parameters = TypePattern.typex' <$> parameters,
+                          constraints = Inferred.get needed,
+                          result =
+                            Core.Instance
+                              { equated = fmap (\(index, typex) -> (index, Core.Type.simplify typex)) equated
+                              }
                         }
           }
     }

@@ -29,6 +29,7 @@ import Core.Tree.MethodConcrete (MethodConcrete (..))
 import qualified Core.Tree.Module as Core (Module (..))
 import Core.Tree.Statements (Statements)
 import qualified Core.Tree.Statements as Statements (Statements (..))
+import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.TypeLambda (TypeLambda, TypeLambdaOver (..))
 import Data.Char (ord)
 import Data.Foldable (toList)
@@ -424,7 +425,7 @@ moduleDefinitions
     where
       -- An instance, and its methods as definitions of their own if it
       -- needs nothing.
-      instanceDefinitions global instancex@Instance {prerequisites, members} = case prerequisites of
+      instanceDefinitions global instancex@Instance {prerequisites = ForallOver {constraints}, members} = case constraints of
         Value {} ->
           (global, runST (globalInstance pre (Just global) instancex)) : do
             (index, method) <- zip [0 ..] (toList members)
@@ -1059,8 +1060,8 @@ generateDeclarations context Declarations {terms, classInstances, dataInstances}
 -- An instance: a constructed value of the evidence for its superclasses and
 -- then its methods. It is a thunk, or a function of what it requires.
 generateInstance :: Context s scope -> Maybe Global.Global -> Instance scope -> ST s Producer
-generateInstance context lifted Instance {evidence = EvidenceSet supers, prerequisites, members} = do
-  let count = case prerequisites of
+generateInstance context lifted Instance {evidence = EvidenceSet supers, prerequisites = ForallOver {constraints}, members} = do
+  let count = case constraints of
         Constraints count -> length count
         Value {} -> 0
   names <- Vector.replicateM count (fresh context)
@@ -1073,6 +1074,6 @@ generateInstance context lifted Instance {evidence = EvidenceSet supers, prerequ
       Nothing -> for (toList members) $ \Definition {definition} ->
         declaration context definition
     pure $ Cut (Constructor 0 (supers ++ members)) (Covariable result)
-  pure $ case prerequisites of
+  pure $ case constraints of
     Value {} -> Thunk result body
     Constraints {} -> Function (byValue <$> toList names) result body

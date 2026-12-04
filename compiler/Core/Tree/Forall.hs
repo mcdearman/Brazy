@@ -27,6 +27,8 @@ import qualified Semantic.Tree.TypePattern as Solved.TypePattern
 
 type Forall = ForallOver TypeF Void
 
+type InstanceHeader = ForallOver Instance Void
+
 -- todo: Having `constraints` here makes sense if `result` is a `Type` but it
 -- makes less sence for binding groups. The problem is that `constraints` stores
 -- levity and you'd normally want that on a per variable basis
@@ -116,3 +118,33 @@ map (Map map) ForallOver {parameters, constraints, result} =
       constraints,
       result = map result
     }
+
+-- |
+-- What an instance's header says once its parameters and what it requires
+-- of them are said. That something holds of its parameters is required with
+-- evidence, in the constraints. That a parameter is a particular type,
+--
+-- > instance (a ~ Int) => C (T a)
+--
+-- needs none: the instance is one for the type whatever it is given, and
+-- where it is used what the type is given is made that type. Each such
+-- parameter is here by its place, with the type it is to be.
+type Instance :: Kind.Type -> Environment -> Kind.Type
+data Instance logical scope = Instance
+  { equated :: !(Strict.Vector (Int, TypeF logical scope))
+  }
+  deriving (Show)
+
+instance Shift0.Functor (Instance logical) where
+  map = Shift.mapDefault
+
+instance Shift.Functor (Instance logical) where
+  map category Instance {equated} =
+    Instance {equated = fmap (\(index, typex) -> (index, Shift.map category typex)) equated}
+
+instance Type.Substitute.Functor Instance where
+  map category Instance {equated} =
+    Instance {equated = fmap (\(index, typex) -> (index, Type.Substitute.map category typex)) equated}
+
+instance Core.Show Instance where
+  showsPrec = showsPrec

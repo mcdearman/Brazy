@@ -10,6 +10,8 @@ import qualified Core.Tree.Constraint as Simple (argument)
 import qualified Core.Tree.Constraint as Simple.Constraint
 import Core.Tree.Constraints (ConstraintsF (..))
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
+import Core.Tree.Forall (ForallOver (..))
+import qualified Core.Tree.Forall as Header (Instance (..))
 import Core.Tree.Instanciation (InstanciationF (Instanciation))
 import qualified Core.Tree.Instanciation as Instanciation (InstanciationF (..))
 import Core.Tree.Type (TypeF (..), (#))
@@ -51,7 +53,6 @@ import Semantic.Unify.Type
     unshift,
   )
 import Control.Monad (filterM)
-import qualified Core.Tree.Constraints as Instance (Prerequisites (..))
 import qualified Core.Tree.Type as Simple (Type)
 import Data.Foldable (for_)
 import qualified Core.Builtin (index)
@@ -200,7 +201,7 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
     plainly context@Context {typeEnvironment} (Type2.Index classx) (Constructor index) arguments
       | TypeBinding {classInstances} <- typeEnvironment Type.Table.! classx,
         Just instancex <- Map.lookup index classInstances = do
-          Instance.Prerequisites {required = dependencies, equated = fixed} <- TypeBinding.prerequisites instancex
+          ForallOver {constraints = dependencies, result = Header.Instance {Header.equated = fixed}} <- TypeBinding.prerequisites instancex
           -- What the instance requires its type to be given, it is given.
           for_ fixed $ \(index, typex) -> case drop index arguments of
             argument : _ -> unify context position argument (Substitute.Type.substitute (Strict.Vector.fromList arguments) typex)
@@ -221,7 +222,7 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
     plainly context@Context {typeEnvironment} classx (Constructor (Type2.Index index)) arguments
       | TypeBinding {dataInstances} <- typeEnvironment Type.Table.! index,
         Just instancex <- Map.lookup classx dataInstances = do
-          Instance.Prerequisites {required = dependencies, equated = fixed} <- TypeBinding.prerequisites instancex
+          ForallOver {constraints = dependencies, result = Header.Instance {Header.equated = fixed}} <- TypeBinding.prerequisites instancex
           -- What the instance requires its type to be given, it is given.
           for_ fixed $ \(index, typex) -> case drop index arguments of
             argument : _ -> unify context position argument (Substitute.Type.substitute (Strict.Vector.fromList arguments) typex)
