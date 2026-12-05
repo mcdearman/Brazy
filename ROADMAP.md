@@ -1541,6 +1541,17 @@ kept, and eval and apply:
       took 0.61, GHC's 0.36; `binarytrees`, whose `check` adds what one
       half gives to what the other does, makes 43 million where it made 80
       (test `accumulate`)
+- [x] A floating-point number worked out in a function and used there by
+      another primitive of such numbers is not put in a block
+      ("LLVM.FromAxCut", 'materialize'). It is a @double@ of LLVM, and the
+      next primitive uses it as it is; it is put in a block only where it is
+      handed on, to be held, called with or gone to. A consumer that is not
+      made is given it as it is, and put it in a block only if some other
+      place gives it a number in one. C is given it as it is. `nbody` makes
+      99 million blocks where it made 154 million, and takes 0.41 seconds
+      where it took 0.55; `spectral` makes 32 million where it made 48. What
+      is left is mostly numbers handed from one function to another, and
+      held lazily in pairs
 - [ ] A function that does not call itself, given an instance that is
       known, is not copied for it. Tried for `queens`, whose `safe` is
       given the instances of `Int` as a local function with a class in its
