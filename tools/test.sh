@@ -65,7 +65,7 @@ for run_dir in test/run/*/; do
     run=$(basename "$run_dir")
     mkdir -p ".test/$run"
     echo "Running $run"
-    $HAZY -q "test/run/$run/source" --run-axcut > ".test/$run/axcut"
+    $HAZY -q "test/run/$run" --run-axcut > ".test/$run/axcut"
     diff "test/run/$run/result" ".test/$run/axcut"
 done
 
@@ -83,20 +83,20 @@ for run_dir in test/run/*/; do
     run=$(basename "$run_dir")
     mkdir -p ".test/native"
     echo "Running $run"
-    $HAZY -q "test/run/$run/source" --native ".test/native/$run" --checked
+    $HAZY -q "test/run/$run" --native ".test/native/$run" --checked
     HAZY_CHECK=1 ".test/native/$run" > ".test/native/$run.result"
     diff "test/run/$run/result" ".test/native/$run.result"
 done
 
 # A value that refers to itself and cannot go to the top is warned of
 echo "Checking that a value that is no longer shared with itself is warned of"
-$HAZY -q "test/run/cycles/source" --native ".test/native/cycles" --checked 2> ".test/native/cycles.warnings"
+$HAZY -q "test/run/cycles" --native ".test/native/cycles" --checked 2> ".test/native/cycles.warnings"
 grep -q "refers to itself" ".test/native/cycles.warnings"
 
 # Run one test natively as a whole program, with the packages compiled again
 echo "=== Execution (native, whole program) ==="
 echo "Running hello"
-$HAZY -q "test/run/hello/source" --native ".test/native/hello-whole" --whole --checked
+$HAZY -q "test/run/hello" --native ".test/native/hello-whole" --whole --checked
 HAZY_CHECK=1 ".test/native/hello-whole" > ".test/native/hello-whole.result"
 diff "test/run/hello/result" ".test/native/hello-whole.result"
 
@@ -104,7 +104,7 @@ diff "test/run/hello/result" ".test/native/hello-whole.result"
 echo "=== Execution (native, other optimization levels) ==="
 for level in 0 2; do
     echo "Running eval-apply at -O$level"
-    $HAZY -q "test/run/eval-apply/source" --native ".test/native/eval-apply-O$level" -O$level --checked
+    $HAZY -q "test/run/eval-apply" --native ".test/native/eval-apply-O$level" -O$level --checked
     HAZY_CHECK=1 ".test/native/eval-apply-O$level" > ".test/native/eval-apply-O$level.result"
     diff "test/run/eval-apply/result" ".test/native/eval-apply-O$level.result"
 done
