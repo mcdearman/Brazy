@@ -51,13 +51,22 @@ module System.IO.Error
   )
 where
 
-import Hazy.PreludeIO
+import Hazy (primSTBind, primSTPure)
+import Hazy.IO (IO (..))
+import System.IO.Internal
   ( Handle,
+    IOError,
     IOErrorType (..),
     IOException (..),
     catch,
+    throwIOError,
   )
-import Prelude
+
+ioError :: IOError -> IO a
+ioError problem = IO (primSTBind (primSTPure ()) (\() -> throwIOError problem))
+
+userError :: String -> IOError
+userError description = IOError Nothing UserError "" description Nothing
 
 mkIOError :: IOErrorType -> String -> Maybe Handle -> Maybe FilePath -> IOError
 mkIOError kind location handle file =

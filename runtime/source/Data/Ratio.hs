@@ -8,13 +8,20 @@ module Data.Ratio
   )
 where
 
-import Hazy.Prelude
-  ( Ratio,
-    denominator,
-    numerator,
-    (%),
-  )
-import Prelude
+import {-# BUILTIN #-} Hazy.Builtin
+import Hazy.Helper (reduce)
+
+type Rational = Ratio Integer
+
+infixl 7 %
+
+(%) :: (Integral a) => a -> a -> Ratio a
+numerator, denominator :: (Integral a) => Ratio a -> a
+x % y = reduce (x * signum y) (abs y)
+
+numerator (x :% _) = x
+
+denominator (_ :% y) = y
 
 -- The simplest fraction within the second of the first, as the report has
 -- it.

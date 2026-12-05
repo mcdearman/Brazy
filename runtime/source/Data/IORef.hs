@@ -9,8 +9,8 @@ module Data.IORef
 where
 
 import Data.STRef (STRef, modifySTRef, modifySTRef', newSTRef, readSTRef, writeSTRef)
-import Hazy.Prelude (IO (..), RealWorld)
-import Prelude
+import Control.Monad.ST (RealWorld)
+import Hazy.IO (IO (..))
 
 newtype IORef a = IORef (STRef RealWorld a)
   deriving (Eq)

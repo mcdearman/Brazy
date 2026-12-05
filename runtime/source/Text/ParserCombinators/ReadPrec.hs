@@ -24,7 +24,6 @@ where
 
 import Control.Applicative (Alternative (empty, (<|>)))
 import Control.Monad (MonadPlus, ap)
-import Prelude
 import Text.ParserCombinators.ReadP (ReadP, ReadS)
 import qualified Text.ParserCombinators.ReadP as ReadP
 

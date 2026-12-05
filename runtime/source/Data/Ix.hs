@@ -6,5 +6,4 @@ module Data.Ix
   )
 where
 
-import Hazy.Prelude (Ix (..))
-import Prelude
+import {-# BUILTIN #-} Hazy.Builtin

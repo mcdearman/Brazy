@@ -31,7 +31,7 @@ import Data.Monoid
     Product (..),
     Sum (..),
   )
-import Hazy.Prelude (Semigroup (..))
+import {-# BUILTIN #-} Hazy.Builtin
 
 stimesMonoid :: (Integral b, Monoid a) => b -> a -> a
 stimesMonoid n x = case compare n 0 of

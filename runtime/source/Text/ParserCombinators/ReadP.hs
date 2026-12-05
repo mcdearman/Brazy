@@ -44,7 +44,6 @@ where
 import Control.Applicative (Alternative (empty, (<|>)))
 import Control.Monad (MonadPlus, ap, liftM2)
 import Data.Char (isSpace)
-import Prelude
 
 infixr 5 +++, <++
 

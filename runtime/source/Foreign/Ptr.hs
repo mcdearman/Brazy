@@ -24,8 +24,7 @@ module Foreign.Ptr
   )
 where
 
-import Hazy.Prelude (FunPtr (..), Ptr (..))
-import Prelude
+import {-# BUILTIN #-} Hazy.Builtin
 
 nullPtr :: Ptr a
 nullPtr = Ptr 0

@@ -8,8 +8,8 @@ where
 
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Hazy (primUnsafeCoerce)
-import Hazy.Prelude (IO (..), runST)
-import Prelude
+import Control.Monad.ST (runST)
+import Hazy.IO (IO (..))
 
 -- An action run where its result is wanted, as if it were no action.
 unsafePerformIO :: IO a -> a

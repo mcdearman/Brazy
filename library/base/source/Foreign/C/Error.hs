@@ -64,7 +64,7 @@ where
 import Foreign.C.String (CString, peekCString)
 import Foreign.C.Types (CInt (..))
 import Foreign.Ptr (Ptr, nullPtr)
-import Hazy.PreludeIO (Handle, IOErrorType (..), IOException (..))
+import System.IO.Internal (Handle, IOErrorType (..), IOException (..))
 import System.IO.Unsafe (unsafePerformIO)
 
 newtype Errno = Errno CInt

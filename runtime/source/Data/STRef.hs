@@ -10,7 +10,6 @@ where
 
 import Control.Monad.ST (ST)
 import Hazy (primNewRef, primReadRef, primSameRef, primWriteRef)
-import Prelude
 
 -- A place that holds a value. It is the runtime's, and has nothing that can
 -- be matched.

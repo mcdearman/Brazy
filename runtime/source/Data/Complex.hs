@@ -13,7 +13,6 @@ module Data.Complex
   )
 where
 
-import Prelude
 
 infix 6 :+
 

@@ -2,7 +2,8 @@ module System.Process where
 
 import Data.List (intercalate)
 import Hazy (primCallProcess)
-import Hazy.Prelude (IO (..), pack)
+import Data.Text (pack)
+import Hazy.IO (IO (..))
 
 callProcess :: FilePath -> [String] -> IO ()
 callProcess program arguments = do

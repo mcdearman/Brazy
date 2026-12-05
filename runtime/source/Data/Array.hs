@@ -20,7 +20,6 @@ where
 
 import Data.Ix (Ix (..))
 import qualified Data.Vector as Vector
-import Prelude
 
 infixl 9 !, //
 

@@ -8,8 +8,8 @@ module Control.Monad.ST
 where
 
 import Hazy (primNewRef, primReadRef, primUnsafeCoerce, primWriteRef)
-import Hazy.Prelude (IO (..), RealWorld, ST, runST)
-import Prelude
+import {-# BUILTIN #-} Hazy.Builtin
+import Hazy.IO (IO (..))
 
 -- The result is given to the action that makes it, to be looked at only
 -- once it is made.

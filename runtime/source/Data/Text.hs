@@ -109,12 +109,34 @@ import qualified Data.List as List
   ( dropWhileEnd, groupBy, inits, intercalate, intersperse, isInfixOf, isPrefixOf, isSuffixOf,
     findIndex, stripPrefix, tails, transpose )
 import Hazy
-  ( primTextAppend, primTextConcat, primTextDrop, primTextHead, primTextIsPrefixOf, primTextLength, primTextNull,
-    primTextSnoc, primTextTail, primTextTake )
-import qualified Hazy.Prelude as Hazy (unpack)
+  ( primTextAppend, primTextCompare, primTextConcat, primTextDrop, primTextHead, primTextIsPrefixOf, primTextLength, primTextNull,
+    primTextEqual, primTextSnoc, primTextTail, primTextTake )
+import qualified Hazy (unpack)
 import Prelude hiding (all, any, break, concat, concatMap, drop, dropWhile, elem, filter, foldl, foldl1, foldr, foldr1, head, init, last, length, lines, map, maximum, minimum, null, replicate, reverse, scanl, scanl1, scanr, scanr1, span, splitAt, tail, take, takeWhile, unlines, unwords, words, zip, zipWith)
 import qualified Prelude
-import Hazy.Prelude (Text, pack)
+import Hazy (pack)
+
+data Text
+
+instance Eq Text where
+  a == b = primTextEqual a b
+
+instance Ord Text where
+  compare a b = compare (primTextCompare a b) 0
+
+instance Semigroup Text where
+  a <> b = primTextAppend a b
+
+instance Monoid Text where
+  mempty = pack ""
+
+instance Read Text where
+  readsPrec d string = do
+    (literal, string) <- readsPrec d string
+    [(pack literal, string)]
+
+instance Show Text where
+  showsPrec d = showsPrec d . unpack
 
 unpack :: Text -> String
 unpack = Hazy.unpack

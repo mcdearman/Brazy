@@ -1,15 +1,23 @@
 -- |
--- This module contains helpers that the runtime call into. This is mainly
+-- This module contains helpers that the runtime calls into. This is mainly
 -- for type class defaults and instances that are necessarily part of the
 -- runtime by transative closure.
 --
 -- The definitions here are largely taken from the Haskell2010 report.
 module Hazy.Helper where
 
+import Control.Exception (ArithException (..), arithmetic)
+import qualified Control.Exception as Exception (patternMatchFail)
+import Control.Monad
+import Data.Char
+import Data.Ratio
 import Hazy
-import Hazy.Prelude
-import Hazy.PreludeIO (ArithException (..), arithmetic)
-import qualified Hazy.PreludeIO as PreludeIO (patternMatchFail)
+import {-# BUILTIN #-} Hazy.Builtin
+import Hazy.IO (runIO)
+import Numeric
+
+placeholder :: a
+placeholder = error "Prelude.placeholder"
 
 -- |
 -- A list made by a function given what puts an element before the rest and
@@ -67,11 +75,34 @@ derivedBind = bindRead
 
 data Strict a = Strict !a
 
+-- A whole number as a program has it, with its sign: in tens, or in
+-- sixteens, eights or twos after @0x@, @0o@ or @0b@.
+readWhole :: ReadS Integer
+readWhole = readParen False signed
+  where
+    signed text = case dropWhile isSpace text of
+      '-' : rest -> [(negate number, after) | (number, after) <- unsigned (dropWhile isSpace rest)]
+      rest -> unsigned rest
+    unsigned text = case text of
+      '0' : letter : rest
+        | letter == 'x' || letter == 'X', found@(_ : _) <- digits 16 rest -> found
+        | letter == 'o' || letter == 'O', found@(_ : _) <- digits 8 rest -> found
+        | letter == 'b' || letter == 'B', found@(_ : _) <- digits 2 rest -> found
+      _ -> digits 10 text
+    digits base text = case span (\c -> value c < base) text of
+      ([], _) -> []
+      (found, after) -> [(foldl (\number c -> number * base + value c) 0 found, after)]
+    value c
+      | c >= '0' && c <= '9' = toInteger (fromEnum c - fromEnum '0')
+      | c >= 'a' && c <= 'f' = toInteger (fromEnum c - fromEnum 'a' + 10)
+      | c >= 'A' && c <= 'F' = toInteger (fromEnum c - fromEnum 'A' + 10)
+      | otherwise = 16
+
 -- |
 -- What the compiler puts where patterns run out ("AxCut.Lower"): what GHC
 -- throws there is thrown.
 patternMatchFail :: b -> a
-patternMatchFail = PreludeIO.patternMatchFail
+patternMatchFail = Exception.patternMatchFail
 
 enumEqual :: (Enum a) => a -> a -> Bool
 enumEqual l r = fromEnum l == fromEnum r
@@ -79,11 +110,27 @@ enumEqual l r = fromEnum l == fromEnum r
 enumCompare :: (Enum a) => a -> a -> Ordering
 enumCompare l r = compare (fromEnum l) (fromEnum r)
 
-reduce :: (Integral a) => a -> a -> HelperRatio a
+reduce :: (Integral a) => a -> a -> Ratio a
 reduce _ 0 = arithmetic RatioZeroDenominator
-reduce x y = Ratio $ (x `quot` d) :% (y `quot` d)
+reduce x y = (x `quot` d) :% (y `quot` d)
   where
     d = gcd x y
+
+numericEnumFrom :: (Fractional a) => a -> [a]
+numericEnumFromThen :: (Fractional a) => a -> a -> [a]
+numericEnumFromTo :: (Fractional a, Ord a) => a -> a -> [a]
+numericEnumFromThenTo :: (Fractional a, Ord a) => a -> a -> a -> [a]
+numericEnumFrom = iterate (+ 1)
+
+numericEnumFromThen n m = iterate (+ (m - n)) n
+
+numericEnumFromTo n m = takeWhile (<= m + 1 / 2) (numericEnumFrom n)
+
+numericEnumFromThenTo n n' m = takeWhile p (numericEnumFromThen n n')
+  where
+    p
+      | n' >= n = (<= m + (n' - n) / 2)
+      | otherwise = (>= m + (n' - n) / 2)
 
 defaultNotEqual :: (Eq a) => a -> a -> Bool
 defaultNotEqual x y = not (x == y)
@@ -1255,8 +1302,8 @@ instance (Integral a) => Ord (HelperRatio a) where
   Ratio (x :% y) < Ratio (x' :% y') = x * y' < x' * y
 
 instance (Integral a) => Num (HelperRatio a) where
-  Ratio (x :% y) + Ratio (x' :% y') = reduce (x * y' + x' * y) (y * y')
-  Ratio (x :% y) * Ratio (x' :% y') = reduce (x * x') (y * y')
+  Ratio (x :% y) + Ratio (x' :% y') = Ratio (reduce (x * y' + x' * y) (y * y'))
+  Ratio (x :% y) * Ratio (x' :% y') = Ratio (reduce (x * x') (y * y'))
   negate (Ratio (x :% y)) = Ratio ((negate x) :% y)
   abs (Ratio (x :% y)) = Ratio (abs x :% y)
   signum (Ratio (x :% y)) = Ratio (signum x :% 1)

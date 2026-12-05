@@ -15,7 +15,7 @@ module Data.Monoid
 where
 
 import Control.Applicative (Alternative (..), liftA2)
-import Hazy.Prelude (Monoid (..), Semigroup (..))
+import {-# BUILTIN #-} Hazy.Builtin
 
 -- | The opposite way round.
 newtype Dual a = Dual

@@ -4,7 +4,8 @@ module Data.Kind
     Strict,
     Lazy,
     Levity,
+    Every,
   )
 where
 
-import Hazy.Prelude (Constraint, Lazy, Levity, Strict, Type)
+import {-# BUILTIN #-} Hazy.Builtin

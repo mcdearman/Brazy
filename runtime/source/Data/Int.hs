@@ -11,5 +11,4 @@ module Data.Int
   )
 where
 
-import Hazy.Prelude (Int16, Int32, Int64, Int8)
-import Prelude
+import {-# BUILTIN #-} Hazy.Builtin

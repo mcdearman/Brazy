@@ -7,7 +7,6 @@ module Data.Ord
   )
 where
 
-import Prelude
 
 newtype Down a = Down
   { getDown :: a

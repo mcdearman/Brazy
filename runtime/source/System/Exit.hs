@@ -1,6 +1,5 @@
 module System.Exit where
 
-import Prelude
 import System.IO (hPutStrLn, stderr)
 import Control.Exception (Exception (..), Tag (..), throwIO)
 

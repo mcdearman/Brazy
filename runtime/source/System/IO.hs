@@ -96,17 +96,72 @@ module System.IO
 where
 
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.Text (pack)
-import Data.Text (unpack)
+import Data.Text (pack, unpack)
 import Foreign.Ptr (Ptr)
-import Hazy (primClock, primFileSize, primSeek, primSetFileSize, primTell)
-import Hazy.Prelude (IO (..))
-import Hazy.PreludeIO (endOfFile)
-import Prelude
-import System.IO.Error (catchIOError, isAlreadyExistsError, ioError)
-import System.IO.Internal (Handle (..))
+import Hazy (primClock, primClose, primFileSize, primReadAll, primSeek, primSetFileSize, primTell, primWrite, putStrLnText)
+import Hazy.IO (IO (..))
+import System.IO.Error (catchIOError, ioError, isAlreadyExistsError, userError)
+import System.IO.Internal (Handle (..), endOfFile, handleChar, handleLine, openDescriptor)
 import qualified System.IO.Internal as Internal
 import System.IO.Unsafe (unsafeInterleaveIO)
+
+type FilePath = String
+
+putChar :: Char -> IO ()
+putChar c = IO (primWrite 1 (pack [c]))
+
+putStr :: String -> IO ()
+putStr s = IO (primWrite 1 (pack s))
+
+putStrLn :: String -> IO ()
+putStrLn = putStrLnText . pack
+
+print :: (Show a) => a -> IO ()
+print x = putStrLn (show x)
+
+getChar :: IO Char
+getChar = handleChar (Handle 0)
+
+getLine :: IO String
+getLine = handleLine (Handle 0)
+
+getContents :: IO String
+getContents = IO (fmap unpack (primReadAll 0))
+
+-- The haskell's report definition has missing variables
+interact :: (String -> String) -> IO ()
+interact f = getContents >>= \s -> putStr (f s)
+
+readFile :: FilePath -> IO String
+readFile path = IO $ do
+  file <- openDescriptor path 0
+  text <- primReadAll file
+  primClose file
+  return (unpack text)
+
+writeFile :: FilePath -> String -> IO ()
+writeFile path s = IO $ do
+  file <- openDescriptor path 1
+  primWrite file (pack s)
+  primClose file
+
+appendFile :: FilePath -> String -> IO ()
+appendFile path s = IO $ do
+  file <- openDescriptor path 2
+  primWrite file (pack s)
+  primClose file
+
+readIO :: (Read a) => String -> IO a
+readIO s = case [x | (x, t) <- reads s, ("", "") <- lex t] of
+  [x] -> return x
+  [] -> ioError (userError "Prelude.readIO: no parse")
+  _ -> ioError (userError "Prelude.readIO: ambiguous parse")
+
+readLn :: (Read a) => IO a
+readLn = do
+  l <- getLine
+  r <- readIO l
+  return r
 
 -- The result is given to the action that makes it, to be looked at only
 -- once it is made.

@@ -16,8 +16,8 @@ module Control.Applicative
 where
 
 import Data.Foldable (asum)
-import qualified Hazy.PreludeIO as IO (catch, ioError, userError)
-import Prelude
+import qualified System.IO.Error as IO (ioError, userError)
+import qualified System.IO.Internal as IO (catch)
 
 class (Applicative f) => Alternative f where
   empty :: f a

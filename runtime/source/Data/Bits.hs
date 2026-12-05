@@ -22,7 +22,6 @@ where
 import Data.Int (Int16, Int32, Int64, Int8)
 import Data.Word (Word, Word16, Word32, Word64, Word8)
 import Hazy (primIntegerBits, primIntegerPopCount, primIntegerShift)
-import Prelude
 
 infixl 8 `shift`, `rotate`, `shiftL`, `shiftR`, `rotateL`, `rotateR`, `unsafeShiftL`, `unsafeShiftR`
 

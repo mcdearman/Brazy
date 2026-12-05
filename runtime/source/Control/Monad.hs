@@ -42,8 +42,6 @@ import Control.Applicative (Alternative (empty, (<|>)))
 import Data.Foldable (forM_, msum)
 import Data.Functor (void)
 import Data.Traversable (forM)
-import Hazy.Prelude (ap, join, liftM)
-import Prelude
 
 class (Alternative m, Monad m) => MonadPlus m where
   mzero :: m a
@@ -57,6 +55,11 @@ instance MonadPlus Maybe
 instance MonadPlus []
 
 instance MonadPlus IO
+
+infixr 1 =<<
+
+(=<<) :: (Monad m) => (a -> m b) -> m a -> m b
+f =<< x = x >>= f
 
 infixr 1 >=>
 
@@ -146,3 +149,19 @@ f <$!> m = do
   x <- m
   let z = f x
   z `seq` pure z
+
+liftM :: (Monad m) => (a -> b) -> m a -> m b
+liftM f a = do
+  a' <- a
+  return (f a')
+
+ap :: (Monad m) => m (a -> b) -> m a -> m b
+ap f a = do
+  f' <- f
+  a' <- a
+  return (f' a')
+
+join :: (Monad m) => m (m a) -> m a
+join m = do
+  m <- m
+  m

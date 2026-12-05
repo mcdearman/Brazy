@@ -11,7 +11,7 @@ where
 
 import Control.Applicative (Const (..))
 import Data.Functor.Identity (Identity (..))
-import Prelude
+import {-# BUILTIN #-} Hazy.Builtin
 
 for :: (Traversable t, Applicative f) => t a -> (a -> f b) -> f (t b)
 for xs f = traverse f xs

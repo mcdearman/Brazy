@@ -1,6 +1,6 @@
 module Main where
 
-import Hazy.Prelude (trace)
+import Debug.Trace (trace)
 
 -- A lazy value is evaluated at most once, however often it is used.
 twice :: Int -> Int

@@ -28,9 +28,10 @@ import Hazy
     primSetProgName,
     primUnsetEnv,
   )
-import Hazy.Prelude (IO (..), pack, runIO, unpack)
-import Hazy.PreludeIO (IOErrorType (NoSuchThing), IOException (..), ioError)
-import Prelude
+import Data.Text (pack, unpack)
+import Hazy.IO (IO (..), runIO)
+import System.IO.Error (ioError)
+import System.IO.Internal (IOErrorType (NoSuchThing), IOException (..))
 
 getArgs :: IO [String]
 getArgs = IO $ do

@@ -98,7 +98,7 @@ import Prelude hiding
   )
 import qualified Prelude
 import Control.Applicative (Alternative (..), liftA2)
-import Hazy.Prelude (NonEmpty (..))
+import {-# BUILTIN #-} Hazy.Builtin
 
 map :: (a -> b) -> NonEmpty a -> NonEmpty b
 map f (a :| as) = f a :| Prelude.map f as

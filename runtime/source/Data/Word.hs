@@ -11,5 +11,4 @@ module Data.Word
   )
 where
 
-import Hazy.Prelude (Word16, Word32, Word64, Word8)
-import Prelude
+import {-# BUILTIN #-} Hazy.Builtin
