@@ -1543,7 +1543,7 @@ kept, and eval and apply:
       (test `accumulate`)
 - [x] A floating-point number worked out in a function and used there by
       another primitive of such numbers is not put in a block
-      ("LLVM.FromAxCut", 'materialize'). It is a @double@ of LLVM, and the
+      (`materialize` in `LLVM.FromAxCut`). It is a `double` of LLVM, and the
       next primitive uses it as it is; it is put in a block only where it is
       handed on, to be held, called with or gone to. A consumer that is not
       made is given it as it is, and put it in a block only if some other
