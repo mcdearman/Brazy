@@ -1,7 +1,7 @@
 module Data.Functor.Classes where
 
 import Data.Functor.Identity (Identity (..))
-import Hazy.Prelude (Every)
+import Data.Kind (Every)
 
 -- Something of the type can be shown whenever what it holds can: that is
 -- required of the type given every type.

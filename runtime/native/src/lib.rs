@@ -638,7 +638,7 @@ fn reading<T>(
     }
 }
 
-/// What kind of failure the system's is, as `Hazy.PreludeIO` numbers them.
+/// What kind of failure the system's is, as `System.IO.Internal` numbers them.
 /// They are told apart as GHC tells them apart.
 fn failure(error: &std::io::Error) -> i64 {
     use std::io::ErrorKind::*;

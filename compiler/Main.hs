@@ -79,7 +79,7 @@ import qualified Syntax.Tree.Module as Module (parse)
 import qualified Syntax.Tree.Module as Syntax (Module, assumeName, name)
 import qualified Syntax.Variable as Variable
 import System.Console.GetOpt (ArgDescr (..), ArgOrder (..), OptDescr (..), getOpt, usageInfo)
-import System.Directory (createDirectoryIfMissing, listDirectory)
+import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory)
 import System.Environment (getArgs, getExecutablePath)
 import System.Exit (exitFailure)
 import System.FilePath
@@ -144,14 +144,20 @@ loadModules extensions = loadModules []
     loadModules :: [FilePath] -> FilePath -> IO [Loaded]
     loadModules modulePath file = case takeExtension file of
       "" -> do
-        -- In order, so that what is made of a program does not depend on
-        -- the order a system happens to keep its files in.
-        children <- sort <$> listDirectory file
-        let normalize (h : t) = dropExtension (toUpper h : t)
-            normalize [] = error "empty path"
-            recurse name = loadModules (normalize name : modulePath) (file </> name)
-        inner <- traverse recurse children
-        pure (concat inner)
+        -- A file with no extension, such as what a test is to print, is
+        -- not a module and has none inside it.
+        plain <- doesFileExist file
+        if plain
+          then pure []
+          else do
+            -- In order, so that what is made of a program does not depend on
+            -- the order a system happens to keep its files in.
+            children <- sort <$> listDirectory file
+            let normalize (h : t) = dropExtension (toUpper h : t)
+                normalize [] = error "empty path"
+                recurse name = loadModules (normalize name : modulePath) (file </> name)
+            inner <- traverse recurse children
+            pure (concat inner)
       ".hs" -> source id modulePath file
       -- Literate source, of which only the program is read.
       ".lhs" -> source unlit modulePath file

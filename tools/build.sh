@@ -43,24 +43,20 @@ else
     cp runtime/native/target/release/libhazy_runtime.a $DIST/lib/hazy/native/libhazy_runtime.a
 fi
 
-# Copy and Compile the runtime
-mkdir $PACKAGE/hazy-internal
-mkdir $PACKAGE/hazy-internal/header
-mkdir $PACKAGE/hazy-internal/header/Hazy
+# Copy and Compile the runtime. Every module the runtime package lists is
+# copied beside its header, so that base can import it.
+mkdir -p $PACKAGE/hazy-internal/header
 
 cp runtime/package $PACKAGE/hazy-internal/package
 
-HEADER="Hazy"
-SOURCE="Hazy/Helper Hazy/Prelude Hazy/PreludeList Hazy/PreludeText Hazy/PreludeIO\
- Hazy/PreludeChar Hazy/PreludeRatio Hazy/PreludeNumeric Hazy/PreludeMonad\
- Hazy/PreludeString"
-
-for FILE in $HEADER; do
-    cp runtime/header/$FILE.hs $PACKAGE/hazy-internal/header/$FILE.hs
-done
-
-for FILE in $SOURCE; do
-    cp runtime/source/$FILE.hs $PACKAGE/hazy-internal/header/$FILE.hs
+for FILE in $(tail -n +2 runtime/package); do
+    if [ -f runtime/header/$FILE ]; then
+        FROM=runtime/header/$FILE
+    else
+        FROM=runtime/source/$FILE
+    fi
+    mkdir -p $(dirname $PACKAGE/hazy-internal/header/$FILE)
+    cp $FROM $PACKAGE/hazy-internal/header/$FILE
 done
 
 # Pack base: its source, and what says which modules it has

@@ -1,7 +1,7 @@
 module System.Info where
 
 import Hazy (primOS)
-import Hazy.Prelude (unpack)
+import Data.Text (unpack)
 
 os :: String
 os = unpack primOS
