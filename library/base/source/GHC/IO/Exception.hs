@@ -11,7 +11,7 @@ module GHC.IO.Exception
   )
 where
 
-import Hazy.PreludeIO (IOErrorType (..), IOException (..))
+import System.IO.Internal (IOErrorType (..), IOException (..))
 
 ioException :: IOException -> IO a
 ioException = ioError

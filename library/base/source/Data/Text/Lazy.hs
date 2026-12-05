@@ -116,7 +116,7 @@ import Prelude hiding (all, any, break, concat, concatMap, cycle, drop, dropWhil
 import qualified Prelude
 import Data.Int (Int64)
 import qualified Data.Text as Whole (concat, length)
-import qualified Hazy.Prelude as Strict (Text, pack, unpack)
+import qualified Data.Text as Strict (Text, pack, unpack)
 
 -- Lazy text is pieces of text, one after another, none made before it is
 -- wanted. How a text is cut into pieces says nothing about it.

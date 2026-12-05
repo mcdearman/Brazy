@@ -61,7 +61,8 @@ module System.Directory
 where
 
 import Hazy (primCreateDirectory, primListDirectory, primPathKind)
-import Hazy.Prelude (IO (..), pack, unpack)
+import Data.Text (pack, unpack)
+import System.IO.Internal (IO (..))
 import Control.Exception (bracket)
 import Data.Bits (testBit)
 import Data.Int (Int64)
@@ -72,7 +73,7 @@ import Foreign.Marshal.Alloc (free)
 import System.Environment (lookupEnv)
 import System.FilePath (getSearchPath, isAbsolute, makeRelative, normalise, splitSearchPath, (<.>), (</>))
 import System.Info (os)
-import qualified Hazy.PreludeIO
+import qualified System.IO.Internal (removeFile)
 
 createDirectory :: FilePath -> IO ()
 createDirectory path = IO (primCreateDirectory (pack path))
@@ -179,7 +180,7 @@ getTemporaryDirectory :: IO FilePath
 getTemporaryDirectory = madeString "getTemporaryDirectory" c_temporaryDirectory
 
 removeFile :: FilePath -> IO ()
-removeFile = Hazy.PreludeIO.removeFile
+removeFile = System.IO.Internal.removeFile
 
 renameFile :: FilePath -> FilePath -> IO ()
 renameFile = rename "renameFile"

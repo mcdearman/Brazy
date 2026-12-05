@@ -1,11 +1,10 @@
-{-# LANGUAGE_HAZY NoStableImports, NoImplicitPrelude #-}
-
 -- |
 -- This is the module for accessing primitives defined in Javascript
 module Hazy where
 
 import {-# BUILTIN #-} Hazy.Builtin
-import Hazy.Prelude (GeneralCategory, IO, Text)
+import Data.Char (GeneralCategory)
+import Data.Text (Text)
 
 errorText :: Text -> a
 pack :: [Char] -> Text
@@ -76,7 +75,7 @@ primArrayLength :: v -> Int
 
 -- Floating point. Each is told its precision, 32 for a Float and 64 for a
 -- Double, and the type is whatever its user says. The functions and the
--- operators are known by number: see "Hazy.Prelude".
+-- operators are known by number: see "Hazy.Helper".
 primFloatFromInteger :: Int -> Integer -> a
 primFloatUnary :: Int -> Int -> a -> a
 primFloatBinary :: Int -> Int -> a -> a -> a
