@@ -88,6 +88,15 @@ for run_dir in test/run/*/; do
     diff "test/run/$run/result" ".test/native/$run.result"
 done
 
+# A program that opens files, reads one and writes the other, where it is
+# run.
+echo "Running file"
+mkdir -p ".test/native/file"
+$HAZY -q "test/file" --native ".test/native/file/run" --checked
+cp test/file/input .test/native/file/input
+(cd .test/native/file && HAZY_CHECK=1 ./run)
+diff test/file/result .test/native/file/output
+
 # A value that refers to itself and cannot go to the top is warned of
 echo "Checking that a value that is no longer shared with itself is warned of"
 $HAZY -q "test/run/cycles" --native ".test/native/cycles" --checked 2> ".test/native/cycles.warnings"

@@ -4,3 +4,4 @@ result eol=lf
 # on every system. The build and the tests are shell scripts, and Git for
 # Windows would otherwise give them line endings a shell does not take.
 * text=auto eol=lf
+test/file/input eol=lf
