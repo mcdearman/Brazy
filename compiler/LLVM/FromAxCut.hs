@@ -1094,11 +1094,14 @@ function outer@State {target = Target {registers}, extra} name comment husk lent
   let Object {kind, captured, parameters, body} = object
   -- The names of a function are its own, and so is what is known of them.
   -- The functions made for its consumers go on with both: see
-  -- 'continuation'.
+  -- 'continuation'. Its join points are its own too: a function made for an
+  -- object it builds is written while it is, and counts its names from the
+  -- start again, so a join point there can have the same name as one here.
   counting <- newSTRef 0
   holding <- newSTRef Set.empty
   capturing <- newSTRef Map.empty
-  let state = outer {counter = counting, holders = holding, captures = capturing}
+  joining <- newSTRef Map.empty
+  let state = outer {counter = counting, holders = holding, captures = capturing, joins = joining}
   self <- local state
   arguments <- for (zip parameters (lent ++ repeat False)) $ \(_, only) ->
     if only then lentLocal state else local state
