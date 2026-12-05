@@ -235,11 +235,11 @@ data State s = State
   }
 
 -- |
--- A consumer that is not made: the block it is, what it would have held,
--- which stays where it is, and each place that goes to it with a value.
+-- A consumer that is not made: what it would have held, which stays where
+-- it is, and each place that goes to it with a value, with the block it
+-- goes through on the way.
 data JoinPoint = JoinPoint
-  { joinLabel :: Builder,
-    joinHeld :: [Builder],
+  { joinHeld :: [Builder],
     joinJumps :: [(Builder, Builder)]
   }
 
@@ -724,6 +724,57 @@ localWord :: State s -> ST s Builder
 localWord state = do
   next <- fresh state
   pure $ fromString "%w" <> fromString (show next)
+
+-- |
+-- A new name for a floating-point number that is not in a block: a @double@
+-- of LLVM, and not a word at all. A primitive of such numbers gives one, and
+-- the next can use it as it is, so that @x * y + z@ makes no block for
+-- @x * y@. A @Float@ is the @double@ it equals, as it is in a block.
+--
+-- Nothing outside the function that is being generated can have one. Each
+-- statement that hands a value on, to be held, to be called with or to be
+-- gone to, first puts any number of these it hands on in a block of its own:
+-- see 'materialize'. Only 'floatInline', C and a consumer that is not made
+-- take one as it is. It is not counted, and is not given up: there is
+-- nothing to give up. Nor is it handed over when the counts are checked,
+-- which is only where a function starts, before it has made any.
+localDouble :: State s -> ST s Builder
+localDouble state = do
+  next <- fresh state
+  pure $ fromString "%d" <> fromString (show next)
+
+-- |
+-- Whether a value is a floating-point number that is not in a block.
+rawDouble :: Builder -> Bool
+rawDouble value = take 2 (Lazy.Text.unpack (toLazyText value)) == "%d"
+
+-- |
+-- A value as a word, for a use that needs one: a floating-point number that
+-- is not in a block is put in one, and the block is a reference that
+-- whoever uses it owns. Any other value is a word already.
+materialize :: State s -> Builder -> ST s (Builder, Builder)
+materialize state value
+  | rawDouble value = do
+      block <- local state
+      place <- local state
+      word' <- local state
+      pure
+        ( line [block, fromString " = call ptr @hazy_take(i64 2, i64 ", number (header floatKind 0 0), fromString ")"]
+            <> line [place, fromString " = getelementptr i64, ptr ", block, fromString ", i64 1"]
+            <> line [fromString "store double ", value, fromString ", ptr ", place]
+            <> line [word', fromString " = ptrtoint ptr ", block, fromString " to i64"],
+          word'
+        )
+  | otherwise = pure (mempty, value)
+
+-- |
+-- Some of the environment as words, for a use that needs them.
+materialized :: State s -> Environment -> ST s (Builder, Environment)
+materialized state environment = do
+  made <- for environment $ \(name, value) -> do
+    (code, value') <- materialize state value
+    pure (code, (name, value'))
+  pure (foldMap fst made, map snd made)
 
 label :: State s -> ST s Builder
 label state = do
@@ -1555,8 +1606,9 @@ wanted state token environment = \case
                 ]
         statement state token (environment ++ [(name, value)]) rest
   Let name tag count rest -> do
-    let (kept, taken) = splitEnd count environment
+    let (kept, given) = splitEnd count environment
         head = header dataKind tag count
+    (boxing, taken) <- materialized state given
     (code, block, token) <- case token of
       -- Build in the block that was kept back, if there is one.
       Just (old, size) | size == count -> do
@@ -1606,10 +1658,12 @@ wanted state token environment = \case
     fields <- for (zip [fieldsAt ..] taken) $ \(index, (_, value)) -> store state block index value
     (code', value) <- word state block
     rest <- statement state token (kept ++ [(name, value)]) rest
-    pure $ mconcat [foldMap (own . snd) taken, code, mconcat fields, code', rest]
+    pure $ mconcat [boxing, foldMap (own . snd) taken, code, mconcat fields, code', rest]
   Switch clauses fallback -> do
     let (kept, taken) = splitEnd 1 environment
-        scrutinee = snd (head taken)
+    -- Nothing that is gone through by its constructor is a number, but if
+    -- it were it would be one in a block.
+    (boxing, scrutinee) <- materialize state (snd (head taken))
     (code, pointer) <- address state scrutinee
     (code', head') <- load state pointer 0
     shifted <- local state
@@ -1735,7 +1789,8 @@ wanted state token environment = \case
       Nothing -> pure $ line [fromString "call void @hazy_abort()"] <> line [fromString "unreachable"]
     pure $
       mconcat
-        [ code,
+        [ boxing,
+          code,
           code',
           line [shifted, fromString " = lshr i64 ", head', fromString ", 6"],
           line [tag, fromString " = and i64 ", shifted, fromString ", 8191"],
@@ -1760,10 +1815,11 @@ wanted state token environment = \case
   -- thing is a value already, the consumer's code is entered with it and
   -- the consumer is never made.
   New name object@Object {kind = Closure, method = Return, captured, parameters = [_]} (Substitute pairs Force)
-    | (kept, taken) <- splitEnd (length captured) environment,
+    | (kept, given) <- splitEnd (length captured) environment,
       (_, renamed) <- substitute Set.empty (kept ++ [(name, unmade)]) pairs,
       (_, [(_, consumer), (_, forced)]) <- waiting renamed,
       toLazyText consumer == toLazyText unmade -> do
+        (boxing, taken) <- materialized state given
         (entry, direct, borrowed) <- continuation state name (fmap snd token) forced (map snd taken) object
         keeping <- readSTRef (holders state)
         let (adjust, after) = substitute keeping (kept ++ [(name, unmade)]) pairs
@@ -1785,7 +1841,12 @@ wanted state token environment = \case
                 owned <> foldMap (erase . snd) late <> enter state (quoted direct) (first : captures ++ husks)
             fast = onward value owning
         if isWord value
-          then pure $ adjust <> fast
+          then pure $ boxing <> adjust <> fast
+          -- A number that is not in a block is a value already, and goes
+          -- on in one.
+          else if rawDouble value then do
+            (boxing', boxed) <- materialize state value
+            pure $ boxing <> adjust <> boxing' <> onward boxed owning
           else do
             (code, block) <- allocate state (capturesAt + held) (header closureKind 0 held)
             (code', place) <- slot state block codeAt
@@ -1838,7 +1899,8 @@ wanted state token environment = \case
                         ]
             pure $
               mconcat
-                [ adjust,
+                [ boxing,
+                  adjust,
                   line [odd', fromString " = and i64 ", value, fromString ", 1"],
                   line [small, fromString " = icmp ne i64 ", odd', fromString ", 0"],
                   line [fromString "br i1 ", small, fromString ", label %", quick, fromString ", label %", boxed],
@@ -1877,27 +1939,39 @@ wanted state token environment = \case
   -- A consumer that is only given values here is not made. What it would
   -- hold stays where it is, and what gives it a value goes to its code,
   -- which comes after, where those values come together.
+  --
+  -- What it holds may be numbers that are not in blocks: they were made
+  -- before any of the places that go to it, and so before its code. So may
+  -- the values it is given. If every one of those is, the value it has is
+  -- one as well. Otherwise each that is not in a block is put in one on the
+  -- way, in a little block of code that the place it comes from goes
+  -- through, which is written here, once that is known.
   New name Object {kind = Join, captured, parameters = [parameter], body} rest -> do
     let (kept, taken) = splitEnd (length captured) environment
     next <- fresh state
     point <- label state
     let marker = fromString "%join" <> fromString (show next)
         key = toLazyText marker
-    modifySTRef' (joins state) (Map.insert key JoinPoint {joinLabel = point, joinHeld = map snd taken, joinJumps = []})
+    modifySTRef' (joins state) (Map.insert key JoinPoint {joinHeld = map snd taken, joinJumps = []})
     rest <- statement state token (kept ++ [(name, marker)]) rest
     found <- readSTRef (joins state)
     case Map.lookup key found of
       Just JoinPoint {joinJumps = jumps@(_ : _)} -> do
-        value <- local state
+        let raw = all (rawDouble . fst) jumps
+        value <- if raw then localDouble state else local state
+        ways <- for (reverse jumps) $ \(given, from) -> do
+          (boxing, given') <- if raw then pure (mempty, given) else materialize state given
+          pure (from <> fromString ":\n" <> boxing <> line [fromString "br label %", point], (given', from))
         body <- statement state Nothing ((parameter, value) : zip captured (map snd taken)) body
         pure $
           mconcat
             [ rest,
+              foldMap fst ways,
               point <> fromString ":\n",
               line
                 [ value,
-                  fromString " = phi i64 ",
-                  commas [fromString "[ " <> given <> fromString ", %" <> from <> fromString " ]" | (given, from) <- reverse jumps]
+                  fromString (if raw then " = phi double " else " = phi i64 "),
+                  commas [fromString "[ " <> given <> fromString ", %" <> from <> fromString " ]" | (_, (given, from)) <- ways]
                 ],
               body
             ]
@@ -1908,7 +1982,8 @@ wanted state token environment = \case
     | Just (husk, size) <- token,
       not (wants size rest),
       carries size object rest -> do
-        let (kept, taken) = splitEnd (length captured) environment
+        let (kept, given) = splitEnd (length captured) environment
+        (boxing, taken) <- materialized state given
         (code, block) <- object' state name (Just size) object
         captures <- for (zip [capturesAt ..] taken) $ \(index, (_, value)) -> store state block index value
         (packing, held) <- packed state husk
@@ -1916,55 +1991,62 @@ wanted state token environment = \case
         (code', value) <- word state block
         remember state value (map snd taken)
         rest <- statement state Nothing (kept ++ [(name, value)]) rest
-        pure $ mconcat [foldMap (own . snd) taken, code, mconcat captures, packing, carried, code', rest]
+        pure $ mconcat [boxing, foldMap (own . snd) taken, code, mconcat captures, packing, carried, code', rest]
   New name object@Object {captured} rest -> do
-    let (kept, taken) = splitEnd (length captured) environment
+    let (kept, given) = splitEnd (length captured) environment
+    (boxing, taken) <- materialized state given
     (code, block) <- object' state name Nothing object
     captures <- for (zip [capturesAt ..] taken) $ \(index, (_, value)) -> store state block index value
     (code', value) <- word state block
     remember state value (map snd taken)
     rest <- statement state token (kept ++ [(name, value)]) rest
-    pure $ mconcat [foldMap (own . snd) taken, code, mconcat captures, code', rest]
+    pure $ mconcat [boxing, foldMap (own . snd) taken, code, mconcat captures, code', rest]
   -- The function goes on to something else. What it gives away it has to
   -- own, and what was only held for the sake of something lent is given up.
   Invoke method -> do
     let (late, named') = waiting environment
         first = foldMap (erase . snd) late
+    found <- readSTRef (joins state)
     case (method, map snd named') of
-      (Return, [value, consumer]) -> do
-        found <- readSTRef (joins state)
-        case Map.lookup (toLazyText consumer) found of
-          Just JoinPoint {joinLabel} -> do
+      -- A consumer that is not made is gone to with the value as it is,
+      -- even a number that is not in a block: whether it has to be put in
+      -- one is seen where the values come together. See 'New'.
+      (Return, [value, consumer])
+        | Map.member (toLazyText consumer) found -> do
             from <- label state
             modifySTRef' (joins state) (Map.adjust (\point -> point {joinJumps = (value, from) : joinJumps point}) (toLazyText consumer))
             pure $
               mconcat
                 [ own value,
                   first,
-                  line [fromString "br label %", from],
-                  from <> fromString ":\n",
-                  line [fromString "br label %", joinLabel]
+                  line [fromString "br label %", from]
                 ]
-          Nothing -> do
-            code <- invoke state consumer [value]
-            pure $ own value <> first <> code
-      (Apply, values@(_ : _ : _)) -> call state first (last values) (init values)
-      -- A function that is not known, given its arguments in turn: what
-      -- the runtime's part of the program does looks at how many it takes.
-      (Spread, values@(_ : _ : _ : _)) -> do
-        let function = last values
-            arguments = init values
-            count = length arguments - 1
-        pure $
-          foldMap own (function : init arguments)
-            <> first
-            <> enter state (fromString "@hazy_apply_" <> fromString (show count)) (function : arguments)
-      _ -> error $ "bad invoke " ++ show method
+      _ -> do
+        (boxing, given) <- materialized state named'
+        code <- case (method, map snd given) of
+          (Return, [value, consumer]) -> do
+            going <- invoke state consumer [value]
+            pure $ own value <> first <> going
+          (Apply, values@(_ : _ : _)) -> call state first (last values) (init values)
+          -- A function that is not known, given its arguments in turn:
+          -- what the runtime's part of the program does looks at how many
+          -- it takes.
+          (Spread, values@(_ : _ : _ : _)) -> do
+            let function = last values
+                arguments = init values
+                count = length arguments - 1
+            pure $
+              foldMap own (function : init arguments)
+                <> first
+                <> enter state (fromString "@hazy_apply_" <> fromString (show count)) (function : arguments)
+          _ -> error $ "bad invoke " ++ show method
+        pure $ boxing <> code
   Force -> do
     let (late, named') = waiting environment
-    case map snd named' of
+    (boxing, given) <- materialized state named'
+    case map snd given of
       [consumer, value] ->
-        pure $ own value <> foldMap (erase . snd) late <> enter state (fromString "@hazy_force") [consumer, value]
+        pure $ boxing <> own value <> foldMap (erase . snd) late <> enter state (fromString "@hazy_force") [consumer, value]
       _ -> error "force with the wrong environment"
   Literal name literal rest -> do
     (code, value) <- case literal of
@@ -2012,13 +2094,23 @@ wanted state token environment = \case
     modifySTRef' (standing state) (Map.insert (toLazyText value) (global, arity))
     statement state token (environment ++ [(name, value)]) rest
   -- A primitive borrows its arguments, which are given up afterwards.
+  --
+  -- Only a primitive of floating-point numbers done where it is used, and C,
+  -- take a number that is not in a block as it is. Any other is given one in
+  -- a block, which it borrows as well.
   Primitive name primitive rest -> do
     let (kept, taken) = splitEnd (Primitive.arity primitive) environment
-        arguments = map snd taken
+        given = map snd taken
+    (boxing, arguments) <- case (primitive, floatInline state primitive given) of
+      (Call _, _) -> pure (mempty, given)
+      (_, Just _) -> pure (mempty, given)
+      _ -> do
+        (boxing, taken') <- materialized state taken
+        pure (boxing, map snd taken')
     (code, value) <- case (primitive, arguments) of
       (Call call, _) -> foreignCall state call arguments
-      _ | Just made <- intInline state primitive arguments -> made
       _ | Just made <- floatInline state primitive arguments -> made
+      _ | Just made <- intInline state primitive arguments -> made
       (Export call exported, _) -> do
         exportStub state call exported
         pure (mempty, fromString "ptrtoint (ptr @hazy_nullary to i64)")
@@ -2041,13 +2133,14 @@ wanted state token environment = \case
             value
           )
     rest <- statement state token (kept ++ [(name, value)]) rest
-    pure $ code <> foldMap erase arguments <> rest
+    pure $ boxing <> code <> foldMap erase arguments <> rest
   Rec objects rest -> do
     let mine Recursive {object = Object {captured}, others} = length captured - length others
-        (kept, taken) = splitEnd (sum (map mine objects)) environment
+        (kept, given) = splitEnd (sum (map mine objects)) environment
         -- An object is referred to once by its name, and once by each of
         -- the objects that capture it.
         references name = 1 + length [() | Recursive {others} <- objects, other <- others, other == name]
+    (boxing, taken) <- materialized state given
     made <- for objects $ \Recursive {name, object} -> do
       (code, block) <- object' state name Nothing object
       let Object {kind} = object
@@ -2071,7 +2164,7 @@ wanted state token environment = \case
           pure $ mconcat captures <> rest
     filled <- fill taken (zip objects made)
     rest <- statement state token (kept ++ new) rest
-    pure $ mconcat [foldMap (own . snd) taken, foldMap fst made, filled, rest]
+    pure $ mconcat [boxing, foldMap (own . snd) taken, foldMap fst made, filled, rest]
   Abort -> pure $ line [fromString "call void @hazy_abort()"] <> line [fromString "unreachable"]
   -- The program is over: whatever is still held is given up.
   Halt -> do
@@ -2322,9 +2415,12 @@ intInline state primitive arguments = case (primitive, arguments) of
 -- A primitive of floating-point numbers done where it is used, when what it
 -- does and how precisely are written where it is used: the sum,
 -- difference, product and quotient, the negative, the magnitude and the
--- square root, each in a block of its own, and the comparison, as the
--- runtime does them. A @Float@ is worked out as a @Float@ and kept as the
--- @Double@ it is.
+-- square root, and the comparison, as the runtime does them. A @Float@ is
+-- worked out as a @Float@ and kept as the @Double@ it is.
+--
+-- What it gives is a number that is not in a block, which is put in one only
+-- if something other than the next of these wants it: see 'localDouble'. It
+-- takes such numbers as they are, and reads the others out of their blocks.
 floatInline :: State s -> Primitive -> [Builder] -> Maybe (ST s (Builder, Builder))
 floatInline state primitive arguments = case (primitive, map toLazyText arguments) of
   (Foreign name _, [precision, operation, _, _])
@@ -2334,29 +2430,30 @@ floatInline state primitive arguments = case (primitive, map toLazyText argument
       [_, _, left, right] <- arguments -> Just $ do
         (loading, x) <- unboxed single left
         (loading', y) <- unboxed single right
-        result <- temporary state
-        (boxing, value) <- boxed single result
-        pure (loading <> loading' <> line [result, fromString " = ", fromString instruction, fromString " ", kind single, fromString " ", x, fromString ", ", y] <> boxing, value)
+        result <- worked single
+        (widening, value) <- widened single result
+        pure (loading <> loading' <> line [result, fromString " = ", fromString instruction, fromString " ", kind single, fromString " ", x, fromString ", ", y] <> widening, value)
   (Foreign name _, [precision, operation, _])
     | name == Text.pack "float_unary",
       Just single <- precisionOf precision,
       Just apply <- lookup operation [(word 0, negative), (word 1, intrinsic "fabs"), (word 5, intrinsic "sqrt")],
       [_, _, given] <- arguments -> Just $ do
         (loading, x) <- unboxed single given
-        result <- temporary state
-        (boxing, value) <- boxed single result
-        pure (loading <> line [result, fromString " = ", apply single x] <> boxing, value)
+        result <- worked single
+        (widening, value) <- widened single result
+        pure (loading <> line [result, fromString " = ", apply single x] <> widening, value)
   (Foreign name _, [precision, _])
     | name == Text.pack "float_from_int",
       Just single <- precisionOf precision,
-      [_, given] <- arguments -> Just $ do
+      [_, given] <- arguments,
+      not (rawDouble given) -> Just $ do
         number <- temporary state
-        result <- temporary state
-        (boxing, value) <- boxed single result
+        result <- worked single
+        (widening, value) <- widened single result
         pure
           ( line [number, fromString " = ashr i64 ", given, fromString ", 1"]
               <> line [result, fromString " = sitofp i64 ", number, fromString " to ", kind single]
-              <> boxing,
+              <> widening,
             value
           )
   (Foreign name _, [_, _])
@@ -2399,42 +2496,35 @@ floatInline state primitive arguments = case (primitive, map toLazyText argument
         <> fromString " "
         <> x
         <> fromString ")"
-    -- The number a block holds, as LLVM has it.
+    -- The number a value is, as LLVM has it: as it is, if it is not in a
+    -- block, and otherwise read out of its block.
     unboxed single value = do
-      pointer <- temporary state
-      place <- temporary state
-      double <- temporary state
+      (loading, double) <-
+        if rawDouble value
+          then pure (mempty, value)
+          else do
+            pointer <- temporary state
+            place <- temporary state
+            double <- temporary state
+            pure
+              ( line [pointer, fromString " = inttoptr i64 ", value, fromString " to ptr"]
+                  <> line [place, fromString " = getelementptr i64, ptr ", pointer, fromString ", i64 1"]
+                  <> line [double, fromString " = load double, ptr ", place],
+                double
+              )
       if single
         then do
           narrow <- temporary state
-          pure
-            ( line [pointer, fromString " = inttoptr i64 ", value, fromString " to ptr"]
-                <> line [place, fromString " = getelementptr i64, ptr ", pointer, fromString ", i64 1"]
-                <> line [double, fromString " = load double, ptr ", place]
-                <> line [narrow, fromString " = fptrunc double ", double, fromString " to float"],
-              narrow
-            )
-        else
-          pure
-            ( line [pointer, fromString " = inttoptr i64 ", value, fromString " to ptr"]
-                <> line [place, fromString " = getelementptr i64, ptr ", pointer, fromString ", i64 1"]
-                <> line [double, fromString " = load double, ptr ", place],
-              double
-            )
-    -- A number in a block of its own.
-    boxed single result = do
-      widened <- if single then temporary state else pure result
-      block <- temporary state
-      place <- temporary state
-      value <- local state
-      pure
-        ( (if single then line [widened, fromString " = fpext float ", result, fromString " to double"] else mempty)
-            <> line [block, fromString " = call ptr @hazy_take(i64 2, i64 ", number (header floatKind 0 0), fromString ")"]
-            <> line [place, fromString " = getelementptr i64, ptr ", block, fromString ", i64 1"]
-            <> line [fromString "store double ", widened, fromString ", ptr ", place]
-            <> line [value, fromString " = ptrtoint ptr ", block, fromString " to i64"],
-          value
-        )
+          pure (loading <> line [narrow, fromString " = fptrunc double ", double, fromString " to float"], narrow)
+        else pure (loading, double)
+    -- A name for what is worked out, and that as a number that is not in a
+    -- block. A @Double@ is one already.
+    worked single = if single then temporary state else localDouble state
+    widened single result
+      | single = do
+          value <- localDouble state
+          pure (line [value, fromString " = fpext float ", result, fromString " to double"], value)
+      | otherwise = pure (mempty, result)
 
 -- |
 -- What the runtime calls a primitive.
@@ -2519,7 +2609,7 @@ foreignCall state Foreign.Call {target = Foreign.Dynamic, arguments, result} (fu
             commas (zipWith typed (drop 1 arguments) (map snd given)),
             fromString ")"
           ]
-  (code, value) <- marshalOut state result invocation
+  (code, value) <- marshalBack state result invocation
   pure
     ( line [number, fromString " = ashr i64 ", function, fromString ", 1"]
         <> line [address, fromString " = inttoptr i64 ", number, fromString " to ptr"]
@@ -2550,7 +2640,7 @@ foreignCall state Foreign.Call {symbol, arguments, result} values = do
             commas (zipWith typed arguments (map snd given)),
             fromString ")"
           ]
-  (code, value) <- marshalOut state result invocation
+  (code, value) <- marshalBack state result invocation
   pure (foldMap fst given <> code, value)
 
 -- |
@@ -2795,8 +2885,16 @@ typed marshal value = cParameter marshal <> fromString " " <> value
 -- |
 -- A value as C is given it: the code, and what C is given, of the type
 -- 'cParameter' says.
+--
+-- A floating-point number that is not in a block is given to C as it is. It
+-- is never what C wants something else for: it is a @Double@ or a @Float@.
 marshalIn :: State s -> Foreign.Marshal -> Builder -> ST s (Builder, Builder)
 marshalIn state marshal value = case marshal of
+  Foreign.Double | rawDouble value -> pure (mempty, value)
+  Foreign.Float | rawDouble value -> do
+    single <- temporary state
+    pure (line [single, fromString " = fptrunc double ", value, fromString " to float"], single)
+  _ | rawDouble value -> error "C is given a floating-point number for something else"
   Foreign.Int -> do
     number <- temporary state
     pure (line [number, fromString " = ashr i64 ", value, fromString ", 1"], number)
@@ -2862,6 +2960,26 @@ marshalIn state marshal value = case marshal of
             <> line [narrow, fromString " = trunc i64 ", number, fromString " to ", cType marshal],
           narrow
         )
+
+-- |
+-- What a function of C that the program calls gives back. A floating-point
+-- number is left out of a block, as a primitive of them leaves what it
+-- gives: see 'localDouble'. Anything else is a value, as 'marshalOut' makes
+-- it.
+marshalBack :: State s -> Foreign.Marshal -> Builder -> ST s (Builder, Builder)
+marshalBack state marshal invocation = case marshal of
+  Foreign.Double -> do
+    value <- localDouble state
+    pure (line [value, fromString " = ", invocation], value)
+  Foreign.Float -> do
+    single <- temporary state
+    value <- localDouble state
+    pure
+      ( line [single, fromString " = ", invocation]
+          <> line [value, fromString " = fpext float ", single, fromString " to double"],
+        value
+      )
+  _ -> marshalOut state marshal invocation
 
 -- |
 -- What C gives back, as a value: the code of the call and after, and the
