@@ -1,10 +1,14 @@
 -- |
 -- Files as the runtime has them, for the modules that read and write, and
 -- what goes wrong with them.
-module System.IO.Internal where
+module System.IO.Internal
+  ( module System.IO.Internal,
+    IO (..),
+  )
+where
 
 import Control.Exception (Thrown (..))
-import Control.Monad.ST (ST)
+import Control.Monad.ST (RealWorld, ST)
 import Data.Text (Text, pack, unpack)
 import Hazy
   ( primCatch,
@@ -27,8 +31,12 @@ import Hazy
     primUnsafeCoerce,
     primWrite,
   )
-import Hazy.IO (IO (..), runIO)
+import {-# BUILTIN #-} Hazy.Builtin
 import System.IO.Error (ioError)
+
+-- What an action does, as an action of the state of the world.
+runIO :: IO a -> ST RealWorld a
+runIO (IO action) = action
 
 -- A handle is the number the system knows an open file by.
 newtype Handle = Handle Int

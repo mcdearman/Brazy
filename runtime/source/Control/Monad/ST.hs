@@ -9,7 +9,7 @@ where
 
 import Hazy (primNewRef, primReadRef, primUnsafeCoerce, primWriteRef)
 import {-# BUILTIN #-} Hazy.Builtin
-import Hazy.IO (IO (..))
+import System.IO.Internal (IO (..))
 
 -- The result is given to the action that makes it, to be looked at only
 -- once it is made.

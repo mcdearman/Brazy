@@ -99,7 +99,7 @@ import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Text (pack, unpack)
 import Foreign.Ptr (Ptr)
 import Hazy (primClock, primClose, primFileSize, primReadAll, primSeek, primSetFileSize, primTell, primWrite, putStrLnText)
-import Hazy.IO (IO (..))
+import System.IO.Internal (IO (..))
 import System.IO.Error (catchIOError, ioError, isAlreadyExistsError, userError)
 import System.IO.Internal (Handle (..), endOfFile, handleChar, handleLine, openDescriptor)
 import qualified System.IO.Internal as Internal

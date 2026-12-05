@@ -2,7 +2,7 @@ module GHC.Clock where
 
 import Data.Word (Word64)
 import Hazy (primClock)
-import Hazy.IO (IO (..))
+import System.IO.Internal (IO (..))
 
 getMonotonicTime :: IO Double
 -- | The time since some moment that does not change, in seconds.

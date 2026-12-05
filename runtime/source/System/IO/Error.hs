@@ -52,7 +52,7 @@ module System.IO.Error
 where
 
 import Hazy (primSTBind, primSTPure)
-import Hazy.IO (IO (..))
+import System.IO.Internal (IO (..))
 import System.IO.Internal
   ( Handle,
     IOError,

@@ -3,7 +3,7 @@ module Control.Monad.ST.Unsafe where
 import Control.Monad.ST (ST)
 import Hazy (primUnsafeCoerce)
 import Control.Monad.ST (runST)
-import Hazy.IO (IO (..))
+import System.IO.Internal (IO (..))
 
 -- An action that is not run until its result is wanted.
 unsafeInterleaveST :: ST s a -> ST s a

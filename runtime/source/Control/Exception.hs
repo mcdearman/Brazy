@@ -6,7 +6,7 @@ where
 
 import Data.Text (Text, pack, unpack)
 import Hazy (primCatch, primThrow, primUnsafeCoerce)
-import Hazy.IO (IO (..), runIO)
+import System.IO.Internal (IO (..), runIO)
 import System.IO.Internal (IOException)
 
 -- |

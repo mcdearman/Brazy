@@ -5,7 +5,6 @@ module Hazy where
 import {-# BUILTIN #-} Hazy.Builtin
 import Data.Char (GeneralCategory)
 import Data.Text (Text)
-import Hazy.IO (IO)
 
 errorText :: Text -> a
 pack :: [Char] -> Text

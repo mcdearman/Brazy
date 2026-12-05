@@ -10,7 +10,7 @@ where
 
 import Data.STRef (STRef, modifySTRef, modifySTRef', newSTRef, readSTRef, writeSTRef)
 import Control.Monad.ST (RealWorld)
-import Hazy.IO (IO (..))
+import System.IO.Internal (IO (..))
 
 newtype IORef a = IORef (STRef RealWorld a)
   deriving (Eq)

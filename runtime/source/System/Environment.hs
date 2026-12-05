@@ -29,7 +29,7 @@ import Hazy
     primUnsetEnv,
   )
 import Data.Text (pack, unpack)
-import Hazy.IO (IO (..), runIO)
+import System.IO.Internal (IO (..), runIO)
 import System.IO.Error (ioError)
 import System.IO.Internal (IOErrorType (NoSuchThing), IOException (..))
 

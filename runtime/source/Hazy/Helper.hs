@@ -13,7 +13,7 @@ import Data.Char
 import Data.Ratio
 import Hazy
 import {-# BUILTIN #-} Hazy.Builtin
-import Hazy.IO (runIO)
+import System.IO.Internal (runIO)
 import Numeric
 
 placeholder :: a

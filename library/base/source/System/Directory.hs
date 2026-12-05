@@ -62,7 +62,7 @@ where
 
 import Hazy (primCreateDirectory, primListDirectory, primPathKind)
 import Data.Text (pack, unpack)
-import Hazy.IO (IO (..))
+import System.IO.Internal (IO (..))
 import Control.Exception (bracket)
 import Data.Bits (testBit)
 import Data.Int (Int64)
@@ -73,7 +73,7 @@ import Foreign.Marshal.Alloc (free)
 import System.Environment (lookupEnv)
 import System.FilePath (getSearchPath, isAbsolute, makeRelative, normalise, splitSearchPath, (<.>), (</>))
 import System.Info (os)
-import qualified System.IO.Internal
+import qualified System.IO.Internal (removeFile)
 
 createDirectory :: FilePath -> IO ()
 createDirectory path = IO (primCreateDirectory (pack path))
