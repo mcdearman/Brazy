@@ -3,6 +3,7 @@
 module Semantic.Resolve.Go.Expression where
 
 import Data.Foldable (toList)
+import Data.Functor.Const (Const (..))
 import qualified Data.Map as Map
 import qualified Data.Strict.Maybe as Strict
 import qualified Data.Vector.Strict as Strict.Vector
@@ -57,8 +58,7 @@ resolveTerm2 startPosition Term2.RunST [imperative] =
     }
 resolveTerm2 position index arguments =
   CallHead
-    { callHead = CallHead.resolveVariable position index,
-      arguments = Strict.Vector.fromList arguments
+    { callHead = CallHead.resolveVariable position index $ Strict.Vector.fromList arguments
     }
 
 resolveConstructor2 ::
@@ -68,8 +68,7 @@ resolveConstructor2 ::
   Expression Normal Resolve scope
 resolveConstructor2 position constructor arguments =
   CallHead
-    { callHead = CallHead.resolveConstructor position constructor,
-      arguments = Strict.Vector.fromList arguments
+    { callHead = CallHead.resolveConstructor position constructor $ Strict.Vector.fromList arguments
     }
 
 resolve :: Context scope -> Syntax.Expression Position -> Expression Normal Resolve scope
@@ -283,16 +282,17 @@ resolveWith context expression [] = case expression of
     QualifiedVariable operator -> RightSection {operatorPosition, left, right}
       where
         Term.Binding {index, fixity} = Term.get $ context !- operatorPosition :@ operator
-        left = CallHead.resolveVariable operatorPosition index
+        left = CallHead.resolveVariable operatorPosition index (Const ())
         right = section Right fixity rightSection
     QualifiedConstructor name -> RightSection {operatorPosition, left, right}
       where
         Constructor.Binding {index, fixity} = Constructor.get $ context !=~ operatorPosition :@ name
-        left = CallHead.resolveConstructor operatorPosition index
+        left = CallHead.resolveConstructor operatorPosition index (Const ())
         right = section Right fixity rightSection
   Syntax.RightSectionCons {operatorPosition, rightSection} ->
-    RightSection {operatorPosition, left = CallHead.resolveConstructor operatorPosition Constructor.cons, right}
+    RightSection {operatorPosition, left, right}
     where
+      left = CallHead.resolveConstructor operatorPosition Constructor.cons (Const ())
       right = section Right fixity rightSection
       fixity = Fixity {associativity = Right, precedence = 5}
   Syntax.Annotation {expression, operatorPosition, annotation} ->

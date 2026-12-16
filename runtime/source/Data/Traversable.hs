@@ -2,8 +2,10 @@ module Data.Traversable
   ( Traversable (..),
     for,
     forM,
+    forAccumM,
     mapAccumL,
     mapAccumR,
+    mapAccumM,
     fmapDefault,
     foldMapDefault,
   )
@@ -41,11 +43,17 @@ for = placeholder
 forM :: (Traversable t, Monad m) => t a -> (a -> m b) -> m (t b)
 forM = placeholder
 
+forAccumM :: (Monad m, Traversable t) => s -> t a -> (s -> a -> m (s, b)) -> m (s, t b)
+forAccumM = placeholder
+
 mapAccumL :: (Traversable t) => (s -> a -> (s, b)) -> s -> t a -> (s, t b)
 mapAccumL = placeholder
 
 mapAccumR :: (Traversable t) => (s -> a -> (s, b)) -> s -> t a -> (s, t b)
 mapAccumR = placeholder
+
+mapAccumM :: (Monad m, Traversable t) => (s -> a -> m (s, b)) -> s -> t a -> m (s, t b)
+mapAccumM = placeholder
 
 fmapDefault :: (Traversable t) => (a -> b) -> t a -> t b
 fmapDefault = placeholder

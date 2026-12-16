@@ -11,6 +11,7 @@ import qualified Core.Tree.Type as Type (lazy)
 import Core.Tree.TypeDeclaration (assumeData)
 import qualified Core.Tree.TypeLambda as Simple
 import qualified Core.Type.Substitute as Type.Substitute
+import Data.Functor.Const (Const)
 import qualified Data.Strict.Vector1 as Strict (Vector1)
 import qualified Data.Strict.Vector2 as Strict (Vector2)
 import Data.Traversable (for)
@@ -64,8 +65,7 @@ import qualified Prelude
 
 data Expression s scope
   = CallHead
-      { callHead :: !(CallHead s scope),
-        arguments :: !(Strict.Vector (Expression s scope))
+      { callHead :: !(CallHead Strict.Vector s scope)
       }
   | Integer
       { startPosition :: !Position,
@@ -153,7 +153,7 @@ data Expression s scope
       }
   | RightSection
       { operatorPosition :: !Position,
-        left :: !(CallHead s scope),
+        left :: !(CallHead (Const ()) s scope),
         right :: !(Expression s scope)
       }
   | Negate
@@ -169,12 +169,9 @@ data Field s scope
   }
 
 check :: Context s scope -> Unify.Type s scope -> Semantic.Expression Group Resolve scope -> ST s (Expression s scope)
-check context typex Semantic.CallHead {callHead, arguments} = do
-  types <- sequence $ Strict.Vector.replicate (length arguments) $ Unify.fresh Core.typex
-  let function = foldr (-#>) typex types
-  callHead <- CallHead.check context function callHead
-  arguments <- sequence $ Strict.Vector.zipWith (check context) types arguments
-  pure CallHead {callHead, arguments}
+check context typex Semantic.CallHead {callHead} = do
+  callHead <- CallHead.check context typex callHead
+  pure CallHead {callHead}
 check
   context@Context {typeEnvironment}
   typex
@@ -333,10 +330,9 @@ check context typex Semantic.Negate {startPosition, negative} = do
 
 solve :: Expression s scope -> Unify.Solve s (Solved.Expression Group Check scope)
 solve = \case
-  CallHead {callHead, arguments} -> do
+  CallHead {callHead} -> do
     callHead <- CallHead.solve callHead
-    arguments <- traverse solve arguments
-    pure Solved.CallHead {callHead, arguments}
+    pure Solved.CallHead {callHead}
   Record {constructorPosition, constructor, constructorInfo, fields} -> do
     let solveField Field {index, field} = do
           field <- solve field
