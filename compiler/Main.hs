@@ -392,6 +392,7 @@ main'' args = case getOpt order options args of
                     handle <- openFile file WriteMode
                     hSetEncoding handle utf8
                     Text.IO.hPutStr handle artifacts
+                    hClose handle
                 let index =
                       mconcat
                         [ pack "import{main as a}from\"./Main.mjs\";(a.",
@@ -405,6 +406,7 @@ main'' args = case getOpt order options args of
                 handle <- openFile (target </> "index.mjs") WriteMode
                 hSetEncoding handle utf8
                 Text.IO.hPutStr handle index
+                hClose handle
                 pure target
               Pack -> pure $ target </> "artifacts"
             for_ (zip [1 ..] $ toList code) $ \(index, Stage5.Module {name, statements}) -> do
