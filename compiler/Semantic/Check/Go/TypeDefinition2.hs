@@ -12,8 +12,8 @@ import Error (cyclicalTypeChecking)
 import qualified Graph.Topological as Topological
 import Semantic.Check.Context (Context, groupTypeBindings)
 import qualified Semantic.Check.Go.Synonym as Synonym
-import qualified Semantic.Check.Temporary.Type as Type (check, solve)
-import qualified Semantic.Check.Temporary.TypeDefinition as TypeDefinition
+import qualified Semantic.Check.Go.Type as Type (check)
+import qualified Semantic.Check.Go.TypeDefinition as TypeDefinition
 import qualified Semantic.Layout as Layout
 import Semantic.Stage (Check, Resolve)
 import Semantic.Tree.Combinators.Inferred (Inferred (..))
@@ -37,7 +37,7 @@ check position reflection information = \case
           run = \declarations -> do
             let context = information declarations
             typex <- Type.check context Core.kind annotation
-            typex <- Unify.runSolve $ Type.solve context typex
+            typex <- Unify.runSolve typex
             pure typex
         }
       ::: Topological.Formula
@@ -50,7 +50,7 @@ check position reflection information = \case
                 typex <- annotation
                 typex <- pure $ Substitute.Type.logical $ Type.simplify typex
                 definition <- TypeDefinition.check context typex definition
-                definition <- Unify.runSolve $ TypeDefinition.solve context definition
+                definition <- Unify.runSolve definition
                 pure definition
               _ -> error "bad self definition"
         }
@@ -75,7 +75,7 @@ check position reflection information = \case
                     let typex = fresh Vector.! index
                     element <- TypeDefinition.check context' (Substitute.Type.shift typex) element
                     pure $ do
-                      element <- TypeDefinition.solve context' element
+                      element <- element
                       typex <- Unify.solve position typex
                       pure Element {element, typex = Solved typex, position, name, constructorNames, link}
             set <- Unify.runSolve $ sequence set

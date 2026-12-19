@@ -39,11 +39,11 @@ import qualified Semantic.Check.Derive.Enum as Enum
 import qualified Semantic.Check.Derive.Eq as Eq
 import qualified Semantic.Check.Derive.Ord as Ord
 import qualified Semantic.Check.Derive.Show as Show
+import qualified Semantic.Check.Go.Constraints as Unsolved.Constraints (check)
 import Semantic.Check.Go.Definition4 (Solve (..))
 import qualified Semantic.Check.Go.Scheme as Scheme
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.Scheme as Core.Scheme
-import qualified Semantic.Check.Temporary.Constraints as Unsolved.Constraints (check, solve)
 import qualified Semantic.Check.Temporary.Definition as Definition
 import qualified Semantic.Check.Temporary.Scheme as Unsolved (augment)
 import qualified Semantic.Check.Temporary.TypePattern as Unsolved (TypePattern (..), solve)
@@ -128,7 +128,7 @@ checkHeader position key information Header {parameters, prerequisites} =
 
         prerequisites <- Unsolved.Constraints.check context prerequisites
         parameters <- Unify.runSolve $ traverse Unsolved.solve parameters
-        prerequisites <- Unify.runSolve $ Unsolved.Constraints.solve context prerequisites
+        prerequisites <- Unify.runSolve prerequisites
         pure Header {parameters, prerequisites}
     }
 

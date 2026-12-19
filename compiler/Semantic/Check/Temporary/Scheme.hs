@@ -9,11 +9,9 @@ import Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
 import Semantic.Check.Binding.Local (LocalBinding (Wobbly, label, wobbly))
 import Semantic.Check.Context (Context (..))
+import qualified Semantic.Check.Go.Constraints as Constraints
 import qualified Semantic.Check.Go.Scheme as Solved (Scheme (..))
-import Semantic.Check.Temporary.Constraints (Constraints)
-import qualified Semantic.Check.Temporary.Constraints as Constraints
-import Semantic.Check.Temporary.Type (Type)
-import qualified Semantic.Check.Temporary.Type as Type (check, solve)
+import qualified Semantic.Check.Go.Type as Type (check)
 import Semantic.Check.Temporary.TypePattern (TypePattern (TypePattern))
 import qualified Semantic.Check.Temporary.TypePattern as TypePattern
 import qualified Semantic.Index.Table.Local as Local
@@ -24,7 +22,9 @@ import Semantic.Scope (Environment (..), Local)
 import Semantic.Shift0 (shift)
 import Semantic.Stage (Check, Resolve)
 import Semantic.Tree.Combinators.Inferred (Inferred (..))
+import Semantic.Tree.Constraints (Constraints)
 import qualified Semantic.Tree.Scheme as Semantic (Scheme (..))
+import Semantic.Tree.Type (Type)
 import qualified Semantic.Tree.TypePattern as Semantic (TypePattern (..))
 import qualified Semantic.Tree.TypePattern as Solved (TypePattern (..))
 import qualified Semantic.Unify as Unify
@@ -34,8 +34,8 @@ data Scheme s scope = Scheme
   { startPosition :: !Position,
     implicit :: !Bool,
     parameters :: !(Strict.Vector (TypePattern s scope)),
-    constraints :: !(Constraints s scope),
-    result :: !(Type s (Local ':+ scope))
+    constraints :: !(Unify.Solve s (Constraints Position Check scope)),
+    result :: !(Unify.Solve s (Type Position Check (Local ':+ scope)))
   }
 
 check :: Context s scope -> Semantic.Scheme Position Resolve scope -> ST s (Scheme s scope)
@@ -50,10 +50,10 @@ check context Semantic.Scheme {startPosition, implicit, parameters, constraints,
   pure $ Scheme {startPosition, implicit, parameters, constraints, result}
 
 solve :: Context s scope -> Scheme s scope -> Unify.Solve s (Solved.Scheme Position Check scope)
-solve context Scheme {startPosition, implicit, parameters = wobbly, constraints, result} = do
+solve _ Scheme {startPosition, implicit, parameters = wobbly, constraints, result} = do
   parameters <- traverse TypePattern.solve wobbly
-  constraints <- Constraints.solve (augment wobbly context) constraints
-  result <- Type.solve (augment wobbly context) result
+  constraints <- constraints
+  result <- result
   pure $ Solved.Scheme {startPosition, implicit, parameters, constraints, result}
 
 augment :: Strict.Vector (TypePattern s scope) -> Context s scope -> Context s (Local ':+ scope)

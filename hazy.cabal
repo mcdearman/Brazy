@@ -189,17 +189,23 @@ executable hazy
     Semantic.Check.Derive.Eq
     Semantic.Check.Derive.Ord
     Semantic.Check.Derive.Show
+    Semantic.Check.Go.Constraint
+    Semantic.Check.Go.Constraints
+    Semantic.Check.Go.Constructor
     Semantic.Check.Go.Declaration
     Semantic.Check.Go.Declarations
     Semantic.Check.Go.Definition4
+    Semantic.Check.Go.Entry
     Semantic.Check.Go.Instance
     Semantic.Check.Go.InstanceDefinition2
     Semantic.Check.Go.MethodAbstract
     Semantic.Check.Go.Module
     Semantic.Check.Go.Scheme
     Semantic.Check.Go.Synonym
+    Semantic.Check.Go.Type
     Semantic.Check.Go.TypeDeclaration
     Semantic.Check.Go.TypeDeclarationExtra
+    Semantic.Check.Go.TypeDefinition
     Semantic.Check.Go.TypeDefinition2
     Semantic.Check.Instanciate.Class
     Semantic.Check.Instanciate.Constructor
@@ -211,15 +217,11 @@ executable hazy
     Semantic.Check.Temporary.Body
     Semantic.Check.Temporary.CallHead
     Semantic.Check.Temporary.Comprehension
-    Semantic.Check.Temporary.Constraint
-    Semantic.Check.Temporary.Constraints
-    Semantic.Check.Temporary.Constructor
     Semantic.Check.Temporary.ConstructorInfo
     Semantic.Check.Temporary.Definition
     Semantic.Check.Temporary.Definition2
     Semantic.Check.Temporary.Definition3
     Semantic.Check.Temporary.Do
-    Semantic.Check.Temporary.Entry
     Semantic.Check.Temporary.Expression
     Semantic.Check.Temporary.Function
     Semantic.Check.Temporary.Lambda
@@ -230,8 +232,6 @@ executable hazy
     Semantic.Check.Temporary.SelectorInfo
     Semantic.Check.Temporary.Statements
     Semantic.Check.Temporary.StrictnessAnnotation
-    Semantic.Check.Temporary.Type
-    Semantic.Check.Temporary.TypeDefinition
     Semantic.Check.Temporary.TypePattern
     Semantic.Check.Temporary.UpdateInfo
     Semantic.Check.TypeAnnotation

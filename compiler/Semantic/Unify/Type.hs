@@ -178,7 +178,7 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
     mismatch :: ST s ()
     mismatch = abort position (Unify context_ term1_ term2_)
 
--- todo merge this with Semantic.Check.Temporary.Type checking somehow
+-- todo merge this with Semantic.Check.Go.Type checking somehow
 typeCheck :: Context s scope -> Position -> Type s scope -> Type s scope -> ST s ()
 typeCheck context_ position = typeCheckWith context_
   where
