@@ -9,7 +9,6 @@ import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.Constraint as Constraint
 import qualified Semantic.Check.Go.Constructor as Constructor
 import qualified Semantic.Check.Temporary.Method as Method
-import qualified Semantic.Check.Temporary.Scheme as Scheme
 import qualified Semantic.Check.Temporary.TypePattern as Temporary
 import qualified Semantic.Check.Temporary.TypePattern as TypePattern
 import Semantic.Stage (Check, Resolve)
@@ -34,7 +33,7 @@ check context kind = \case
         parameters <- traverse fresh parameters
         let kind' = foldr ((-#>) . TypePattern.typex) Core.typex parameters
         Unify.unify context position kind' kind
-        context <- pure $ Scheme.augment parameters context
+        context <- pure $ TypePattern.augment parameters context
         constructors <- traverse (Constructor.check context) constructors
         pure $ do
           parameters <- traverse TypePattern.solve parameters
@@ -49,7 +48,7 @@ check context kind = \case
       parameter <- fresh parameter
       let kind' = TypePattern.typex parameter -#> Core.constraint
       Unify.unify context position kind' kind
-      context <- pure $ Scheme.augment (Strict.Vector.singleton parameter) context
+      context <- pure $ TypePattern.augment (Strict.Vector.singleton parameter) context
       constraints <- traverse (Constraint.check context) constraints
       methods <- traverse (Method.check context) methods
       pure $ do

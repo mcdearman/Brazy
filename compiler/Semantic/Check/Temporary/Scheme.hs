@@ -4,29 +4,19 @@ module Semantic.Check.Temporary.Scheme where
 
 import Control.Monad.ST (ST)
 import qualified Core.Tree.Type as Core
-import qualified Core.Type.Substitute as Type.Substitute
 import Data.Vector.Strict as Strict (Vector)
-import qualified Data.Vector.Strict as Strict.Vector
-import Semantic.Check.Binding.Local (LocalBinding (Wobbly, label, wobbly))
 import Semantic.Check.Context (Context (..))
 import qualified Semantic.Check.Go.Constraints as Constraints
-import qualified Semantic.Check.Go.Scheme as Solved (Scheme (..))
 import qualified Semantic.Check.Go.Type as Type (check)
-import Semantic.Check.Temporary.TypePattern (TypePattern (TypePattern))
+import Semantic.Check.Temporary.TypePattern (TypePattern (TypePattern), augment)
 import qualified Semantic.Check.Temporary.TypePattern as TypePattern
-import qualified Semantic.Index.Table.Local as Local
-import qualified Semantic.Index.Table.Term as Term
-import qualified Semantic.Index.Table.Type as Type (Table (..))
-import qualified Semantic.Label.Binding.Local as Label
 import Semantic.Scope (Environment (..), Local)
-import Semantic.Shift0 (shift)
 import Semantic.Stage (Check, Resolve)
-import Semantic.Tree.Combinators.Inferred (Inferred (..))
 import Semantic.Tree.Constraints (Constraints)
 import qualified Semantic.Tree.Scheme as Semantic (Scheme (..))
+import qualified Semantic.Tree.Scheme as Solved (Scheme (..))
 import Semantic.Tree.Type (Type)
 import qualified Semantic.Tree.TypePattern as Semantic (TypePattern (..))
-import qualified Semantic.Tree.TypePattern as Solved (TypePattern (..))
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
 
@@ -55,40 +45,3 @@ solve _ Scheme {startPosition, implicit, parameters = wobbly, constraints, resul
   constraints <- constraints
   result <- result
   pure $ Solved.Scheme {startPosition, implicit, parameters, constraints, result}
-
-augment :: Strict.Vector (TypePattern s scope) -> Context s scope -> Context s (Local ':+ scope)
-augment scheme Context {termEnvironment, localEnvironment, typeEnvironment}
-  | scheme <- Strict.Vector.toLazy scheme =
-      Context
-        { termEnvironment = Term.Local termEnvironment,
-          localEnvironment = Local.Local (fmap wobbly scheme) localEnvironment,
-          typeEnvironment = Type.Local typeEnvironment
-        }
-  where
-    wobbly
-      TypePattern {name, typex = wobbly} =
-        Wobbly
-          { label = Label.LocalBinding {name},
-            wobbly = Type.Substitute.shift wobbly
-          }
-
-augmentSolve ::
-  forall s scope.
-  Strict.Vector (Solved.TypePattern Position Check scope) ->
-  Context s scope ->
-  Context s (Local ':+ scope)
-augmentSolve scheme Context {termEnvironment, localEnvironment, typeEnvironment}
-  | scheme <- Strict.Vector.toLazy scheme =
-      Context
-        { termEnvironment = Term.Local termEnvironment,
-          localEnvironment = Local.Local (fmap wobbly scheme) localEnvironment,
-          typeEnvironment = Type.Local typeEnvironment
-        }
-  where
-    wobbly :: Solved.TypePattern position Check scope -> LocalBinding s (scope' ':+ scope)
-    wobbly
-      Solved.TypePattern {name, typex = Solved wobbly} =
-        Wobbly
-          { label = Label.LocalBinding {name},
-            wobbly = Type.Substitute.logical $ shift wobbly
-          }

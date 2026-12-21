@@ -13,8 +13,8 @@ import Data.Void (Void)
 import Error (cyclicalTypeChecking, strictDeclaration)
 import qualified Graph.Topological as Topological
 import Semantic.Check.Context (Context, groupTermBindings)
-import qualified Semantic.Check.Go.Scheme as Solved.Scheme
 import qualified Semantic.Check.Mask as Mask
+import qualified Semantic.Check.Scheme as Solved.Scheme
 import qualified Semantic.Check.Temporary.Definition3 as Definition3
 import qualified Semantic.Check.Temporary.Scheme as Scheme
 import qualified Semantic.Layout as Layout
@@ -53,7 +53,7 @@ checkAnnotation
   go =
     do
       let typex = Substitute.Type.logical $ Simple.simplify result
-      context <- Solved.Scheme.augment position parameters constraints Mask.Runtime context
+      context <- Solved.Scheme.augmentNominal position parameters constraints Mask.Runtime context
       definition <- go context typex
       pure $ do
         definition <- definition

@@ -41,12 +41,11 @@ import qualified Semantic.Check.Derive.Ord as Ord
 import qualified Semantic.Check.Derive.Show as Show
 import qualified Semantic.Check.Go.Constraints as Unsolved.Constraints (check)
 import Semantic.Check.Go.Definition4 (Solve (..))
-import qualified Semantic.Check.Go.Scheme as Scheme
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.Scheme as Core.Scheme
+import qualified Semantic.Check.Scheme as Scheme
 import qualified Semantic.Check.Temporary.Definition as Definition
-import qualified Semantic.Check.Temporary.Scheme as Unsolved (augment)
-import qualified Semantic.Check.Temporary.TypePattern as Unsolved (TypePattern (..), solve)
+import qualified Semantic.Check.Temporary.TypePattern as Unsolved (TypePattern (..), augment, solve)
 import qualified Semantic.Index.Evidence as Evidence
 import qualified Semantic.Index.Evidence0 as Evidence0
 import qualified Semantic.Index.Local as Local
@@ -160,7 +159,7 @@ checkMethod ::
 checkMethod Method {position, context} Manual _ scheme (Definition (Resolve member)) = do
   let Core.ForallOver {parameters, constraints, result} = scheme
   result <- pure $ Substitute.Type.logical result
-  context <- Core.Scheme.augmentForall position scheme Mask.Runtime context
+  context <- Core.Scheme.augmentAnonymous' position scheme Mask.Runtime context
   definition <- Definition.check context result member
   pure $ do
     result <- Definition.solve definition
@@ -288,7 +287,7 @@ checkBody position key Solve {solve} reflection information lookup members =
                         { variable = Evidence.Index (Evidence0.Assumed i),
                           instanciation = Core.Instanciation.monoStrict
                         }
-        context <- Scheme.augment position parameters prerequisites Mask.Runtime context
+        context <- Scheme.augmentNominal position parameters prerequisites Mask.Runtime context
         {-
           instances where the constraints contain the variable in the non head part
           should not kind check, so we should be able to safely ignore them
