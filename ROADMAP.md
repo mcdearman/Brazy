@@ -2461,7 +2461,7 @@ is one that nothing else holds. Reuse wants the second.
   decides its runtime representation, which lets unboxed values be typed
   without monomorphization.
 - **First-class inline functions (staging).** An inline level in the kind
-  system, erased before runtime. Begun as a declaration (I1, Dec 24):
+  system, erased before runtime. Begun as a declaration (I1, I2, Dec 24):
 
   - [x] I1. `inline f, g`, under the `InlineFunctions` pragma (README,
         "Inline Functions"). The resolver keeps the names with the module,
@@ -2479,6 +2479,10 @@ is one that nothing else holds. Reuse wants the second.
         a value where it is used and no definition of the program's (tests
         `inline-functions`, `test/bad/resolve/InlineUnknown.hs`, and
         `test/bad/core`, which is checked as far as the AxCut machine)
+  - [x] I2. The test suite checks that the LLVM of `inline-functions`
+        defines none of its inline functions, one of which is big enough
+        that it is a definition of its own when it is not declared inline,
+        and one of which is in another module.
 
   How it would become a level of the kind system, as Aith had it. An
   inline function is then a value of a kind of its own, say `Inline`

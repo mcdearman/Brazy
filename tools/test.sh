@@ -120,6 +120,16 @@ echo "Checking that a value that is no longer shared with itself is warned of"
 $HAZY -q "test/run/cycles" --native ".test/native/cycles" --checked 2> ".test/native/cycles.warnings"
 grep -q "refers to itself" ".test/native/cycles.warnings"
 
+# An inline function is put where it is used, and leaves no definition of
+# its own in the LLVM
+echo "Checking that an inline function leaves nothing behind"
+$HAZY -q "test/run/inline-functions" --debug-llvm > ".test/native/inline-functions.ll"
+grep -q '^define i32 @main' ".test/native/inline-functions.ll"
+if grep -q '^define .*@"\(Main\.\(square\|sumSquares\|twice\|shown\|spread\)\|Area\.area\)' ".test/native/inline-functions.ll"; then
+    echo "An inline function has a definition of its own"
+    exit 1
+fi
+
 # Run one test natively as a whole program, with the packages compiled again
 echo "=== Execution (native, whole program) ==="
 echo "Running hello"
