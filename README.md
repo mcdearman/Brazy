@@ -278,6 +278,18 @@ instance IntPair Lazy
 instance IntPair Strict
 ```
 
+A newtype's field is held as it is, so evaluating the newtype evaluates what
+it holds. Written with `~`, as in `newtype Later = Later (~Int)`, the field is
+held in a thunk instead, and the newtype can be evaluated while what it holds
+is not: it is then a type of its own around its field, as a data type with one
+lazy field is. A field written with `~!s` does the same, so one newtype gives a
+lazy or a strict result:
+```haskell
+type Result :: Levity -> Type -> Type
+newtype Result s a = Result ~!s a
+```
+In a data type, `~` is what a field with nothing written already is.
+
 ### Extended Local Declarations
 * Pragma: `ExtendedLocalDeclarations`
 * Toggleable: False

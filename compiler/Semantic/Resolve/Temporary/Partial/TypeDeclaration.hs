@@ -40,10 +40,12 @@ import qualified Semantic.Tree.Selector as Selector
 import qualified Semantic.Tree.StrictnessAnnotation as StrictnessAnnotation
 import Semantic.Tree.Type (Type)
 import Syntax.Position (Position)
-import Syntax.Tree.Brand (Brand (Boxed))
+import Syntax.Tree.Brand (Brand (Boxed, Newtype))
 import qualified Syntax.Tree.ClassDeclarations as Syntax (ClassDeclarations (..))
+import qualified Syntax.Tree.Constructor as Syntax.Constructor (held)
 import qualified Syntax.Tree.Data as Syntax (Data (..))
 import qualified Syntax.Tree.Declaration as Syntax (Declaration (..))
+import qualified Syntax.Tree.Entry as Syntax.Entry (boxing)
 import Syntax.Tree.Marked (Marked (..))
 import Syntax.Variable (ConstructorIdentifier)
 
@@ -101,13 +103,24 @@ resolve context entry = case entry of
                   context' = augmentLocalTypes parameters context
            in [(name, item)]
   Syntax.Data
-    { brand,
+    { brand = written,
       startPosition,
       typeName = name,
       parameters,
       dataDefinition
     }
-      | parameters <- TypePattern.resolve <$> parameters ->
+      | parameters <- TypePattern.resolve <$> parameters,
+        -- A newtype's field is held as it is. One written to be held in a
+        -- thunk, or with a levity of its own, makes the newtype a type of
+        -- its own around what it holds: a data type of one constructor
+        -- with one field.
+        brand <- case (written, dataDefinition) of
+          (Newtype, Syntax.ADT {constructors})
+            | [constructor] <- toList constructors,
+              [entry] <- Syntax.Constructor.held constructor,
+              Syntax.Entry.boxing entry ->
+                Boxed
+          _ -> written ->
           let item = case dataDefinition of
                 Syntax.ADT {constructors = constructorsx} ->
                   ADT

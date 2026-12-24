@@ -111,6 +111,13 @@ parse =
             operatorPosition = startPosition,
             result
           }
+      Entry.Thunked {startPosition, entry} ->
+        Type.Function
+          { startPosition,
+            parameter = plain startPosition entry,
+            operatorPosition = startPosition,
+            result
+          }
       Entry.Strict {startPosition, entry} ->
         Type.StrictFunction
           { startPosition,
