@@ -555,51 +555,56 @@ call function argument = Call {function, argument}
 
 class Simplify source where
   simplify :: source Normal Check scope -> Expression scope
-  simplifyWith :: source Normal Check scope -> Strict.Vector (Expression scope) -> Expression scope
-  simplifyWith main arguments = foldl (\function argument -> Call {function, argument}) (simplify main) arguments
 
-instance Simplify Semantic.CallHead where
-  simplify = simplifyCallHead
-  simplifyWith callHead arguments = case callHead of
-    Semantic.Constructor {constructor, constructorInfo = Solved constructorInfo}
+instance (Functor arguments, Foldable arguments) => Simplify (Semantic.CallHead arguments) where
+  simplify = \case
+    Semantic.Variable {variable, instanciation = Solved instanciation, arguments} ->
+      foldl
+        (\function argument -> Call {function, argument})
+        Variable
+          { variable,
+            instanciation
+          }
+        (fmap simplify arguments)
+    Semantic.Selector {selector, selectorInfo = Solved selectorInfo, arguments} ->
+      case toList (fmap simplify arguments) of
+        [] ->
+          Lambda
+            { body = simplifySelector (shift selector) (shift selectorInfo) lambdaVariable
+            }
+        (argument : arguments) ->
+          foldl
+            (\function argument -> Call {function, argument})
+            (simplifySelector selector selectorInfo argument)
+            arguments
+    Semantic.Method
+      { method,
+        evidence = Solved evidence,
+        instanciation = Solved instanciation,
+        methodInfo = Solved MethodInfo {constraintCount},
+        arguments
+      } ->
+        foldl
+          (\function argument -> Call {function, argument})
+          Method
+            { method,
+              evidence,
+              instanciation,
+              constraintCount
+            }
+          (fmap simplify arguments)
+    Semantic.Constructor {constructor, constructorInfo = Solved constructorInfo, arguments}
       | Semantic.ConstructorInfo.entryCount constructorInfo == length arguments ->
-          simplifyConstructorExact constructor constructorInfo arguments
+          simplifyConstructorExact
+            constructor
+            constructorInfo
+            (Strict.Vector.fromList $ toList $ fmap simplify arguments)
       | otherwise ->
           simplifyConstructor
             constructor
             constructorInfo
             (length arguments)
-            (Reverse.fromList $ toList arguments)
-    Semantic.Selector {selector, selectorInfo = Solved selectorInfo}
-      | (argument : arguments) <- toList arguments ->
-          foldl (\function argument -> Call {function, argument}) (simplifySelector selector selectorInfo argument) arguments
-    _ -> foldl (\function argument -> Call {function, argument}) (simplify callHead) arguments
-
-simplifyCallHead :: Semantic.CallHead layout Check scope -> Expression scope
-simplifyCallHead = \case
-  Semantic.Variable {variable, instanciation = Solved instanciation} ->
-    Variable
-      { variable,
-        instanciation
-      }
-  Semantic.Selector {selector, selectorInfo = Solved selectorInfo} ->
-    Lambda
-      { body = simplifySelector (shift selector) (shift selectorInfo) lambdaVariable
-      }
-  Semantic.Method
-    { method,
-      evidence = Solved evidence,
-      instanciation = Solved instanciation,
-      methodInfo = Solved MethodInfo {constraintCount}
-    } ->
-      Method
-        { method,
-          evidence,
-          instanciation,
-          constraintCount
-        }
-  Semantic.Constructor {constructor, constructorInfo = Solved constructorInfo} ->
-    simplifyConstructor constructor constructorInfo 0 Reverse.Nil
+            (Reverse.fromList $ toList $ fmap simplify arguments)
 
 instance Simplify Semantic.Definition where
   simplify = Definition.desugar . Definition.simplify
@@ -848,8 +853,7 @@ simplifySelector Selector.Index {typeIndex} Semantic.Disjoint {select} argument 
 
 instance Simplify Semantic.Expression where
   simplify = \case
-    Semantic.CallHead {callHead, arguments} ->
-      simplifyWith callHead (fmap simplify arguments)
+    Semantic.CallHead {callHead} -> simplify callHead
     Semantic.Call {function, argument} ->
       Call
         { function = simplify function,
@@ -1013,7 +1017,7 @@ instance Simplify Semantic.Expression where
             Call
               { function =
                   Call
-                    { function = shift $ simplifyCallHead left,
+                    { function = shift $ simplify left,
                       argument = lambdaVariable
                     },
                 argument = shift $ simplify right
@@ -1029,7 +1033,7 @@ instance Simplify Semantic.Expression where
                         Call
                           { function =
                               Call
-                                { function = shift $ shift $ simplifyCallHead operator,
+                                { function = shift $ shift $ simplify operator,
                                   argument = shift lambdaVariable
                                 },
                             argument = lambdaVariable

@@ -10,6 +10,7 @@ module Semantic.Check.Go.Expression where
 import qualified Core.Tree.Type as Levity (lazy)
 import Control.Monad (when, zipWithM)
 import Control.Monad.ST (ST)
+import Data.Functor.Const (Const (Const))
 import qualified Core.Builtin as Builtin
 import qualified Core.Tree.Constructor (ConstructorF (..))
 import qualified Core.Tree.Data (Data (..), DefinitionF (..))
@@ -117,7 +118,7 @@ construction ::
   Maybe (Position, Constructor.Index scope, [Semantic.Expression Group Resolve scope])
 construction expression arguments = case expression of
   Semantic.Call {function, argument} -> construction function (argument : arguments)
-  Semantic.CallHead {callHead = Head.Constructor {constructorPosition, constructor}, arguments = given} ->
+  Semantic.CallHead {callHead = Head.Constructor {constructorPosition, constructor, arguments = given}} ->
     Just (constructorPosition, constructor, toList given ++ arguments)
   _ -> Nothing
 
@@ -172,13 +173,13 @@ holding
         let made given = do
               callHead <- CallHead.constructor context constructorPosition constructor constructorInfo
               given <- sequence given
-              pure Solved.CallHead {callHead, arguments = Strict.Vector.fromList given}
+              pure Solved.CallHead {callHead = callHead (Strict.Vector.fromList given)}
         pure $ Just $ case (through, reverse arguments) of
           (Just (variablePosition, variable), final : before) -> do
             callHead <- CallHead.variable context variablePosition variable (Strict.Vector.empty ::<> Mono {levity = Levity.lazy})
             made <- made (reverse before)
             final <- final
-            pure Solved.CallHead {callHead, arguments = Strict.Vector.fromList [made, final]}
+            pure Solved.CallHead {callHead = callHead (Strict.Vector.fromList [made, final])}
           _ -> made arguments
       else pure Nothing
 
@@ -199,7 +200,8 @@ applying = \case
   _ -> Prelude.False
 
 check :: Context s scope -> Unify.Type s scope -> Semantic.Expression Group Resolve scope -> ST s (Solve s scope)
-check context@Context {termEnvironment} typex call@Semantic.CallHead {callHead, arguments} = do
+check context@Context {termEnvironment} typex call@Semantic.CallHead {callHead} = do
+  let arguments = Head.arguments callHead
   special <- case (callHead, toList arguments) of
     -- An action given to runST through a function that only applies, as in
     -- @runST $ do ...@. Running the action is all that is left of it: what
@@ -230,7 +232,7 @@ check context@Context {termEnvironment} typex call@Semantic.CallHead {callHead, 
       pure $ do
         callHead <- callHead
         arguments <- sequence arguments
-        pure Solved.CallHead {callHead, arguments}
+        pure Solved.CallHead {callHead = callHead arguments}
 check
   context@Context {typeEnvironment}
   typex
@@ -430,7 +432,7 @@ check context typex Semantic.RightSection {left, operatorPosition, right} = do
   pure $ do
     left <- left
     right <- right
-    pure Solved.RightSection {operatorPosition, left, right}
+    pure Solved.RightSection {operatorPosition, left = left (Const ()), right}
 check context typex Semantic.LeftSection {operator, operatorPosition, operand} = do
   argumentType1 <- Unify.fresh Core.typex
   argumentType2 <- Unify.fresh Core.typex
@@ -442,7 +444,7 @@ check context typex Semantic.LeftSection {operator, operatorPosition, operand} =
   pure $ do
     operator <- operator
     operand <- operand
-    pure Solved.LeftSection {operatorPosition, operator, operand}
+    pure Solved.LeftSection {operatorPosition, operator = operator (Const ()), operand}
 check context typex Semantic.Annotation {expression = Explicit expression, operatorPosition, annotation} = do
   annotation <- Annotation.checkAnnotation context annotation
   let annotation' = Forall.simplify annotation

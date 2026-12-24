@@ -34,15 +34,22 @@ import qualified Semantic.Index.Term as Term (Index)
 import Semantic.Stage (Check, Resolve)
 import qualified Semantic.Tree.CallHead as Semantic
 import qualified Semantic.Tree.CallHead as Solved
+import qualified Semantic.Tree.Expression as Solved (Expression)
 import Semantic.Tree.Combinators.Inferred (Inferred (..))
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
 
+-- |
+-- What a head of a call is once it is solved, given what it is called with,
+-- which "Semantic.Check.Go.Expression" checks.
+type Given arguments layout s scope =
+  Unify.Solve s (arguments (Solved.Expression layout Check scope) -> Solved.CallHead arguments layout Check scope)
+
 check ::
   Context s scope ->
   Unify.Type s scope ->
-  Semantic.CallHead layout Resolve scope ->
-  ST s (Unify.Solve s (Solved.CallHead layout' Check scope))
+  Semantic.CallHead given layout' Resolve scope ->
+  ST s (Given arguments layout s scope)
 check context@Context {termEnvironment} typex Semantic.Variable {variablePosition, variable = index} = do
   let TermBinding binding = termEnvironment Term.! index
   binding >>= \case
@@ -84,11 +91,12 @@ check
     Unify.unify context selectorPosition typex typex'
     pure $ do
       selectorInfo <- SelectorInfo.solve context selectorInfo
-      pure
+      pure $ \arguments ->
         Solved.Selector
           { selectorPosition,
             selector,
-            selectorInfo = Solved selectorInfo
+            selectorInfo = Solved selectorInfo,
+            arguments
           }
 check
   context@Context {typeEnvironment}
@@ -108,13 +116,14 @@ check
         pure $ do
           evidence <- Unify.solveEvidence context methodPosition evidence
           instanciation <- Unify.solveEvidence context methodPosition instanciation
-          pure
+          pure $ \arguments ->
             Solved.Method
               { methodPosition,
                 method,
                 evidence = Solved evidence,
                 instanciation = Solved instanciation,
-                methodInfo = Solved methodInfo
+                methodInfo = Solved methodInfo,
+                arguments
               }
 
 -- | A variable, used as the type it is given.
@@ -123,14 +132,15 @@ variable ::
   Position ->
   Term.Index scope ->
   Unify.Instanciation s scope ->
-  Unify.Solve s (Solved.CallHead layout Check scope)
+  Given arguments layout s scope
 variable context variablePosition variable instanciation = do
   instanciation <- Unify.solveEvidence context variablePosition instanciation
-  pure
+  pure $ \arguments ->
     Solved.Variable
       { variablePosition,
         variable,
-        instanciation = Solved instanciation
+        instanciation = Solved instanciation,
+        arguments
       }
 
 -- | A constructor, made into what it makes.
@@ -139,12 +149,13 @@ constructor ::
   Position ->
   Constructor.Index scope ->
   ConstructorInfo s scope ->
-  Unify.Solve s (Solved.CallHead layout Check scope)
+  Given arguments layout s scope
 constructor context constructorPosition constructor constructorInfo = do
   constructorInfo <- ConstructorInfo.solve context constructorInfo
-  pure
+  pure $ \arguments ->
     Solved.Constructor
       { constructorPosition,
         constructor,
-        constructorInfo = Solved constructorInfo
+        constructorInfo = Solved constructorInfo,
+        arguments
       }

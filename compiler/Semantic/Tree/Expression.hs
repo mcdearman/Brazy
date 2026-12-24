@@ -11,6 +11,7 @@ module Semantic.Tree.Expression where
 import qualified Core.Tree.Evidence as Simple (Evidence)
 import qualified Core.Tree.Instanciation as Simple (Instanciation (..))
 import qualified Core.Tree.TypeLambda as Simple (Map (..), TypeLambdaOver (..), map)
+import Data.Functor.Const (Const)
 import qualified Data.Strict.Vector1 as Strict (Vector1)
 import qualified Data.Strict.Vector2 as Strict (Vector2)
 import qualified Data.Vector.Strict as Strict (Vector)
@@ -43,8 +44,7 @@ import qualified Prelude
 
 data Expression layout stage scope
   = CallHead
-      { callHead :: !(CallHead layout stage scope),
-        arguments :: !(Strict.Vector (Expression layout stage scope))
+      { callHead :: !(CallHead Strict.Vector layout stage scope)
       }
   | Integer
       { startPosition :: !Position,
@@ -126,14 +126,14 @@ data Expression layout stage scope
       }
   | RightSection
       { operatorPosition :: !Position,
-        left :: !(CallHead layout stage scope),
+        left :: !(CallHead (Const ()) layout stage scope),
         right :: !(Expression layout stage scope)
       }
   | -- | A left section with postfix operators off: a function of the
     -- operator's second argument, @\y -> operator operand y@.
     LeftSection
       { operatorPosition :: !Position,
-        operator :: !(CallHead layout stage scope),
+        operator :: !(CallHead (Const ()) layout stage scope),
         operand :: !(Expression layout stage scope)
       }
   | Annotation
@@ -174,11 +174,7 @@ instance Shift0.Functor (Expression layout stage) where
 
 instance Shift.Functor (Expression layout stage) where
   map category = \case
-    CallHead {callHead, arguments} ->
-      CallHead
-        { callHead = Shift.map category callHead,
-          arguments = Shift.map category <$> arguments
-        }
+    CallHead {callHead} -> CallHead {callHead = Shift.map category callHead}
     Integer {startPosition, integer, evidence} ->
       Integer
         { startPosition,
@@ -301,9 +297,7 @@ instance Shift.Functor (Expression layout stage) where
 
 instance FreeTermVariables Expression where
   freeTermVariables target = \case
-    CallHead {callHead, arguments} ->
-      freeTermVariables target callHead
-        <> foldMap (freeTermVariables target) arguments
+    CallHead {callHead} -> freeTermVariables target callHead
     Integer {} -> []
     Float {} -> []
     Character {} -> []
@@ -356,11 +350,7 @@ instance FreeTermVariables Expression where
 
 instance Connect Expression where
   connect = \case
-    CallHead {callHead, arguments} ->
-      CallHead
-        { callHead = connect callHead,
-          arguments = connect <$> arguments
-        }
+    CallHead {callHead} -> CallHead {callHead = connect callHead}
     Integer {startPosition, integer} ->
       Integer
         { startPosition,
@@ -489,11 +479,7 @@ instance Connect Expression where
           negative = connect negative
         }
   seperate = \case
-    CallHead {callHead, arguments} ->
-      CallHead
-        { callHead = seperate callHead,
-          arguments = seperate <$> arguments
-        }
+    CallHead {callHead} -> CallHead {callHead = seperate callHead}
     Integer {startPosition, integer, evidence} -> Integer {startPosition, integer, evidence}
     Float {startPosition, float, evidence} -> Float {startPosition, float, evidence}
     Character {startPosition, character} -> Character {startPosition, character}

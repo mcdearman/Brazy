@@ -2,8 +2,10 @@ module Data.Traversable
   ( Traversable (..),
     for,
     forM,
+    forAccumM,
     mapAccumL,
     mapAccumR,
+    mapAccumM,
     fmapDefault,
     foldMapDefault,
   )
@@ -44,6 +46,9 @@ instance Applicative (StateR s) where
         (s'', f) = kf s'
      in (s'', f v)
 
+forAccumM :: (Monad m, Traversable t) => s -> t a -> (s -> a -> m (s, b)) -> m (s, t b)
+forAccumM = placeholder
+
 mapAccumL :: (Traversable t) => (s -> a -> (s, b)) -> s -> t a -> (s, t b)
 mapAccumL f s t = run (traverse (\a -> StateL (\s' -> f s' a)) t) s
   where
@@ -53,6 +58,9 @@ mapAccumR :: (Traversable t) => (s -> a -> (s, b)) -> s -> t a -> (s, t b)
 mapAccumR f s t = run (traverse (\a -> StateR (\s' -> f s' a)) t) s
   where
     run (StateR k) = k
+
+mapAccumM :: (Monad m, Traversable t) => (s -> a -> m (s, b)) -> s -> t a -> m (s, t b)
+mapAccumM = placeholder
 
 fmapDefault :: (Traversable t) => (a -> b) -> t a -> t b
 fmapDefault f = runIdentity . traverse (Identity . f)
