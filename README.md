@@ -103,9 +103,11 @@ Memory is freed by counting references, and by nothing else: there is no
 garbage collector. Counting cannot free a value that holds itself, so the
 compiler makes none. A value in a `let` or a `where` that refers to itself
 goes to the top of the program if it uses nothing of where it is. If it does,
-it is worked out again each time it refers to itself, and the compiler warns
-of it: the value is no longer shared with itself, which can cost a great deal
-of time. Defining it at the top of the module keeps it shared.
+it refers to a copy of itself, worked out again where it is first wanted, and
+the compiler warns of it: the value is no longer shared with itself, which can
+cost a great deal of time. Inside the functions it holds, as in the methods of
+a local instance, the copy is made once with the value and shared by every
+call. Defining it at the top of the module keeps it shared.
 
 Two environment variables are read by a compiled program:
 
