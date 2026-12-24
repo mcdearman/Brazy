@@ -69,8 +69,18 @@ for run_dir in test/run/*/; do
     diff "test/run/$run/result" ".test/$run/axcut"
 done
 
-# Run the execution tests natively. They are compiled to be checked: at the
-# start of every function every count of references is worked out again and
+# Check that nothing the packages make can come to hold itself. The test
+# programs are checked in the same way as they are compiled to be checked,
+# below.
+echo "=== Cycles ==="
+echo "Checking hazy-internal"
+$HAZY -q --bare -I runtime/header runtime/source --check-cycles $(cat runtime/flags) > /dev/null
+echo "Checking base"
+$HAZY -q --bare-runtime library/base/source --check-cycles $(cat library/base/flags) > /dev/null
+
+# Run the execution tests natively. They are compiled to be checked: first
+# for anything that could come to hold itself, and then, at the start of
+# every function, every count of references is worked out again and
 # compared, so that a reference that is lost or given up twice is found
 # where it happens. A block that nothing reaches is found as well, so no
 # program here makes values that hold themselves.

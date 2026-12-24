@@ -69,8 +69,10 @@
 //! was a collector here that traced what could be reached and freed the
 //! rest. It is gone: the compiler now sees to it that a program makes no
 //! circle outside the definitions at its top, which are never freed anyway
-//! (`compiler/Sequent/Hoist.hs`). So a program pays for counting and for
-//! nothing else.
+//! (`compiler/Sequent/Hoist.hs`), and checks that before the program runs
+//! (`compiler/AxCut/Cycles.hs`). So a program pays for counting and for
+//! nothing else. A program can still make a circle itself, by writing to a
+//! reference a value that leads back to it, as `fixIO` does.
 //!
 //! # Checking
 //!

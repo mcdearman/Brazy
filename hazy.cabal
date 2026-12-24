@@ -59,6 +59,7 @@ library viewer
 executable hazy
   main-is: Main.hs
   other-modules:
+    AxCut.Cycles
     AxCut.Lower
     AxCut.Machine
     AxCut.Printer
