@@ -2377,6 +2377,71 @@ is one that nothing else holds. Reuse wants the second.
   counting uses as the checker goes. Since that would change the type of
   every function, it is left until it is wanted.
 
+- [ ] R2. Uniqueness, studied before anything is made of it. No code is
+      changed by this step; this is how it would go.
+
+  *What it would buy.* Reuse (M5) is decided as the program runs. Where a
+  `case` takes apart a counted value and a value of as many fields is built
+  after it, `LLVM.FromAxCut` reads the count out of the header and tests
+  it against one: if it is, the block is kept back as a husk, and if not,
+  each field is shared and the count is lowered (`hazy_split`, or
+  `fewerOf` where it is written out). Where the value is built, the husk
+  is tested against nothing to choose between the kept block and a new one,
+  and a `phi` joins the two. A value known to be unique, the only reference
+  to its block, needs none of that: the `case` would keep the block back
+  with no test and no sharing of fields, and what is built would be built
+  in it with no test either. A value that is unique and not built again
+  would be freed without its count being looked at.
+
+  *What it is.* Uniqueness is a property of a value, not of how a function
+  uses what it is given: a linear function (R1) may be given a value that
+  is shared, and a unique value may be given to a function that is not
+  linear, which is then no longer unique. So it is an attribute of types,
+  as in Clean and in Aith's runtime level, and not a multiplicity on the
+  arrow.
+
+  *How it would be checked.* Proposed:
+  - A type is unique or shared: an attribute of a kind of its own, say
+    `Uniqueness`, with variables, as `Levity` is a kind of its own. A
+    unique value may be used where a shared one is wanted, and never the
+    other way: the attributes are related by implication, so they are
+    worked out with the Boolean unification that regions already use
+    (`Semantic.Unify.Boolean`), which keeps types principal.
+  - A name of a unique type is used at most once on each path, by the
+    counting R1 does, made affine: once or not at all. A use inside a
+    lambda makes the lambda unique, so that it is called once at most.
+  - Laziness is where it is hard. A thunk that holds a unique value holds a
+    reference to it, and so does everything that holds the thunk. So a
+    name of a unique type is bound strictly, `!*T` in Freddy's schemes,
+    and a thunk that would capture one is refused, or is unique itself and
+    forced once at most. A thunk with one owner already gives its value
+    over unshared (M5), so a unique value that came out of one stays
+    unique.
+  - What is built is unique: a constructor's result, and what a function
+    whose signature says so gives back. Taking a unique value apart gives
+    fields that are unique only if their types say so, as in Clean: a
+    shared field of a unique cell may be shared with anything.
+  - The check runs on Core, after types are known, so that the attributes
+    of every function's type are in hand, those of other modules too.
+
+  *How code generation would use it.* Core marks the scrutinee of a `case`
+  whose type is unique; `Sequent.FromCore` and `AxCut.Lower` keep the mark
+  on the `Switch`; `LLVM.FromAxCut` then writes the kept branch alone,
+  with no load of the header, no test and no shared branch, and the `Let`
+  built in its place stores into the husk with no test and no `phi`.
+  Under `--checked` the test is still made, and a count other than one
+  stops the program, which is how a fault in the checker would be found.
+  `tools/bench.sh` would say what it is worth: `reverse`, `map` and `tree`
+  reuse a block for each element, so each would lose a load, a shift, a
+  test and a branch for each.
+
+  *Steps, if it is wanted.* The attribute and its kind, with the strict
+  binding it needs, refused wherever it is not handled; the affine check
+  on Core; the mark carried to AxCut, with `--checked` testing it; then
+  the LLVM without the test, measured. Freddy has no answer yet for
+  regions and uniqueness under laziness (see the open questions), and the
+  strict schemes of Track B are what this rests on.
+
 ### Other experiments
 
 - **Linearity in the type system.** Aith has linear types at the inline level
