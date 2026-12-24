@@ -7,58 +7,44 @@ TypeLambdaOver {
   },
   result = Lambda {
     body = Join {
-      statements = LetOne {
-        declaration = TypeLambdaOver {
-          parameters = [],
-          constraints = Value {
-            levity = Constructor Lazy
-          },
-          result = Variable {
-            variable = Shift SimpleDeclaration,
-            instanciation = [] ::<> Mono {
-              levity = Constructor Lazy
-            }
-          }
+      statements = Let {
+        declarations = Declarations {
+          terms = [],
+          types = [],
+          typeExtras = [],
+          classInstances = [],
+          dataInstances = []
         },
-        body = Let {
-          declarations = Declarations {
-            terms = [],
-            types = [],
-            typeExtras = [],
-            classInstances = [],
-            dataInstances = []
-          },
-          letBody = Done {
-            done = Call {
-              function = Call {
-                function = Method {
-                  method = Index {
-                    typeIndex = Num,
-                    methodIndex = 0
-                  },
-                  evidence = Variable {
-                    variable = Direct Num Int,
-                    instanciation = [] ::<> Mono {
-                      levity = Constructor Lazy
-                    }
-                  },
-                  instanciation = [] ::<> Mono {
-                    levity = Constructor Lazy
-                  },
-                  constraintCount = 0
+        letBody = Done {
+          done = Call {
+            function = Call {
+              function = Method {
+                method = Index {
+                  typeIndex = Num,
+                  methodIndex = 0
                 },
-                argument = Variable {
-                  variable = Shift SimpleDeclaration,
+                evidence = Variable {
+                  variable = Direct Num Int,
                   instanciation = [] ::<> Mono {
                     levity = Constructor Lazy
                   }
-                }
+                },
+                instanciation = [] ::<> Mono {
+                  levity = Constructor Lazy
+                },
+                constraintCount = 0
               },
               argument = Variable {
                 variable = Shift SimpleDeclaration,
                 instanciation = [] ::<> Mono {
                   levity = Constructor Lazy
                 }
+              }
+            },
+            argument = Variable {
+              variable = Shift SimpleDeclaration,
+              instanciation = [] ::<> Mono {
+                levity = Constructor Lazy
               }
             }
           }
