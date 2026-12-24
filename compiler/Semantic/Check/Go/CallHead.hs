@@ -34,7 +34,7 @@ import qualified Semantic.Index.Term as Term (Index)
 import Semantic.Stage (Check, Resolve)
 import qualified Semantic.Tree.CallHead as Semantic
 import qualified Semantic.Tree.CallHead as Solved
-import qualified Semantic.Tree.Expression as Solved (Expression)
+import qualified Semantic.Tree.Expression as Solved.Expression (Expression)
 import Semantic.Tree.Combinators.Inferred (Inferred (..))
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
@@ -43,7 +43,7 @@ import Syntax.Position (Position)
 -- What a head of a call is once it is solved, given what it is called with,
 -- which "Semantic.Check.Go.Expression" checks.
 type Given arguments layout s scope =
-  Unify.Solve s (arguments (Solved.Expression layout Check scope) -> Solved.CallHead arguments layout Check scope)
+  Unify.Solve s (arguments (Solved.Expression.Expression layout Check scope) -> Solved.CallHead arguments layout Check scope)
 
 check ::
   Context s scope ->

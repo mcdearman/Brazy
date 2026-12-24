@@ -129,4 +129,4 @@ expand ForallOver {parameters, constraints} = types ::<> strategy
               instanciation = monoStrict
             }
           ]
-      Value levity -> Mono {levity = shift levity}
+      Value {levity} -> Mono {levity = shift levity}

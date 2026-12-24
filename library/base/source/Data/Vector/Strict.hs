@@ -4,6 +4,7 @@ import Prelude hiding ((++), all, and, any, break, concat, concatMap, drop, drop
 import qualified Prelude
 import qualified Data.Vector as Lazy
 import Control.Monad.ST (runST)
+import Data.Functor.Classes (Show1 (..))
 import Hazy (primArrayIndex, primArrayNew, primArrayRead, primArrayWrite, primSTBind, primSTPure, primUnsafeCoerce)
 
 -- A vector is an array of the runtime's: its places one after another, so
@@ -44,6 +45,9 @@ instance (Ord a) => Ord (Vector a) where
 
 instance (Show a) => Show (Vector a) where
   showsPrec d vector = showsPrec d (toList vector)
+
+instance Show1 Vector where
+  liftShowsPrec _ showValues _ vector = showValues (toList vector)
 
 instance Semigroup (Vector a) where
   (<>) = (++)
