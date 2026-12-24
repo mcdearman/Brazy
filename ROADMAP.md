@@ -2210,6 +2210,75 @@ Points to raise with Freddy when the work starts:
 - A function's result is a term type `τ`, so results are always evaluated. Is
   a lazy result written by returning `[~τ]`?
 
+### Unboxed types and struct
+
+Freddy's view (review of Dec 24): `Int` and `Double` should always be boxed
+as far as the types go, with `Int#` and `Double#` as the unboxed types.
+Unboxing `Int` itself would be representation polymorphism on the arrow,
+which he is less sure of. He would like a C-like `struct`.
+
+- [x] K1. `Int#` and `Double#`, in `GHC.Exts` of the runtime package
+      (README, "Unboxed Types"). An `Int#` is the value of an `Int` and a
+      `Double#` the value of a `Double`, held as they are, so `boxInt` and
+      `boxDouble` are nothing at run time and `unboxInt` and `unboxDouble`
+      are a force. A value of one is never a thunk: a name for one is bound
+      strictly (`!Int# -> Int#`, `x :: !Int#`, a bang pattern in a case or
+      a function) and a field of one is strict, or `LazyUnboxed` is
+      reported. Both have kind `Type` and may fill a type variable, since
+      they are held as words as everything is; so `[Int#]` is allowed,
+      unlike GHC, and a value there may be in a thunk, which the primitives
+      evaluate as they evaluate any argument. Names may end in `#`
+      (GHC's `MagicHash`, always on); `3#` and `2.5##` are literals, in
+      patterns too, checked as the `Int` or `Double` they are the value of.
+      The primitives are GHC's names, written over the ones `Int` and
+      `Double` already had; comparisons give a `Bool` (test `unboxed`,
+      `test/good/Unboxed.hs`, bad tests `LazyUnboxed*`)
+- [x] K2. A `Double` is a boxed `Double#`. Its instances in `Hazy.Helper`
+      take out the `Double#`s, work them out with the primitives of
+      `Double#` and box the result, so the floating-point primitives that
+      are done in place and kept out of blocks within a function
+      (`materialize`, Dec 5) are the primitives of `Double#`. This made no
+      block more: a loop of floating point takes the time it did, once two
+      things were put right that the strict arrows of the primitives
+      showed. What a function of several strict arguments is given is now
+      evaluated from the left, as written; it was from the right, which
+      put the force of an accumulator after what was added to it and hid
+      that the accumulator was strict. And a consumer that only gives what
+      it names on to another is that other, so a primitive's result that
+      is boxed goes straight where it is going. An `Int` stays a tagged
+      machine word, invisible to the types
+- [ ] K3. `struct`, held unboxed. Not done: it is a change to code
+      generation of its own. What it needs:
+  - Syntax: `struct Point = Point { x :: Double#, y :: Double# }`, one
+    constructor, each field an `Int#`, a `Double#` or another struct, with
+    no `!`: a field of a struct is always a value, held as one, so a `!`
+    would say nothing. `struct` can be a keyword only at the start of a
+    declaration, so that a program that names something `struct` still
+    works.
+  - Checking: a struct type is unboxed as `Int#` is, so a name for one is
+    bound strictly (`Semantic.Check.Unboxed` would look the type up), and
+    building one evaluates its fields.
+  - Layout: a block of a new kind (`STRUCT` in `runtime/native/src/heap.rs`
+    and `LLVM.FromAxCut`) whose words are the fields' bits: a `Double#` as
+    its 64 bits, an `Int#` as its tagged word. It holds no references, so
+    it is given back as a `FLOAT` block is, and the checked mode counts
+    nothing in it.
+  - Code: building, matching and selecting a struct's constructor would be
+    two primitives, `StructNew` (which borrows what it is given and copies
+    the bits in) and `StructField` (which gives a field as a `Double#` that
+    is not in a block, as `floatInline` gives one, or as a word), made by
+    `Sequent.FromCore` where it would make a `Constructor`, a `Case` or a
+    `Field`. That keeps the other passes as they are. `Sequent.FromCore`
+    has to know which constructors are structs and the kind of each field:
+    either from a table worked out of the declarations before it, or
+    carried in Core with each use, as levity is.
+  - The AxCut machine can hold a struct as a constructed value.
+  - Later: a struct given to a function or returned in registers, which is
+    representation on the arrow, K4.
+- [ ] K4. Representation polymorphism, once Freddy's picture of it is
+      complete. Until then a `Double#` given to another function goes in
+      a block, as a `Double` does.
+
 ### Other experiments
 
 - **Linearity in the type system.** Aith has linear types at the inline level

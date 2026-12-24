@@ -562,11 +562,29 @@ class Simplify source where
 -- given the value.
 apply :: Expression scope -> Semantic.Expression Normal Check scope -> Expression scope
 apply function = \case
-  Semantic.Evaluated {evaluated} ->
+  Semantic.Evaluated {evaluated} -> evaluating function (simplify evaluated)
+  argument -> Call {function, argument = simplify argument}
+
+-- |
+-- A function called with a value it is given evaluated. What the function
+-- was given evaluated before is evaluated before this, so that what a
+-- function of several such arguments is given is evaluated from the left,
+-- as it is written.
+evaluating :: Expression scope -> Expression scope -> Expression scope
+evaluating function argument = case function of
+  Join {statements = Statements.LetStrict {forced, body = Statements.Done {done}}} ->
     Join
       { statements =
           Statements.LetStrict
-            { forced = simplify evaluated,
+            { forced,
+              body = Statements.Done {done = evaluating done (shift argument)}
+            }
+      }
+  _ ->
+    Join
+      { statements =
+          Statements.LetStrict
+            { forced = argument,
               body =
                 Statements.Done
                   { done =
@@ -577,7 +595,6 @@ apply function = \case
                   }
             }
       }
-  argument -> Call {function, argument = simplify argument}
 
 instance (Functor arguments, Foldable arguments) => Simplify (Semantic.CallHead arguments) where
   simplify = \case

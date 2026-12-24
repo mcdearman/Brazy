@@ -385,6 +385,16 @@ unboxed =
     ("sinDouble#", floatUnary 6),
     ("cosDouble#", floatUnary 7),
     ("tanDouble#", floatUnary 8),
+    ("asinDouble#", floatUnary 9),
+    ("acosDouble#", floatUnary 10),
+    ("atanDouble#", floatUnary 11),
+    ("sinhDouble#", floatUnary 12),
+    ("coshDouble#", floatUnary 13),
+    ("tanhDouble#", floatUnary 14),
+    ("asinhDouble#", floatUnary 15),
+    ("acoshDouble#", floatUnary 16),
+    ("atanhDouble#", floatUnary 17),
+    ("signumDouble#", floatUnary 2),
     ("compareDouble#", wrap (outside "float_compare"))
   ]
   where

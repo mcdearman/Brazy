@@ -99,6 +99,13 @@ negateInt# :: !Int# -> Int#
 (+##), (-##), (*##), (/##), (**##) :: !Double# -> !Double# -> Double#
 negateDouble#, fabsDouble#, expDouble#, logDouble#, sqrtDouble# :: !Double# -> Double#
 sinDouble#, cosDouble#, tanDouble# :: !Double# -> Double#
+asinDouble#, acosDouble#, atanDouble# :: !Double# -> Double#
+sinhDouble#, coshDouble#, tanhDouble# :: !Double# -> Double#
+asinhDouble#, acoshDouble#, atanhDouble# :: !Double# -> Double#
+
+-- What sign a Double# has: -1.0, 1.0, or the number itself if it is a
+-- zero or not a number.
+signumDouble# :: !Double# -> Double#
 
 -- Which of two Double#s comes first: 0 if the first, 1 if neither, 2 if
 -- the second, and 3 if either is not a number.
