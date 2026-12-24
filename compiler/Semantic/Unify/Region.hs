@@ -26,12 +26,12 @@
 module Semantic.Unify.Region (regional, unifyRegion) where
 
 import Control.Monad.ST (ST)
-import Data.Foldable (foldlM)
+import Core.Tree.Type (TypeF (..))
 import Data.Map (Map)
 import qualified Data.Map as Map
+import Data.Maybe (isJust)
 import Data.STRef (STRef, modifySTRef, newSTRef, readSTRef, writeSTRef)
 import qualified Data.Set as Set
-import Core.Tree.Type (TypeF (..))
 import Semantic.Check.Context (Context)
 import qualified Semantic.Index.Local as Local (partialUnshift)
 import qualified Semantic.Index.Type2 as Type2
@@ -116,27 +116,21 @@ empty context position written mismatch regions = do
           -- What stands for itself here is eliminated: what is left has to
           -- be empty whatever it is.
           let here index = case Map.lookup index atoms of
-                Just (Atom typex) -> not <$> movable typex
-                _ -> pure True
-          problem <-
-            foldlM
-              (\problem index -> do
-                  local <- here index
-                  pure (if local then Boolean.eliminate index problem else problem))
-              problem
-              (Set.toList (Boolean.atoms problem))
-          region <- term table problem
+                Just (Atom typex) -> not (movable typex)
+                _ -> True
+              eliminated = foldl (flip Boolean.eliminate) problem (filter here (Set.toList (Boolean.atoms problem)))
+          region <- term table eliminated
           region <- unshift context position region
           empty (Shift0.unshift context) position written mismatch [region]
   where
     -- Whether an atom can be said in the scope further out.
-    movable :: Type s (scope' ':+ scopes) -> ST s Bool
+    movable :: Type s (scope' ':+ scopes) -> Bool
     movable = \case
-      Logical (Shift _) -> pure True
-      Logical (Box _) -> pure False
-      Variable index -> pure (maybe False (const True) (Local.partialUnshift Nothing index))
-      Constructor index -> pure (maybe False (const True) (Type2.partialUnshift Nothing index))
-      _ -> pure False
+      Logical (Shift _) -> True
+      Logical (Box _) -> False
+      Variable index -> isJust (Local.partialUnshift Nothing index)
+      Constructor index -> isJust (Type2.partialUnshift Nothing index)
+      _ -> False
     -- An unknown from further out, if an atom is one.
     outward :: Atom s scope -> ST s (Maybe (Outer s scope))
     outward = \case
