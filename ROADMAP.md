@@ -779,12 +779,15 @@ The order to take it in:
         beside what is known of types. That two types are the same is
         required without evidence, and means what saying so in the type
         made means (test `gadt-context`)
+  - [x] What a constructor requires is known in the patterns for what it
+        holds and in the patterns beside it that come after it, so a number
+        matched there can use it. The evidence a number is compared with is
+        in the scope of the whole pattern it is part of, where it may be
+        what a constructor before it holds; Core moves it with the pattern
+        as it takes the pattern apart (test `gadt-literal`)
   - [ ] What is not done. An instance is not derived for a type with a
         constructor that requires a class. A branch that cannot be reached
-        is taken without a word, where GHC warns. What a constructor
-        requires is known in the branch its pattern leads to, but not in the
-        patterns beside it inside the same pattern, so a number matched
-        there cannot use it. Types required to be the
+        is taken without a word, where GHC warns. Types required to be the
         same in the type of a function, a class or an instance are not
         read: that is its own feature, and needs a type with a `forall` to
         carry what is required to be the same

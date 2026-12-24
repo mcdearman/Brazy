@@ -21,7 +21,8 @@ import qualified Data.Vector.Strict as Strict (Vector)
 import Semantic.Tree.Info.Constructor (ConstructorInfo)
 import qualified Semantic.Index.Constructor as Constructor (Index (..))
 import Semantic.Index.Term (Bound (..))
-import Semantic.Scope (Environment)
+import Semantic.Scope (Environment ((:+)))
+import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check, Resolve, Stage)
@@ -64,30 +65,44 @@ instance Shift0.Functor (Pattern position stage) where
   map = Shift.mapDefault
 
 instance Shift.Functor (Pattern position stage) where
-  map category = \case
-    Wildcard {startPosition, typex, names, forced} ->
-      Wildcard
-        { startPosition,
-          typex = Shift.map category typex,
-          names,
-          forced
-        }
-    Match {startPosition, typex, names, instanciation, irrefutable, match} ->
-      Match
-        { startPosition,
-          typex = Shift.map category typex,
-          names,
-          instanciation = Shift.map category instanciation,
-          irrefutable,
-          match = Shift.map category match
-        }
-    Signature {names, patternx, startPosition, signature} ->
-      Signature
-        { names,
-          patternx = Shift.map category patternx,
-          startPosition,
-          signature = Shift.map category signature
-        }
+  map category = relocate category (Shift.Over category)
+
+-- |
+-- Move a pattern from one scope to another. What a literal is compared
+-- with is in the scope of the whole pattern it is part of, where what the
+-- constructors before it hold is named, and that is moved the second way:
+-- for a pattern that is moved as a whole, the same way under that scope,
+-- but for one that is taken out of the pattern it is part of, by where it
+-- was in it.
+relocate ::
+  Shift.Category scope scope' ->
+  Shift.Category (Scope.Pattern ':+ scope) (Scope.Pattern ':+ scope') ->
+  Pattern position stage scope ->
+  Pattern position stage scope'
+relocate category inside = \case
+  Wildcard {startPosition, typex, names, forced} ->
+    Wildcard
+      { startPosition,
+        typex = Shift.map category typex,
+        names,
+        forced
+      }
+  Match {startPosition, typex, names, instanciation, irrefutable, match} ->
+    Match
+      { startPosition,
+        typex = Shift.map category typex,
+        names,
+        instanciation = Shift.map category instanciation,
+        irrefutable,
+        match = relocateBindings category inside match
+      }
+  Signature {names, patternx, startPosition, signature} ->
+    Signature
+      { names,
+        patternx = relocate category inside patternx,
+        startPosition,
+        signature = Shift.map category signature
+      }
 
 data Bindings position stage scope
   = Constructor
@@ -104,15 +119,18 @@ data Bindings position stage scope
         failable :: !(Failable stage),
         constructorInfo :: !(Inferred ConstructorInfo stage scope)
       }
-  | Integer
+  | -- | A number, which what is matched is compared with. The evidence for
+    -- that is in the scope of the whole pattern this is part of, so that it
+    -- may be what a constructor before it holds.
+    Integer
       { integer :: !Integer,
-        evidence :: !(Inferred Simple.Evidence stage scope),
-        equal :: !(Inferred Simple.Evidence stage scope)
+        evidence :: !(Inferred Simple.Evidence stage (Scope.Pattern ':+ scope)),
+        equal :: !(Inferred Simple.Evidence stage (Scope.Pattern ':+ scope))
       }
   | Float
       { float :: !Rational,
-        evidence :: !(Inferred Simple.Evidence stage scope),
-        equal :: !(Inferred Simple.Evidence stage scope)
+        evidence :: !(Inferred Simple.Evidence stage (Scope.Pattern ':+ scope)),
+        equal :: !(Inferred Simple.Evidence stage (Scope.Pattern ':+ scope))
       }
   | Character
       { character :: !Char
@@ -129,45 +147,52 @@ instance Shift0.Functor (Bindings position stage) where
   map = Shift.mapDefault
 
 instance Shift.Functor (Bindings position stage) where
-  map category = \case
-    Constructor {constructorPosition, constructor, patterns, failable, constructorInfo} ->
-      Constructor
-        { constructorPosition,
-          constructor = Shift.map category constructor,
-          patterns = fmap (Shift.map category) patterns,
-          failable,
-          constructorInfo = Shift.map category constructorInfo
-        }
-    Record {constructorPosition, constructor, fields, failable, constructorInfo} ->
-      Record
-        { constructorPosition,
-          constructor = Shift.map category constructor,
-          fields = fmap (Shift.map category) fields,
-          failable,
-          constructorInfo = Shift.map category constructorInfo
-        }
-    Integer {integer, evidence, equal} ->
-      Integer
-        { integer,
-          evidence = Shift.map category evidence,
-          equal = Shift.map category equal
-        }
-    Float {float, evidence, equal} ->
-      Float
-        { float,
-          evidence = Shift.map category evidence,
-          equal = Shift.map category equal
-        }
-    Character {character} ->
-      Character {character}
-    String {string} ->
-      String
-        { string
-        }
-    List {items} ->
-      List
-        { items = fmap (Shift.map category) items
-        }
+  map category = relocateBindings category (Shift.Over category)
+
+relocateBindings ::
+  Shift.Category scope scope' ->
+  Shift.Category (Scope.Pattern ':+ scope) (Scope.Pattern ':+ scope') ->
+  Bindings position stage scope ->
+  Bindings position stage scope'
+relocateBindings category inside = \case
+  Constructor {constructorPosition, constructor, patterns, failable, constructorInfo} ->
+    Constructor
+      { constructorPosition,
+        constructor = Shift.map category constructor,
+        patterns = fmap (relocate category inside) patterns,
+        failable,
+        constructorInfo = Shift.map category constructorInfo
+      }
+  Record {constructorPosition, constructor, fields, failable, constructorInfo} ->
+    Record
+      { constructorPosition,
+        constructor = Shift.map category constructor,
+        fields = fmap (relocateField category inside) fields,
+        failable,
+        constructorInfo = Shift.map category constructorInfo
+      }
+  Integer {integer, evidence, equal} ->
+    Integer
+      { integer,
+        evidence = Shift.map inside evidence,
+        equal = Shift.map inside equal
+      }
+  Float {float, evidence, equal} ->
+    Float
+      { float,
+        evidence = Shift.map inside evidence,
+        equal = Shift.map inside equal
+      }
+  Character {character} ->
+    Character {character}
+  String {string} ->
+    String
+      { string
+      }
+  List {items} ->
+    List
+      { items = fmap (relocate category inside) items
+      }
 
 data Failable stage where
   Exhaustive :: Failable Resolve
@@ -190,8 +215,14 @@ instance Shift0.Functor (Field position stage) where
   map = Shift.mapDefault
 
 instance Shift.Functor (Field position stage) where
-  map category = \case
-    Field {index, field} -> Field {index, field = Shift.map category field}
+  map category = relocateField category (Shift.Over category)
+
+relocateField ::
+  Shift.Category scope scope' ->
+  Shift.Category (Scope.Pattern ':+ scope) (Scope.Pattern ':+ scope') ->
+  Field position stage scope ->
+  Field position stage scope'
+relocateField category inside Field {index, field} = Field {index, field = relocate category inside field}
 
 lazy :: Pattern position stage scope -> Pattern position stage scope
 lazy = \case
