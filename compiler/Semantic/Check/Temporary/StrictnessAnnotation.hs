@@ -8,11 +8,11 @@ module Semantic.Check.Temporary.StrictnessAnnotation where
 import Control.Monad.ST (ST)
 import qualified Core.Tree.Type as Core
 import Semantic.Check.Context (Context)
-import Semantic.Check.Temporary.Type (Type)
-import qualified Semantic.Check.Temporary.Type as Type
+import qualified Semantic.Check.Go.Type as Type
 import Semantic.Stage (Check, Resolve)
 import qualified Semantic.Tree.StrictnessAnnotation as Semantic
 import qualified Semantic.Tree.StrictnessAnnotation as Solved
+import Semantic.Tree.Type (Type)
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
 
@@ -20,7 +20,7 @@ data StrictnessAnnotation s scope
   = Lazy
   | Strict
   | Polymorphic
-      { levity :: !(Type s scope)
+      { levity :: !(Unify.Solve s (Type Position Check scope))
       }
 
 check :: Context s scope -> Semantic.StrictnessAnnotation Position Resolve scope -> ST s (StrictnessAnnotation s scope)
@@ -35,9 +35,9 @@ solve ::
   Context s scope ->
   StrictnessAnnotation s scope ->
   Unify.Solve s (Solved.StrictnessAnnotation Position Check scope)
-solve context = \case
+solve _ = \case
   Lazy -> pure Solved.Lazy
   Strict -> pure Solved.Strict
   Polymorphic {levity} -> do
-    levity <- Type.solve context levity
+    levity <- levity
     pure Solved.Polymorphic {levity}

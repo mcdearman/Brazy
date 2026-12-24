@@ -11,8 +11,8 @@ import qualified Core.Type.Substitute as Substitute.Type
 import qualified Data.Strict.Maybe as Strict
 import Error (Position)
 import Semantic.Check.Context (Context)
+import qualified Semantic.Check.Go.Type as Type
 import qualified Semantic.Check.Temporary.Scheme as Unsolved (augment)
-import qualified Semantic.Check.Temporary.Type as Type
 import qualified Semantic.Check.Temporary.TypePattern as Unsolved (TypePattern (..), solve)
 import Semantic.Stage (Check, Resolve)
 import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
@@ -28,7 +28,7 @@ check context position (annotation ::: SynonymBody {parameters, synonym}) = do
     Strict.Nothing -> pure Strict.Nothing
     Strict.Just annotation -> do
       kind' <- Type.check context (Core.typeWith universe) annotation
-      kind' <- Unify.runSolve $ Type.solve context kind'
+      kind' <- Unify.runSolve kind'
       kindx <- pure $ Substitute.Type.logical $ Core.Type.simplify kind'
       Unify.unify context position kind kindx
       pure $ Strict.Just kind'
@@ -49,6 +49,6 @@ check context position (annotation ::: SynonymBody {parameters, synonym}) = do
   context <- pure $ Unsolved.augment parameters context
   synonym <- Type.check context (Substitute.Type.shift target) synonym
   parameters <- Unify.runSolve $ traverse (Unsolved.solve outer) parameters
-  synonym <- Unify.runSolve $ Type.solve context synonym
+  synonym <- Unify.runSolve synonym
   kind <- Unify.runSolve $ Unify.solve outer position kind
   pure $ annotation ::: SynonymBody {kind = Solved kind, parameters, synonym}

@@ -1,0 +1,220 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
+-- |
+-- The definition of a data type, a type declared with @where@, or a class,
+-- checked against its kind into what solving it gives. Once solved, a type
+-- declared with @where@ is a data type like any other, some of whose
+-- constructors say what type they make.
+module Semantic.Check.Go.TypeDefinition where
+
+import Control.Monad.ST (ST)
+import Core.Tree.Type ((-#>))
+import qualified Core.Tree.Type as Core
+import Data.Foldable (toList)
+import Data.Traversable (for)
+import qualified Data.Vector.Strict as Strict.Vector
+import Semantic.Check.Context (Context)
+import qualified Semantic.Check.Go.Constraint as Constraint
+import qualified Semantic.Check.Go.Constraints as Constraints
+import qualified Semantic.Check.Go.Constructor as Constructor
+import qualified Semantic.Check.Go.Entry as Entry
+import qualified Semantic.Check.Go.Type as Type
+import qualified Semantic.Check.Temporary.Method as Method
+import qualified Semantic.Check.Temporary.Scheme as Scheme
+import Semantic.Check.Temporary.StrictnessAnnotation (StrictnessAnnotation (..))
+import qualified Semantic.Check.Temporary.StrictnessAnnotation as StrictnessAnnotation
+import qualified Semantic.Check.Temporary.TypePattern as Temporary
+import qualified Semantic.Check.Temporary.TypePattern as TypePattern
+import qualified Semantic.Index.Local as Local
+import Semantic.Scope (Environment (..))
+import qualified Semantic.Scope as Scope
+import Semantic.Shift (shift)
+import Semantic.Stage (Check, Resolve)
+import qualified Semantic.Tree.Constraint as Asking (Constraint (..))
+import qualified Semantic.Tree.Constraints as Semantic (Constraints (..))
+import qualified Semantic.Tree.Constructor as Made (Asked (..), Constructor (..), Shape (..))
+import qualified Semantic.Tree.Entry as Solved (Entry (..), Restricted (..))
+import qualified Semantic.Tree.GADTConstructor as Semantic (GADTConstructor (..))
+import qualified Semantic.Tree.Scheme as Semantic (Scheme (..))
+import qualified Semantic.Tree.Type as Semantic (Type (..))
+import Semantic.Tree.TypeDefinition (TypeDefinition (..))
+import Semantic.Tree.TypePattern (TypePattern (..))
+import qualified Semantic.Unify as Unify
+import Syntax.Position (Position)
+
+check ::
+  Context s scope ->
+  Unify.Type s scope ->
+  TypeDefinition Resolve scope ->
+  ST s (Unify.Solve s (TypeDefinition Check scope))
+check context kind = \case
+  ADT
+    { position,
+      brand,
+      constructors,
+      selectors,
+      parameters
+    } ->
+      do
+        parameters <- traverse fresh parameters
+        let kind' = foldr ((-#>) . TypePattern.typex) Core.typex parameters
+        Unify.unify context position kind' kind
+        inner <- pure $ Scheme.augment parameters context
+        constructors <- traverse (Constructor.check inner) constructors
+        pure $ do
+          parameters <- traverse (TypePattern.solve context) parameters
+          constructors <- sequence constructors
+          pure ADT {position, brand, parameters, constructors, selectors}
+  Class
+    { position,
+      methods,
+      constraints,
+      parameter
+    } -> do
+      parameter <- fresh parameter
+      let kind' = TypePattern.typex parameter -#> Core.constraint
+      Unify.unify context position kind' kind
+      inner <- pure $ Scheme.augment (Strict.Vector.singleton parameter) context
+      constraints <- traverse (Constraint.check inner) constraints
+      methods <- traverse (Method.check inner) methods
+      pure $ do
+        parameter <- TypePattern.solve context parameter
+        constraints <- sequence constraints
+        methods <- traverse (Method.solve inner) methods
+        pure Class {position, parameter, constraints, methods}
+  -- Once it is checked, a type declared with @where@ is a type like any
+  -- other, some of whose constructors say what type they make.
+  GADT {position, brand, parameters, gadtConstructors, selectors} -> do
+    parameters <- traverse fresh parameters
+    let kind' = foldr ((-#>) . TypePattern.typex) Core.typex parameters
+    Unify.unify context position kind' kind
+    constructors <- traverse (own context) gadtConstructors
+    pure $ do
+      parameters <- traverse (TypePattern.solve context) parameters
+      constructors <- sequence constructors
+      pure ADT {position, brand, parameters, constructors, selectors}
+  where
+    fresh TypePattern {name, position} = do
+      level <- Unify.fresh Core.universe
+      typex <- Unify.fresh (Core.typeWith level)
+      pure
+        Temporary.TypePattern
+          { name,
+            typex,
+            position
+          }
+
+-- |
+-- A constructor that is given with its whole type:
+--
+-- > C :: a -> !b -> T a (Maybe b)
+--
+-- The variables of the type are its own. What comes before the arrows is
+-- what it holds, strictly where that is marked, and what the type ends in
+-- is the type it makes a value of, which has to be the type being declared
+-- applied to arguments. Those arguments are what is new: they are of the
+-- constructor's choosing, where a constructor declared the other way always
+-- makes the type applied to its parameters.
+own ::
+  Context s scope ->
+  Semantic.GADTConstructor Resolve scope ->
+  ST s (Unify.Solve s (Made.Constructor Check (Scope.Local ':+ scope)))
+own context Semantic.GADTConstructor {position, name, syntax, typex} = do
+  let Semantic.Scheme {parameters, constraints, result = signature} = typex
+  variables <- for parameters $ \TypePattern {name, position} -> do
+    level <- Unify.fresh Core.universe
+    typex <- Unify.fresh (Core.typeWith level)
+    pure Temporary.TypePattern {name, typex, position}
+  let inner = Scheme.augment variables context
+      (held, made) = taken signature
+  -- What it requires is of two kinds. That something holds of a type is
+  -- required with evidence, which a value it makes holds. That two types
+  -- are the same needs none.
+  let (classes, equalities) = case constraints of
+        Semantic.Lazy -> (Semantic.Lazy, [])
+        Semantic.Strict -> (Semantic.Strict, [])
+        Semantic.Value {levity} -> (Semantic.Value {levity}, [])
+        Semantic.Constraints constraints ->
+          ( case [constraint | constraint@Asking.Constraint {} <- toList constraints] of
+              [] -> Semantic.Lazy
+              classes -> Semantic.Constraints (Strict.Vector.fromList classes),
+            [(left, right) | Asking.Equality {left, right} <- toList constraints]
+          )
+  required <- Constraints.check inner classes
+  equated <- for equalities $ \(left, right) -> do
+    level <- Unify.fresh Core.universe
+    kind <- Unify.fresh (Core.typeWith level)
+    left <- Type.check inner kind left
+    right <- Type.check inner kind right
+    pure $ do
+      left <- left
+      right <- right
+      pure (left, right)
+  entries <- for held $ \(strict, startPosition, typex) -> do
+    entry <- Type.check inner Core.typex typex
+    pure $ do
+      entry <- entry
+      strict <- StrictnessAnnotation.solve inner strict
+      pure Solved.Entry {startPosition, entry = Solved.Restricted (Entry.plainScheme startPosition entry), strict}
+  made <- Type.check inner Core.typex made
+  pure $ do
+    required <- required
+    equated <- sequence equated
+    entries <- sequence entries
+    made <- made
+    pure $
+      requiring
+        required
+        Made.Constructor
+          { position,
+            name,
+            syntax,
+            entries = Strict.Vector.fromList entries,
+            shape =
+              Made.Indexed
+                { variables = length variables,
+                  asked = Strict.Vector.empty,
+                  equated = Strict.Vector.fromList equated,
+                  arguments = Strict.Vector.fromList (applied made [])
+                }
+          }
+  where
+    -- What a constructor's type says it holds, and what is left.
+    taken = \case
+      Semantic.Function {startPosition, parameter, result} ->
+        let (held, made) = taken result
+         in ((Lazy, startPosition, parameter) : held, made)
+      Semantic.StrictFunction {startPosition, parameter, result} ->
+        let (held, made) = taken result
+         in ((Strict, startPosition, parameter) : held, made)
+      made -> ([], made)
+    -- What a type is applied to.
+    applied typex arguments = case typex of
+      Semantic.Call {function, argument} -> applied function (argument : arguments)
+      _ -> arguments
+
+-- |
+-- A constructor, with what it requires of its types said the way the rest
+-- of it is said: of types in its own variables.
+requiring ::
+  Semantic.Constraints Position Check scope ->
+  Made.Constructor Check (Scope.Local ':+ scope) ->
+  Made.Constructor Check (Scope.Local ':+ scope)
+requiring required constructor@Made.Constructor {shape} = case shape of
+  Made.Ordinary -> constructor
+  Made.Indexed {variables, equated, arguments} ->
+    constructor {Made.shape = Made.Indexed {variables, asked, equated, arguments}}
+  where
+    asked = case required of
+      Semantic.Lazy -> Strict.Vector.empty
+      Semantic.Strict -> Strict.Vector.empty
+      Semantic.Value {} -> Strict.Vector.empty
+      Semantic.Constraints constraints -> fmap ask constraints
+
+ask :: Asking.Constraint Position Check scope -> Made.Asked Check (Scope.Local ':+ scope)
+ask Asking.Constraint {startPosition, classx, head, arguments} =
+  Made.Asked
+    { classx = shift classx,
+      subject = foldl call Semantic.Variable {startPosition, variable = Local.Local head} arguments
+    }
+  where
+    call function argument = Semantic.Call {startPosition, function, argument}

@@ -60,14 +60,14 @@ import qualified Semantic.Check.Derive.Ix as Ix
 import qualified Semantic.Check.Derive.Read as Read
 import qualified Semantic.Check.Derive.Ord as Ord
 import qualified Semantic.Check.Derive.Show as Show
+import qualified Semantic.Check.Go.Constraints as Unsolved.Constraints (check)
 import Semantic.Check.Go.Definition4 (Solve (..))
 import qualified Semantic.Check.Go.Scheme as Scheme
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.Scheme as Core.Scheme
-import qualified Semantic.Check.Temporary.Constraints as Unsolved.Constraints (check, solve)
 import qualified Semantic.Check.Go.Definition as Definition
 import qualified Semantic.Check.Temporary.Scheme as Unsolved (augment)
-import qualified Semantic.Check.Temporary.Type as Unsolved.Type (check, solve)
+import qualified Semantic.Check.Go.Type as Unsolved.Type (check)
 import qualified Semantic.Check.Temporary.TypePattern as Unsolved (TypePattern (..), solve)
 import qualified Semantic.Index.Evidence as Evidence
 import qualified Semantic.Index.Evidence0 as Evidence0
@@ -330,12 +330,12 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
         equated <- for equalities $ \(index, typex) -> do
           let kind = Substitute.Type.shift (Unsolved.typex (parameters Strict.Vector.! index))
           typex <- Unsolved.Type.check context kind typex
-          pure (index, typex)
+          pure $ do
+            typex <- typex
+            pure (index, typex)
         parameters <- Unify.runSolve $ traverse (Unsolved.solve outer) parameters
-        prerequisites <- Unify.runSolve $ Unsolved.Constraints.solve context prerequisites
-        equated <- Unify.runSolve $ for equated $ \(index, typex) -> do
-          typex <- Unsolved.Type.solve context typex
-          pure (index, typex)
+        prerequisites <- Unify.runSolve prerequisites
+        equated <- Unify.runSolve $ sequence equated
         -- An instance from a deriving clause requires what it takes to
         -- have the class for everything the type holds, if that can be
         -- found.
