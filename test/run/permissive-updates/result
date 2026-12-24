@@ -1,0 +1,5 @@
+A {x = 1}
+B {y = 'c'}
+B {y = 'b'}
+[Circle {name = "c"},Square {name = "s", side = 3}]
+[Circle {name = "n"},Square {name = "n", side = 4}]
