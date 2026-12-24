@@ -32,7 +32,7 @@ import qualified Core.Tree.Statements as Statements (Statements (..))
 import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.TypeLambda (TypeLambda, TypeLambdaOver (..))
 import Data.Char (ord)
-import Data.Foldable (toList)
+import Data.Foldable (foldrM, toList)
 import Data.Ratio ((%))
 import Data.List (nub)
 import Data.Map (Map)
@@ -684,7 +684,7 @@ object context = \case
   Core.Join {statements = Statements.Done {done}} -> object context done
   Core.Join {statements = Statements.Let {declarations, letBody = Statements.Done {done}}}
     | Declarations.none declarations -> do
-        (context, _) <- generateDeclarations context declarations
+        (context, _, _) <- generateDeclarations context declarations
         object context done
   expression -> do
     result <- fresh context
@@ -790,8 +790,9 @@ evaluate context expression consumer = case expression of
   Core.Character {character} ->
     pure $ Cut (Literal $ Int $ fromIntegral $ ord character) consumer
   Core.Let {declarations, letBody} -> do
-    (context, bindings) <- generateDeclarations context declarations
+    (context, bindings, stricts) <- generateDeclarations context declarations
     body <- evaluate context letBody consumer
+    body <- forcing context stricts body
     pure $ letRec bindings body
   Core.Lambda {body} -> do
     function <- lambda context body
@@ -1007,8 +1008,9 @@ attemptOne context statements success failure = case statements of
       evaluate context check $
         Case [Alternative constructorIndex binders thenx] (Just failure)
   Statements.Let {declarations, letBody} -> do
-    (context, bindings) <- generateDeclarations context declarations
+    (context, bindings, stricts) <- generateDeclarations context declarations
     body <- attempt context letBody success failure
+    body <- forcing context stricts body
     pure $ letRec bindings body
   Statements.LetOne {declaration = named, body} -> do
     value <- case named of
@@ -1053,7 +1055,7 @@ declaration context TypeLambdaOver {constraints, result = expression} = do
 generateDeclarations ::
   Context s scope ->
   Declarations (Scope.Declaration ':+ scope) ->
-  ST s (Context s (Scope.Declaration ':+ scope), [(Text, Producer)])
+  ST s (Context s (Scope.Declaration ':+ scope), [(Text, Producer)], [Text])
 generateDeclarations context Declarations {terms, classInstances, dataInstances} = do
   -- A local definition is called what the program calls it, with a name of
   -- the compiler's after it to keep it apart from any other of that name.
@@ -1077,7 +1079,24 @@ generateDeclarations context Declarations {terms, classInstances, dataInstances}
             pure (names Map.! index, value)
   classBindings <- instanceBindings classVariables classInstances
   dataBindings <- instanceBindings dataVariables dataInstances
-  pure (context, termBindings ++ concat classBindings ++ concat dataBindings)
+  -- A definition whose scheme is strict is evaluated where the
+  -- declarations are entered, in the order they are written.
+  let stricts =
+        [ name
+        | (name, Declaration {definition = TypeLambdaOver {constraints = Value {levity}}}) <-
+            zip (toList variables) (toList terms),
+          Info.strict levity
+        ]
+  pure (context, termBindings ++ concat classBindings ++ concat dataBindings, stricts)
+
+-- |
+-- Evaluate each of these names, and then run the statement.
+forcing :: Context s scope -> [Text] -> Statement -> ST s Statement
+forcing context names body = foldrM force body names
+  where
+    force name body = do
+      ignored <- fresh context
+      pure $ Cut (Variable name) (Force (MuTilde (byValue ignored) body))
 
 -- |
 -- An instance: a constructed value of the evidence for its superclasses and

@@ -83,14 +83,15 @@ parseWith scheme parameters empty typex typex0 =
       let make parameters typex position = scheme position parameters Strict typex
           body =
             asum
-              [ betweenParens $ make <$> parameters <*> typex,
+              [ -- A tuple is in brackets as well, and is a type.
+                try $ betweenParens $ make <$> parameters <*> typex,
                 make empty <$> typex0
               ]
        in position <**> (bang *> body),
       let make parameters typex levity position = scheme position parameters Value {levity} typex
           body =
             asum
-              [ betweenParens $ make <$> parameters <*> typex,
+              [ try $ betweenParens $ make <$> parameters <*> typex,
                 make empty <$> typex0
               ]
        in position <**> (token "~!" *> (Type.parse3 <**> body))

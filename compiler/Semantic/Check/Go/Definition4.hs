@@ -24,7 +24,7 @@ import Data.Functor.Identity (Identity (..))
 import qualified Data.Vector as Vector
 import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
-import Error (cyclicalTypeChecking, strictDeclaration)
+import Error (cyclicalTypeChecking, strictValueForm)
 import qualified Graph.Topological as Topological
 import qualified Core.Builtin as Builtin
 import Core.Tree.TypeDeclaration (assumeData)
@@ -32,6 +32,7 @@ import Semantic.Check.Context (Context (..), groupTermBindings, postponed)
 import qualified Semantic.Check.Binding.Type as TypeBinding
 import qualified Semantic.Index.Table.Type as Table.Type
 import qualified Semantic.Check.Mask as Mask
+import qualified Semantic.Check.ValueForm as ValueForm
 import qualified Semantic.Check.Scheme as Solved.Scheme
 import qualified Semantic.Check.Go.Definition3 as Definition3
 import qualified Semantic.Check.Temporary.Scheme as Scheme
@@ -92,21 +93,30 @@ data Solve solve logical s scope = Solve
       Context s scope ->
       Position ->
       typef (Unify.Logical s scope) scope ->
-      ST s (typef logical scope)
+      ST s (typef logical scope),
+    -- | What is solved, where it is solved at once, as a module's
+    -- declarations are. A strict one has to be a value form.
+    solved :: Maybe (Run solve)
   }
+
+-- |
+-- How to get what is solved at once.
+newtype Run solve = Run (forall a. solve a -> a)
 
 delay :: Solve (Unify.Solve s) (Unify.Logical s scope) s scope
 delay =
   Solve
     { solve = pure,
-      logical = \_ _ -> pure
+      logical = \_ _ -> pure,
+      solved = Nothing
     }
 
 now :: Solve Identity Void s scope
 now =
   Solve
     { solve = fmap Identity . Unify.runSolve,
-      logical = \context position -> Unify.runSolve . Unify.solve context position
+      logical = \context position -> Unify.runSolve . Unify.solve context position,
+      solved = Just (Run runIdentity)
     }
 
 check ::
@@ -117,7 +127,7 @@ check ::
   (declarations (ST s) -> Context s scope) ->
   Definition4 Identity Void locality Identity Layout.Group Resolve scope ->
   Definition4 solve logical locality (Topological.Formula declarations s) Layout.Group Check scope
-check position Solve {solve, logical} reflection information = \case
+check position Solve {solve, logical, solved} reflection information = \case
   Annotated (Identity scheme) ::: body ->
     Annotated
       Topological.Formula
@@ -136,11 +146,11 @@ check position Solve {solve, logical} reflection information = \case
             case self of
               Annotated annotation ::: _ -> do
                 scheme <- annotation
-                case scheme of
-                  Scheme {constraints} -> case constraints of
-                    Constraints.Constraints {} -> pure ()
-                    Constraints.Lazy -> pure ()
-                    _ -> strictDeclaration position
+                let strict = case scheme of
+                      Scheme {constraints} -> case constraints of
+                        Constraints.Constraints {} -> False
+                        Constraints.Lazy -> False
+                        _ -> True
                 -- What a function of C is given and gives has to be what C
                 -- has, which is known from its type, and from the
                 -- definitions of the newtypes in it.
@@ -159,6 +169,12 @@ check position Solve {solve, logical} reflection information = \case
                 definition <- checkAnnotation context position scheme $ \context typex ->
                   Definition3.checkManual position context typex definition
                 definition <- solve definition
+                case solved of
+                  Just (Run run)
+                    | strict,
+                      not (ValueForm.definition (Simple.result (run definition))) ->
+                        strictValueForm position
+                  _ -> pure ()
                 pure $ Implicit.Check <$> definition
               _ -> error "bad self annotation"
         }

@@ -103,6 +103,7 @@ module Error
     derivingNonEnum,
     strictDeclaration,
     nestedStrictness,
+    strictValueForm,
     unsupportedFeatureRunST,
     unsupportedFeatureConstraintedTypeDefaulting,
     unsupportedFeatureStrictFunctions,
@@ -321,6 +322,7 @@ data Type
   | DerivingNonEnum
   | StrictDeclaration
   | NestedStrictness
+  | StrictValueForm
   deriving (Show, Eq, Enum, Bounded)
 
 types :: Map String Type
@@ -625,6 +627,11 @@ derivingNonEnum position = errorAt DerivingNonEnum position $ fromString "data t
 
 strictDeclaration :: Position -> a
 strictDeclaration position = errorAt StrictDeclaration position $ fromString "declarations cannot be strict"
+
+strictValueForm :: Position -> a
+strictValueForm position =
+  errorAt StrictValueForm position $
+    fromString "a strict definition at the top of a module must already be a value: a lambda, a function with arguments, a literal of a built-in type, or a constructor; without the ! it is lazy"
 
 nestedStrictness :: Position -> a
 nestedStrictness position =
