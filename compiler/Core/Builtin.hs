@@ -120,6 +120,12 @@ kind pure typex constructor = \case
     Type2.Lazy -> Type.Levity
     Type2.Strict -> Type.Levity
     Type2.Every -> Type.Type Type.Small
+    -- A region is a type: the state of an action is one, as it is in GHC.
+    Type2.RegionJoin -> Type.typex -#> Type.typex -#> Type.typex
+    Type2.RegionMeet -> Type.typex -#> Type.typex -#> Type.typex
+    Type2.RegionXor -> Type.typex -#> Type.typex -#> Type.typex
+    Type2.RegionNone -> Type.typex
+    Type2.RegionAll -> Type.typex
     where
       dataKind = Data.kind $ index id (error "bad index") real
       classKind = Class.kind $ index id (error "bad index") real

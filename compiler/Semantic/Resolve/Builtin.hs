@@ -54,7 +54,7 @@ import Semantic.Resolve.Binding.Term (Selector (Normal))
 import qualified Semantic.Resolve.Binding.Term as Term
 import qualified Semantic.Resolve.Binding.Type as Type
 import Semantic.Resolve.Bindings (Bindings (..), BindingsF (..))
-import Syntax.Lexer (constructorIdentifier, variableIdentifier)
+import Syntax.Lexer (constructorIdentifier, operatorType, variableIdentifier)
 import qualified Syntax.Position as Position
 import Syntax.Tree.Fixity (Associativity (..), Fixity (..))
 import Syntax.Variable (ConstructorIdentifier, Variable (..))
@@ -73,7 +73,15 @@ import Prelude hiding
   )
 
 builtinType :: [Char] -> Type3.Index scope -> (ConstructorIdentifier, Type.Binding scope)
-builtinType name index = (constructorIdentifier $ pack name, binding)
+builtinType name = builtinNamed (constructorIdentifier $ pack name) Fixity {associativity = Left, precedence = 9}
+
+-- |
+-- A builtin type operator, with its fixity.
+builtinOperator :: [Char] -> Fixity -> Type3.Index scope -> (ConstructorIdentifier, Type.Binding scope)
+builtinOperator name = builtinNamed (operatorType $ pack name)
+
+builtinNamed :: ConstructorIdentifier -> Fixity -> Type3.Index scope -> (ConstructorIdentifier, Type.Binding scope)
+builtinNamed name fixity index = (name, binding)
   where
     binding =
       Type.Header
@@ -85,7 +93,7 @@ builtinType name index = (constructorIdentifier $ pack name, binding)
           Type.Binding
             { index,
               methods = Map.empty,
-              fixity = Fixity {associativity = Left, precedence = 9}
+              fixity
             }
 
 builtin :: Bindings () scope
@@ -170,6 +178,9 @@ builtin =
                 builtinType "Lazy" $ Type3.Index Type2.Lazy,
                 builtinType "Strict" $ Type3.Index Type2.Strict,
                 builtinType "Every" $ Type3.Index Type2.Every,
+                -- As (||) and (&&) are.
+                builtinOperator "\\/" Fixity {associativity = Right, precedence = 2} $ Type3.Index Type2.RegionJoin,
+                builtinOperator "/\\" Fixity {associativity = Right, precedence = 3} $ Type3.Index Type2.RegionMeet,
                 builtinType "Levity" Type3.Levity
               ],
           stability = ()
