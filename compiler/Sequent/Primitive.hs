@@ -57,6 +57,12 @@ data Primitive
     -- values: the world outside a program, and what changes. Nothing is
     -- known of one of these but that it is done where it is written.
     Foreign !Text !Int
+  | -- | A struct made of the values it is given, its fields. Each is said
+    -- to be a @Double#@, held as its 64 bits, or an @Int#@, held as its
+    -- word. A struct holds nothing that is counted.
+    StructNew ![Bool]
+  | -- | A field of a struct: where it is, and whether it is a @Double#@.
+    StructField !Int !Bool
   | -- | A function of C, called as its type says.
     Call !Foreign.Call
   | -- | Where C calls a definition by a name, as a foreign export says,
@@ -196,6 +202,8 @@ arity = \case
   IntegerSignum -> 1
   IntegerQuot -> 2
   IntegerRem -> 2
+  StructNew fields -> length fields
+  StructField _ _ -> 1
   Foreign _ count -> count
   Call Foreign.Call {arguments} -> length arguments
   Export _ _ -> 0

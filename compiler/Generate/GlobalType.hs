@@ -12,7 +12,9 @@ import qualified Semantic.Scope as Scope
 
 data GlobalType = GlobalType
   { classInstances :: !(Map (Type2.Index Scope.Global) Global),
-    dataInstances :: !(Map (Type2.Index Scope.Global) Global)
+    dataInstances :: !(Map (Type2.Index Scope.Global) Global),
+    -- | Of a struct: whether each field is a @Double#@, or else an @Int#@.
+    struct :: !(Maybe [Bool])
   }
 
 indexClass :: GlobalType -> Type2.Index Scope.Global -> Global

@@ -93,6 +93,7 @@ module Error
     universeMustBeSmall,
     uncheckable,
     invalidNewtype,
+    invalidStruct,
     maskError,
     orphanInstance,
     improperBindingGroup,
@@ -314,6 +315,7 @@ data Type
   | MismatchedConstructorArguments
   | UniverseMustBeSmall
   | Uncheckable
+  | InvalidStruct
   | InvalidNewtype
   | Mismask
   | OrphanInstance
@@ -585,6 +587,11 @@ uncheckable position = errorAt Uncheckable position $ fromString "not typechecka
 mismatchedConstructorArguments :: Position -> a
 mismatchedConstructorArguments position =
   errorAt MismatchedConstructorArguments position $ fromString "mismatched number of constructor arguments"
+
+invalidStruct :: Position -> a
+invalidStruct position =
+  errorAt InvalidStruct position $
+    fromString "a struct has one constructor, written as data's is, and each of its fields is an Int# or a Double#"
 
 invalidNewtype :: Position -> a
 invalidNewtype position = errorAt InvalidNewtype position $ fromString "Invalid newtype definition"

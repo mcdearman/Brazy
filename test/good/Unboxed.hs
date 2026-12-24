@@ -22,3 +22,9 @@ pairs = [(boxInt (triangle 4#), boxDouble 1.5##)]
 
 origin :: !Int#
 origin = 0#
+
+-- A struct's fields are held unboxed, and need no !.
+struct Segment = Segment {start :: Double#, end :: Double#}
+
+span' :: Segment -> Double
+span' Segment {start, end} = boxDouble (end -## start)

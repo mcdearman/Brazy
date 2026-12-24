@@ -330,6 +330,24 @@ held as a word, as any value is, and there is no representation polymorphism
 to ask for. Such a value may be held in a thunk, as anything in a lazy place
 is, and is evaluated where it is used.
 
+A `struct` is a type of one constructor whose fields are `Int#`s and
+`Double#`s, held unboxed as the fields of a C struct are: a block of its own
+that holds the 64 bits of each `Double#` and the word of each `Int#`, and
+nothing that is counted. Its fields are always values, so they are written
+without `!`. It is written as data is, with a constructor or a record:
+
+```haskell
+struct Vec = Vec {vx :: Double#, vy :: Double#}
+
+plus :: Vec -> Vec -> Vec
+plus (Vec a b) (Vec c d) = Vec (a +## c) (b +## d)
+```
+
+A struct itself is a boxed type, as `Double` is: a reference to its block,
+which may be a thunk, fill a type variable and be bound lazily. `struct` is a
+keyword only before the name of a type in a declaration, so a program may
+still name something `struct`.
+
 ### Extended Local Declarations
 * Pragma: `ExtendedLocalDeclarations`
 * Toggleable: False

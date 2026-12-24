@@ -2247,34 +2247,35 @@ which he is less sure of. He would like a C-like `struct`.
       it names on to another is that other, so a primitive's result that
       is boxed goes straight where it is going. An `Int` stays a tagged
       machine word, invisible to the types
-- [ ] K3. `struct`, held unboxed. Not done: it is a change to code
-      generation of its own. What it needs:
-  - Syntax: `struct Point = Point { x :: Double#, y :: Double# }`, one
-    constructor, each field an `Int#`, a `Double#` or another struct, with
-    no `!`: a field of a struct is always a value, held as one, so a `!`
-    would say nothing. `struct` can be a keyword only at the start of a
-    declaration, so that a program that names something `struct` still
-    works.
-  - Checking: a struct type is unboxed as `Int#` is, so a name for one is
-    bound strictly (`Semantic.Check.Unboxed` would look the type up), and
-    building one evaluates its fields.
-  - Layout: a block of a new kind (`STRUCT` in `runtime/native/src/heap.rs`
-    and `LLVM.FromAxCut`) whose words are the fields' bits: a `Double#` as
-    its 64 bits, an `Int#` as its tagged word. It holds no references, so
-    it is given back as a `FLOAT` block is, and the checked mode counts
-    nothing in it.
-  - Code: building, matching and selecting a struct's constructor would be
-    two primitives, `StructNew` (which borrows what it is given and copies
-    the bits in) and `StructField` (which gives a field as a `Double#` that
-    is not in a block, as `floatInline` gives one, or as a word), made by
-    `Sequent.FromCore` where it would make a `Constructor`, a `Case` or a
-    `Field`. That keeps the other passes as they are. `Sequent.FromCore`
-    has to know which constructors are structs and the kind of each field:
-    either from a table worked out of the declarations before it, or
-    carried in Core with each use, as levity is.
-  - The AxCut machine can hold a struct as a constructed value.
-  - Later: a struct given to a function or returned in registers, which is
+- [x] K3. `struct`, held unboxed (README, "Unboxed Types"). `struct Vec =
+      Vec {vx :: Double#, vy :: Double#}` is data of one constructor whose
+      fields are `Int#`s and `Double#`s, made strict whether written so or
+      not, since a field of a struct is always a value; anything else is
+      `InvalidStruct`. It has the brand `Struct` from the parser to Core. A
+      struct is a block of a kind of its own, `STRUCT` (11), whose words
+      are the bits of each `Double#` and the word of each `Int#`, and which
+      holds no references, so the runtime gives it back without looking
+      inside and the checked mode counts nothing in it. `Sequent.FromCore`
+      knows a struct's layout from the declarations at the top of its
+      module (`Generate.Precontext.layout`) and makes one with the
+      primitive `StructNew`, where it would construct data, and reads a
+      field with `StructField`, where it would take data apart or select;
+      so no other pass changed. Natively a `Double#` is stored from and
+      read into a `double` of LLVM, so `plus (Vec a b) (Vec c d)` is four
+      loads, two `fadd`s and two stores into a new block. The AxCut machine
+      holds a struct as a constructed value (tests `struct`,
+      `test/good/StructName.hs`, bad tests `Struct*`). Not done:
+  - A struct is a reference to its block, which may be a thunk: the type
+    is not unboxed itself, as `Int#` is. A struct given in registers is
     representation on the arrow, K4.
+  - A struct of a local scope is held as data with strict fields is.
+  - A field of a struct is not another struct, and a struct is not taken
+    apart in place when it is matched right where it is made, as data is.
+  - Each field read borrows the struct, so a struct used more than once is
+    shared and given up around each read.
+  - `boxDouble . vy` is refused, as any composition with a function of a
+    strict arrow is: `!a -> b` is not `a -> b`. `\v -> boxDouble (vy v)` is
+    what works
 - [ ] K4. Representation polymorphism, once Freddy's picture of it is
       complete. Until then a `Double#` given to another function goes in
       a block, as a `Double` does.

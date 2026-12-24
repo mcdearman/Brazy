@@ -45,10 +45,11 @@ data Context s scope = Context
 start :: Precontext -> ST s (Context s Scope.Global)
 start Precontext {terms, types} = do
   unique <- newSTRef Mangle.unique
-  let globalType GlobalType {classInstances, dataInstances} =
+  let globalType GlobalType {classInstances, dataInstances, struct} =
         Type.Binding
           { classInstances = Global <$> classInstances,
-            dataInstances = Global <$> dataInstances
+            dataInstances = Global <$> dataInstances,
+            struct
           }
   pure
     Context
@@ -80,7 +81,9 @@ localBindings names instances Context {terms, evidence, types, unique} =
     go LocalType {classInstances, dataInstances} =
       Type.Binding
         { classInstances = Map.map Local classInstances,
-          dataInstances = Map.map Local dataInstances
+          dataInstances = Map.map Local dataInstances,
+          -- A struct of a local scope is held as data is.
+          struct = Nothing
         }
 
 singleBinding :: Text -> Context s scope -> Context s (Scope.SimpleDeclaration ':+ scope)

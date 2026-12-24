@@ -53,6 +53,16 @@ data Constructor position
   deriving (Show)
 
 -- |
+-- The constructor with each field that has nothing written made strict.
+strictly :: Constructor position -> Constructor position
+strictly = \case
+  Constructor {constructor, entries} -> Constructor {constructor, entries = Entry.strictly <$> entries}
+  Infix {left, constructor, right} -> Infix {left = Entry.strictly left, constructor, right = Entry.strictly right}
+  Record {constructor, fields} -> Record {constructor, fields = strictField <$> fields}
+  where
+    strictField Field.Field {names, entry} = Field.Field {names, entry = Entry.strictly entry}
+
+-- |
 -- What a constructor holds, in order.
 held :: Constructor position -> [Entry]
 held = \case

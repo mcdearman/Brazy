@@ -46,6 +46,7 @@ import qualified Syntax.Tree.Constraints as Constraints
 import Syntax.Tree.Constraints (Constraints)
 import Syntax.Tree.Data (Data)
 import qualified Syntax.Tree.Data as Data
+import qualified Syntax.Tree.Constructor as Constructor
 import Syntax.Tree.Fixity (Fixity)
 import Syntax.Tree.Import (Import)
 import qualified Syntax.Tree.Import as Import
@@ -375,6 +376,11 @@ parse =
         <*> Brand.parse
         <*> typeHead
         <*> Data.parse,
+      -- @struct@ is a keyword only here, before the name of a type, so that
+      -- a program may still name something @struct@.
+      structx
+        <$> try (structHead <$> position <* token "struct" <*> typeHead)
+        <*> Data.parse,
       kindAnnotation
         <$> try (token "type" *> (Strict.fromNonEmpty <$> sepBy1Comma Marked.parse) <* token "::")
         <*> Type.parse,
@@ -415,6 +421,12 @@ parse =
           parameters,
           typeDefinition
         }
+    -- A field of a struct is held as a value, so it is strict whether it
+    -- says so or not.
+    structHead startPosition head = datax startPosition Brand.Struct head
+    structx make dataDefinition = make $ case dataDefinition of
+      Data.ADT {constructors, derivingx} -> Data.ADT {constructors = Constructor.strictly <$> constructors, derivingx}
+      gadt -> gadt
     datax startPosition brand (typePosition, typeName, parameters) dataDefinition =
       Data
         { startPosition,
