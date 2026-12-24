@@ -290,6 +290,46 @@ newtype Result s a = Result ~!s a
 ```
 In a data type, `~` is what a field with nothing written already is.
 
+### Unboxed Types
+* Module: `GHC.Exts`
+* Toggleable: False
+
+`Int#` and `Double#` are the unboxed types. An `Int#` is the value of an
+`Int`, and a `Double#` the value of a `Double`, held as they are: always
+evaluated, never a thunk. `Int` and `Double` stay boxed as far as the types
+go: `boxInt` makes an `Int` of an `Int#`, which costs nothing, and `unboxInt`
+evaluates an `Int` to its `Int#`; `boxDouble` and `unboxDouble` do the same
+for `Double`.
+
+A number written with `#` after it, `3#`, is an `Int#`, and one with a point
+and `##` after it, `2.5##`, is a `Double#`, in a pattern too. As with GHC's
+`MagicHash`, a name may end in `#`s, and this is always on. The operators are
+GHC's: `+#`, `-#`, `*#`, `==#`, `<#` and so on, and `+##`, `*##`, `/##`,
+`<##` and so on, with functions such as `sqrtDouble#`, `int2Double#` and
+`double2Int#`. A comparison gives a `Bool`.
+
+Since a value of an unboxed type is always evaluated, a name for one is bound
+strictly. A function is given one with a strict arrow, `!Int# -> Int#`; a
+definition of one has a `!` in its type, `x :: !Int#`; a case binds one with
+a bang pattern, `case e of !x -> ...`; and a field of one is strict,
+`data Point = Point !Double# !Double#`. A lazy binding of one is refused:
+
+```haskell
+import GHC.Exts
+
+triangle :: !Int# -> Int#
+triangle 0# = 0#
+triangle n = n +# triangle (n -# 1#)
+
+bad :: Int# -> Int#  -- refused: x would be bound lazily
+bad x = x
+```
+
+Unlike GHC, an unboxed type may fill a type variable, as in `[Int#]`: it is
+held as a word, as any value is, and there is no representation polymorphism
+to ask for. Such a value may be held in a thunk, as anything in a lazy place
+is, and is evaluated where it is used.
+
 ### Extended Local Declarations
 * Pragma: `ExtendedLocalDeclarations`
 * Toggleable: False

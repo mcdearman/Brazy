@@ -122,13 +122,17 @@ data Bindings position stage scope
   | -- | A number, which what is matched is compared with. The evidence for
     -- that is in the scope of the whole pattern this is part of, so that it
     -- may be what a constructor before it holds.
+    -- An unboxed one, @1#@, is matched against an @Int#@, and compared as
+    -- the @Int@ it is.
     Integer
       { integer :: !Integer,
+        unboxed :: !Prelude.Bool,
         evidence :: !(Inferred Simple.Evidence stage (Scope.Pattern ':+ scope)),
         equal :: !(Inferred Simple.Evidence stage (Scope.Pattern ':+ scope))
       }
   | Float
       { float :: !Rational,
+        unboxed :: !Prelude.Bool,
         evidence :: !(Inferred Simple.Evidence stage (Scope.Pattern ':+ scope)),
         equal :: !(Inferred Simple.Evidence stage (Scope.Pattern ':+ scope))
       }
@@ -171,15 +175,17 @@ relocateBindings category inside = \case
         failable,
         constructorInfo = Shift.map category constructorInfo
       }
-  Integer {integer, evidence, equal} ->
+  Integer {integer, unboxed, evidence, equal} ->
     Integer
       { integer,
+        unboxed,
         evidence = Shift.map inside evidence,
         equal = Shift.map inside equal
       }
-  Float {float, evidence, equal} ->
+  Float {float, unboxed, evidence, equal} ->
     Float
       { float,
+        unboxed,
         evidence = Shift.map inside evidence,
         equal = Shift.map inside equal
       }
@@ -314,10 +320,10 @@ instance Anonymize Bindings where
           fields = within outer <$> fields,
           constructorInfo
         }
-    Integer {integer, evidence, equal} ->
-      Integer {integer, evidence, equal}
-    Float {float, evidence, equal} ->
-      Float {float, evidence, equal}
+    Integer {integer, unboxed, evidence, equal} ->
+      Integer {integer, unboxed, evidence, equal}
+    Float {float, unboxed, evidence, equal} ->
+      Float {float, unboxed, evidence, equal}
     Character {character} ->
       Character {character}
     String {string} ->

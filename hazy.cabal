@@ -235,6 +235,7 @@ executable hazy
     Semantic.Check.Temporary.UpdateInfo
     Semantic.Check.Binding.Term
     Semantic.Check.TypeAnnotation
+    Semantic.Check.Unboxed
     Semantic.Check.Binding.Type
     Semantic.Connect
     Semantic.FreeVariables

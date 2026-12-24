@@ -9,6 +9,8 @@ module Syntax.Parser
     integer,
     Rational,
     decimal,
+    unboxedInteger,
+    unboxedDecimal,
     Char,
     char,
     StringLiteral,
@@ -108,6 +110,20 @@ integer = satifyBind Strings.integer $ \case
 decimal :: Parser Rational
 decimal = satifyBind Strings.decimal $ \case
   Lex _ (Lexer.Float value) lexer _ -> Parse value lexer
+  _ -> Fail
+
+-- |
+-- A number at an unboxed type: @3#@, an @Int#@.
+unboxedInteger :: Parser Integer
+unboxedInteger = satifyBind Strings.integer $ \case
+  Lex _ (Lexer.UnboxedInteger value) lexer _ -> Parse value lexer
+  _ -> Fail
+
+-- |
+-- A number with a point at an unboxed type: @2.5##@, a @Double#@.
+unboxedDecimal :: Parser Rational
+unboxedDecimal = satifyBind Strings.decimal $ \case
+  Lex _ (Lexer.UnboxedFloat value) lexer _ -> Parse value lexer
   _ -> Fail
 
 char :: Parser Char

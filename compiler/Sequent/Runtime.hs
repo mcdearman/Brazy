@@ -198,9 +198,16 @@ force name value body = Cut (variable name) (Force (MuTilde (byValue value) body
 -- A curried function that evaluates its arguments and gives them to a
 -- primitive.
 wrap :: Primitive -> Producer
-wrap primitive = go 0
+wrap primitive = given primitive []
+
+-- |
+-- A curried function that evaluates its arguments and gives them to a
+-- primitive, after these literals: so @given (outside "float_binary")
+-- [Int 64, Int 0]@ adds two @Double@s.
+given :: Primitive -> [Literal] -> Producer
+given primitive literals = go 0
   where
-    count = Primitive.arity primitive
+    count = Primitive.arity primitive - length literals
     argument, value, result :: Int -> String
     argument index = "x" ++ show index
     value index = "v" ++ show index
@@ -213,7 +220,7 @@ wrap primitive = go 0
     call =
       foldr
         (\index -> force (argument index) (value index))
-        (Primitive primitive (variable . value <$> indexes) (covariable (result (count - 1))))
+        (Primitive primitive (map Literal literals ++ (variable . value <$> indexes)) (covariable (result (count - 1))))
         indexes
     indexes = [0 .. count - 1]
 
@@ -344,7 +351,47 @@ definitions =
             ("primThrow", throw),
             ("primCatch", catch)
           ]
+            ++ unboxed
     ]
+
+-- |
+-- The primitives of the unboxed types, @Int#@ and @Double#@. A value of one
+-- is the value of an @Int@ or a @Double@, so boxing one is nothing and
+-- unboxing is evaluating.
+unboxed :: [(String, Producer)]
+unboxed =
+  [ ("boxInt", identity),
+    ("unboxInt", identity),
+    ("boxDouble", identity),
+    ("unboxDouble", identity),
+    ("+#", wrap IntAdd),
+    ("-#", wrap IntMinus),
+    ("*#", wrap IntMultiply),
+    ("quotInt#", wrap IntQuot),
+    ("remInt#", wrap IntRem),
+    ("negateInt#", wrap IntNegate),
+    ("==#", wrap IntEqual),
+    ("<=#", wrap IntLessThenEqual),
+    ("+##", floatBinary 0),
+    ("-##", floatBinary 1),
+    ("*##", floatBinary 2),
+    ("/##", floatBinary 3),
+    ("**##", floatBinary 4),
+    ("negateDouble#", floatUnary 0),
+    ("fabsDouble#", floatUnary 1),
+    ("expDouble#", floatUnary 3),
+    ("logDouble#", floatUnary 4),
+    ("sqrtDouble#", floatUnary 5),
+    ("sinDouble#", floatUnary 6),
+    ("cosDouble#", floatUnary 7),
+    ("tanDouble#", floatUnary 8),
+    ("compareDouble#", wrap (outside "float_compare"))
+  ]
+  where
+    -- The operators and functions of floating point are known by number,
+    -- as "Hazy.Helper" has them, and a Double# has 64 bits.
+    floatBinary operation = given (outside "float_binary") [Int 64, Int operation]
+    floatUnary operation = given (outside "float_unary") [Int 64, Int operation]
 
 -- |
 -- An action is a function of no arguments. Running it gives its result,

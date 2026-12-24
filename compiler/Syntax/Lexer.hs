@@ -100,6 +100,11 @@ data Lexeme
   | !Qualifiers :=: !ConstructorSymbol
   | Integer !Integer
   | Float !Rational
+  | -- | A number written with a @#@ after it, @3#@: an @Int#@.
+    UnboxedInteger !Integer
+  | -- | A number written with a point and @##@ after it, @2.5##@: a
+    -- @Double#@.
+    UnboxedFloat !Rational
   | Char !Char
   | String !StringLiteral
   | OpenParen
@@ -247,6 +252,8 @@ instance Format Lexeme where
     qualifiers :=: name -> format qualifiers <> format name
     Integer value -> fromString (show value)
     Float value -> fromString (show value)
+    UnboxedInteger value -> fromString (show value) <> fromString "#"
+    UnboxedFloat value -> fromString (show value) <> fromString "##"
     Char value ->
       mconcat
         [ Builder.singleton '\'',
@@ -605,6 +612,15 @@ legalChar letter =
       letter == '\''
     ]
 
+-- |
+-- The name an identifier starts with: its letters, and any @#@s straight
+-- after them, as GHC's @MagicHash@ has it, so that @Int#@ and @x#@ are
+-- names. This is always on: @a#b@ is never the operator @#@.
+named :: Text -> Text
+named stream = letters <> Text.takeWhile (== '#') (Text.drop (Text.length letters) stream)
+  where
+    letters = Text.takeWhile legalChar stream
+
 varid :: Parser Stream VariableIdentifier
 varid = satifyBind Strings.variableIdentifier pop
   where
@@ -620,7 +636,7 @@ varid = satifyBind Strings.variableIdentifier pop
                 }
         where
           value = VariableIdentifier' name
-          name = Text.takeWhile legalChar stream
+          name = named stream
       _ -> Fail
 
 conid :: Parser Stream ConstructorIdentifier
@@ -637,7 +653,7 @@ conid = satifyBind Strings.constructorIdentifier pop
                 }
         where
           value = ConstructorIdentifier' name
-          name = Text.takeWhile legalChar stream
+          name = named stream
       _ -> Fail
 
 varsym :: Parser Stream VariableSymbol
@@ -701,8 +717,20 @@ identifier = ($ []) <$> identifier
         property = optional (try (char '.' *> identifier))
 
 number :: Parser Stream Lexeme
-number = try nondecimal <|> read <$> number <**> postfix
+number = (try nondecimal <|> read <$> number <**> postfix) <**> hashes
   where
+    -- A number at an unboxed type: @3#@ is an @Int#@ and @2.5##@ a
+    -- @Double#@.
+    hashes = asum [try floating, try integral, pure id]
+      where
+        floating = unboxedFloat <$ string (pack "##")
+        integral = unboxedInteger <$ char '#'
+        unboxedFloat = \case
+          Float value -> UnboxedFloat value
+          lexeme -> lexeme
+        unboxedInteger = \case
+          Integer value -> UnboxedInteger value
+          lexeme -> lexeme
     number :: Parser Stream String
     number = Applicative.some digit
     nondecimal = parse <$> char '0' <*> asum nonbinary

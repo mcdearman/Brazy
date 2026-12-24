@@ -36,6 +36,7 @@ Data/Vector.hs
 Data/Word.hs
 Debug/Trace.hs
 Foreign/Ptr.hs
+GHC/Exts.hs
 Hazy/Helper.hs
 Hazy.hs
 Numeric.hs

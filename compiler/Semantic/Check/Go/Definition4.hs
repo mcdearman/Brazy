@@ -15,6 +15,7 @@ import Data.Foldable (toList)
 import Data.STRef (modifySTRef, newSTRef, readSTRef, writeSTRef)
 import qualified Core.Foreign as Foreign
 import qualified Core.Tree.Constraints as Simple.Constraints (simplify)
+import Core.Tree.Forall (ForallOver (..))
 import qualified Core.Tree.Forall as Forall (simplify)
 import qualified Core.Tree.Type as Core
 import qualified Core.Tree.Type as Simple (simplify)
@@ -24,7 +25,7 @@ import Data.Functor.Identity (Identity (..))
 import qualified Data.Vector as Vector
 import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
-import Error (cyclicalTypeChecking, strictValueForm)
+import Error (cyclicalTypeChecking, lazyUnboxed, strictValueForm)
 import qualified Graph.Topological as Topological
 import qualified Core.Builtin as Builtin
 import Core.Tree.TypeDeclaration (assumeData)
@@ -33,6 +34,7 @@ import qualified Semantic.Check.Binding.Type as TypeBinding
 import qualified Semantic.Index.Table.Type as Table.Type
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.ValueForm as ValueForm
+import qualified Semantic.Check.Unboxed as Unboxed
 import qualified Semantic.Check.Scheme as Solved.Scheme
 import qualified Semantic.Check.Go.Definition3 as Definition3
 import qualified Semantic.Check.Temporary.Scheme as Scheme
@@ -231,7 +233,14 @@ check position Solve {solve, logical, solved} reflection information = \case
                           Just set -> Set <$> sequence set
                           Nothing -> error "a definition that was put off was never checked"
                   pure $ types Unify.::: solved
-            set <- solve set
+            -- A definition here is lazy, so none may be of an unboxed
+            -- type, which is always evaluated: one is made strict by
+            -- giving it a type with a !.
+            let unboxed = do
+                  ForallOver {result = Types solved} <- Unify.solve context position types
+                  set <- set
+                  pure $ if any Unboxed.unboxed solved then lazyUnboxed position else set
+            set <- solve unboxed
             types <- logical context position types
             pure $ Solved types :::: (Implicit.Check <$> set)
         }
