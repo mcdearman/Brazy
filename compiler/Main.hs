@@ -684,7 +684,7 @@ main'' args = case getOpt order options args of
                 ", `",
                 takeWhile (/= '%') (unpack local),
                 "` refers to itself and uses variables of where it is defined. ",
-                "So that nothing holds itself, it is worked out again each time it refers to itself. ",
+                "So that nothing holds itself, it refers to a copy of itself, which is worked out again when it is first wanted. ",
                 "Defined at the top of the module it would be worked out once."
               ]
         -- Run clang as the last thing the compiler does. Where a process

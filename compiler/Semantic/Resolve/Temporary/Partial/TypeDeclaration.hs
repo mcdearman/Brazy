@@ -11,10 +11,7 @@ import Data.Foldable (toList)
 import Data.List (find)
 import qualified Data.Strict.Maybe as Strict
 import qualified Data.Vector.Strict as Strict.Vector
-import Error
-  ( duplicateConstructorEntries,
-    mismatchSelectorTypes,
-  )
+import Error (duplicateConstructorEntries)
 import Order (orderList', orderNonEmpty', orderWith')
 import Semantic.Resolve.Context (Context (..), augmentLocalTypes)
 import qualified Semantic.Resolve.Go.Constraint as Constraint
@@ -43,10 +40,12 @@ import qualified Semantic.Tree.Selector as Selector
 import qualified Semantic.Tree.StrictnessAnnotation as StrictnessAnnotation
 import Semantic.Tree.Type (Type)
 import Syntax.Position (Position)
-import Syntax.Tree.Brand (Brand (Boxed))
+import Syntax.Tree.Brand (Brand (Boxed, Newtype))
 import qualified Syntax.Tree.ClassDeclarations as Syntax (ClassDeclarations (..))
+import qualified Syntax.Tree.Constructor as Syntax.Constructor (held)
 import qualified Syntax.Tree.Data as Syntax (Data (..))
 import qualified Syntax.Tree.Declaration as Syntax (Declaration (..))
+import qualified Syntax.Tree.Entry as Syntax.Entry (boxing)
 import Syntax.Tree.Marked (Marked (..))
 import Syntax.Variable (ConstructorIdentifier)
 
@@ -104,13 +103,24 @@ resolve context entry = case entry of
                   context' = augmentLocalTypes parameters context
            in [(name, item)]
   Syntax.Data
-    { brand,
+    { brand = written,
       startPosition,
       typeName = name,
       parameters,
       dataDefinition
     }
-      | parameters <- TypePattern.resolve <$> parameters ->
+      | parameters <- TypePattern.resolve <$> parameters,
+        -- A newtype's field is held as it is. One written to be held in a
+        -- thunk, or with a levity of its own, makes the newtype a type of
+        -- its own around what it holds: a data type of one constructor
+        -- with one field.
+        brand <- case (written, dataDefinition) of
+          (Newtype, Syntax.ADT {constructors})
+            | [constructor] <- toList constructors,
+              [entry] <- Syntax.Constructor.held constructor,
+              Syntax.Entry.boxing entry ->
+                Boxed
+          _ -> written ->
           let item = case dataDefinition of
                 Syntax.ADT {constructors = constructorsx} ->
                   ADT
@@ -158,13 +168,18 @@ resolve context entry = case entry of
                               stricts = fmap (strictness . snd) <$> fields
                               typex = Entry.anonymize $ field
                               types = fmap (Entry.anonymize . snd) <$> fields
-                              sane
-                                | all (== typex) [typex | Strict.Just typex <- toList types] = ()
-                                | otherwise = mismatchSelectorTypes position
+                              -- Constructors may hold a field of one name at
+                              -- different types. It is built and matched by
+                              -- that name as each constructor holds it, and
+                              -- it is taken out or updated by the name alone
+                              -- only where its types can be made the same,
+                              -- which is found where that is done.
+                              alike = all (== typex) [typex | Strict.Just typex <- toList types]
                               uniform
                                 | Boxed <- brand =
                                     all (== Strict.Just index) indexes
                                       && all (== Strict.Just strict) stricts
+                                      && alike
                                 | otherwise = False
                           let item =
                                 Complete.Selector
@@ -177,11 +192,11 @@ resolve context entry = case entry of
                                           first,
                                           index,
                                           uniform =
-                                            if seq sane uniform
+                                            if uniform
                                               then
                                                 Selector.Uniform {}
                                               else
-                                                Selector.Disjoint {indexes}
+                                                Selector.Disjoint {indexes, alike}
                                         }
                                   }
                           pure (name, item)
@@ -201,7 +216,8 @@ resolve context entry = case entry of
                     -- A name that constructors hold something under selects
                     -- it from each of them. Nothing is checked here of the
                     -- types of what is selected: each constructor says its
-                    -- own, in variables of its own.
+                    -- own, in variables of its own, and the field is taken
+                    -- as the first constructor that has it holds it.
                     selectors = orderWith' const $ foldMap entries (zip [0 ..] $ toList gadtConstructors)
                       where
                         entries (first, constructor) = do
@@ -230,7 +246,7 @@ resolve context entry = case entry of
                                           uniform =
                                             if uniform
                                               then Selector.Uniform {}
-                                              else Selector.Disjoint {indexes = fmap fst <$> places}
+                                              else Selector.Disjoint {indexes = fmap fst <$> places, alike = True}
                                         }
                                   }
                           pure (name, item)

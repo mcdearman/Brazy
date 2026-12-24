@@ -32,10 +32,19 @@
 -- It goes as a function of those variables that works the value out, and
 -- each place it refers to itself becomes a new thunk that calls the
 -- function again. So nothing refers back to itself, but the value is worked
--- out afresh each time it looks at itself: it is no longer shared with
--- itself. This is @fix f = f (fix f)@ where the program had
+-- out afresh where it looks at itself: it is no longer shared with itself.
+-- This is @fix f = f (fix f)@ where the program had
 -- @fix f = let x = f x in x@. Each one is told of, so that it can be warned
 -- about.
+--
+-- Where it refers to itself inside a function or a thunk that it holds,
+-- such as a method of a local instance that uses the instance, that
+-- function may be called many times. So there the new thunk is made once,
+-- with the value, and every call shares it: the value refers to a copy of
+-- itself, which is worked out the first time it is wanted, and that copy to
+-- a copy of its own, made only if it is wanted in turn. A local instance is
+-- then built once each time the function it is in is called, and once more
+-- for each depth at which its methods use it.
 module Sequent.Hoist (hoist, Unshared (..)) where
 
 import Control.Monad.ST (ST, runST)
@@ -149,12 +158,31 @@ hoist' Global.Global {path, name} producer = do
                    in ((name', lifted) : out', kept)
                 Just (Again name' _) ->
                   let result = local <> Text.pack "%to"
+                      -- Inside the functions and thunks the value holds,
+                      -- each of the values it refers to is one new thunk,
+                      -- made with the value, and not one each time they
+                      -- are called.
+                      shared =
+                        Map.fromList
+                          [ (other, Shared (other <> Text.pack "%self"))
+                          | other <- Set.toList again
+                          ]
+                      inner = rename renamed $ case value of
+                        Thunk covariable body -> Thunk covariable (inside shared body)
+                        other -> inside shared other
+                      selves = [other | other <- Set.toList again, Set.member (other <> Text.pack "%self") (free inner)]
                       -- The function works out what the thunk would have.
-                      lifted = Function parameters result $ case rename renamed value of
+                      worked = case inner of
                         Thunk inner evaluate -> Cut (Mu inner evaluate) (Covariable result)
                         other -> Cut other (Force (Covariable result))
+                      self other body =
+                        let again = other <> Text.pack "%again"
+                         in Cut
+                              (Thunk again (Cut (Global (global other)) (Apply (map Variable given) (Covariable again))))
+                              (MuTilde Binder {name = other <> Text.pack "%self", strategy = ByNeed} body)
+                      lifted = Function parameters result (foldr self worked selves)
                    in ((name', lifted) : out', (local, rename renamed (Variable local)) : kept)
-                Nothing -> (out', (local, rename outside value) : kept)
+                _ -> (out', (local, rename outside value) : kept)
           modifySTRef' out (Map.union (Map.fromList out'))
           modifySTRef' unshared ([Unshared Global.Global {path, name = prefix} local | local <- Set.toList again] ++)
           pure $ case kept of
@@ -245,6 +273,8 @@ data Moved
   | -- | A value that is worked out again, by a definition at the top that
     -- is given some variables.
     Again Global.Global [Text]
+  | -- | A value that is worked out again, once, by a thunk of this name.
+    Shared Text
 
 isAgain :: Moved -> Bool
 isAgain = \case
@@ -274,6 +304,7 @@ instance Rename Producer where
       Just (Again global given) ->
         let result = local <> Text.pack "%again"
          in Thunk result (Cut (Global global) (Apply (map Variable given) (Covariable result)))
+      Just (Shared name) -> Variable name
       Nothing -> Variable local
     Global global -> Global global
     Literal literal -> Literal literal
@@ -311,5 +342,46 @@ instance Rename Statement where
     Primitive primitive arguments result -> Primitive primitive (rename renamed arguments) (rename renamed result)
     LetRec bindings body ->
       LetRec [(local, rename renamed value) | (local, value) <- bindings] (rename renamed body)
+    Abort -> Abort
+    Halt -> Halt
+
+-- |
+-- Put what some variables have become in their place, only inside the
+-- functions and thunks that something holds: what is outside them is worked
+-- out where it is, and what is inside them may be worked out many times.
+class Inside a where
+  inside :: Map Text Moved -> a -> a
+
+instance (Inside a) => Inside [a] where
+  inside renamed = map (inside renamed)
+
+instance (Inside a) => Inside (Maybe a) where
+  inside renamed = fmap (inside renamed)
+
+instance Inside Producer where
+  inside renamed = \case
+    Constructor tag fields -> Constructor tag (inside renamed fields)
+    Mu covariable body -> Mu covariable (inside renamed body)
+    Function parameters covariable body -> Function parameters covariable (rename renamed body)
+    Thunk covariable body -> Thunk covariable (rename renamed body)
+    other -> other
+
+instance Inside Consumer where
+  inside renamed = \case
+    Covariable local -> Covariable local
+    MuTilde binder body -> MuTilde binder (inside renamed body)
+    Case alternatives otherwise -> Case (inside renamed alternatives) (inside renamed otherwise)
+    Apply arguments result -> Apply (inside renamed arguments) (inside renamed result)
+    Force result -> Force (inside renamed result)
+
+instance Inside Alternative where
+  inside renamed (Alternative tag binders body) = Alternative tag binders (inside renamed body)
+
+instance Inside Statement where
+  inside renamed = \case
+    Cut left right -> Cut (inside renamed left) (inside renamed right)
+    Primitive primitive arguments result -> Primitive primitive (inside renamed arguments) (inside renamed result)
+    LetRec bindings body ->
+      LetRec [(local, inside renamed value) | (local, value) <- bindings] (inside renamed body)
     Abort -> Abort
     Halt -> Halt

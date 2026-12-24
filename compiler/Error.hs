@@ -517,9 +517,14 @@ illegalConstraint :: Position -> a
 illegalConstraint position =
   errorAt IllegalConstraint position $ fromString "illegal constraint"
 
-mismatchSelectorTypes :: Position -> a
-mismatchSelectorTypes position =
-  errorAt MismatchedSelectorTypes position $ fromString "mismatched selector types"
+-- |
+-- A field that its constructors hold at types that cannot be made the same,
+-- used where it would have to be one type: as a selector, or in a record
+-- update. The second position is where the field is declared.
+mismatchSelectorTypes :: Position -> Position -> a
+mismatchSelectorTypes position declared =
+  errorAlso MismatchedSelectorTypes position [declared] $
+    fromString "mismatched selector types: the constructors hold this field at types that cannot be made the same, so it can only be built and matched, not selected or updated"
 
 badRunSTCall :: Position -> b
 badRunSTCall position =

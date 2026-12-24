@@ -25,6 +25,16 @@ resolve context = \case
     | strictness entry -> nestedStrictness startPosition
   Syntax.Polymorphic {startPosition, entry}
     | strictness entry -> nestedStrictness startPosition
+  Syntax.Thunked {startPosition, entry}
+    | strictness entry -> nestedStrictness startPosition
+  -- What is held in a thunk is held lazily. For a newtype that has already
+  -- made it a type of its own around what it holds.
+  Syntax.Thunked {startPosition, entry} ->
+    Entry
+      { startPosition,
+        entry = Scheme.resolve context entry,
+        strict = Lazy
+      }
   Syntax.Lazy {startPosition, entry} ->
     Entry
       { startPosition,
