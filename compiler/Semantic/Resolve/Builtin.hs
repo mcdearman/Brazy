@@ -165,6 +165,8 @@ builtin =
                 builtinType "Int" $ Type3.Index Type2.Int,
                 builtinType "Float" $ Type3.Index Type2.Float,
                 builtinType "Double" $ Type3.Index Type2.Double,
+                builtinType "Int#" $ Type3.Index Type2.UnboxedInt,
+                builtinType "Double#" $ Type3.Index Type2.UnboxedDouble,
                 builtinType "Lazy" $ Type3.Index Type2.Lazy,
                 builtinType "Strict" $ Type3.Index Type2.Strict,
                 builtinType "Every" $ Type3.Index Type2.Every,

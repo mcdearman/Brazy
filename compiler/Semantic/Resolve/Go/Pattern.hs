@@ -202,27 +202,31 @@ resolve context = \case
                         Strict.Just redirect <- selections Strict.Vector.! selector =
                           Field {index = redirect, field}
                       | otherwise = mismatchSelectors position
-          Syntax.Integer {integer} ->
+          Syntax.Integer {integer, unboxed} ->
             Integer
               { integer,
+                unboxed,
                 evidence = Inferred,
                 equal = Inferred
               }
-          Syntax.Float {float} ->
+          Syntax.Float {float, unboxed} ->
             Float
               { float,
+                unboxed,
                 evidence = Inferred,
                 equal = Inferred
               }
           Syntax.NegativeInteger {integer} ->
             Integer
               { integer = -integer,
+                unboxed = Prelude.False,
                 evidence = Inferred,
                 equal = Inferred
               }
           Syntax.NegativeFloat {float} ->
             Float
               { float = -float,
+                unboxed = Prelude.False,
                 evidence = Inferred,
                 equal = Inferred
               }

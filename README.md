@@ -324,6 +324,64 @@ function such as `pair` cannot be put in a list or given to `map`, and
 `pair $ id` is refused: only a constructor that holds something with a scheme
 may be given it through `$`, as before.
 
+### Unboxed Types
+* Module: `GHC.Exts`
+* Toggleable: False
+
+`Int#` and `Double#` are the unboxed types. An `Int#` is the value of an
+`Int`, and a `Double#` the value of a `Double`, held as they are: always
+evaluated, never a thunk. `Int` and `Double` stay boxed as far as the types
+go: `boxInt` makes an `Int` of an `Int#`, which costs nothing, and `unboxInt`
+evaluates an `Int` to its `Int#`; `boxDouble` and `unboxDouble` do the same
+for `Double`.
+
+A number written with `#` after it, `3#`, is an `Int#`, and one with a point
+and `##` after it, `2.5##`, is a `Double#`, in a pattern too. As with GHC's
+`MagicHash`, a name may end in `#`s, and this is always on. The operators are
+GHC's: `+#`, `-#`, `*#`, `==#`, `<#` and so on, and `+##`, `*##`, `/##`,
+`<##` and so on, with functions such as `sqrtDouble#`, `int2Double#` and
+`double2Int#`. A comparison gives a `Bool`.
+
+Since a value of an unboxed type is always evaluated, a name for one is bound
+strictly. A function is given one with a strict arrow, `!Int# -> Int#`; a
+definition of one has a `!` in its type, `x :: !Int#`; a case binds one with
+a bang pattern, `case e of !x -> ...`; and a field of one is strict,
+`data Point = Point !Double# !Double#`. A lazy binding of one is refused:
+
+```haskell
+import GHC.Exts
+
+triangle :: !Int# -> Int#
+triangle 0# = 0#
+triangle n = n +# triangle (n -# 1#)
+
+bad :: Int# -> Int#  -- refused: x would be bound lazily
+bad x = x
+```
+
+Unlike GHC, an unboxed type may fill a type variable, as in `[Int#]`: it is
+held as a word, as any value is, and there is no representation polymorphism
+to ask for. Such a value may be held in a thunk, as anything in a lazy place
+is, and is evaluated where it is used.
+
+A `struct` is a type of one constructor whose fields are `Int#`s and
+`Double#`s, held unboxed as the fields of a C struct are: a block of its own
+that holds the 64 bits of each `Double#` and the word of each `Int#`, and
+nothing that is counted. Its fields are always values, so they are written
+without `!`. It is written as data is, with a constructor or a record:
+
+```haskell
+struct Vec = Vec {vx :: Double#, vy :: Double#}
+
+plus :: Vec -> Vec -> Vec
+plus (Vec a b) (Vec c d) = Vec (a +## c) (b +## d)
+```
+
+A struct itself is a boxed type, as `Double` is: a reference to its block,
+which may be a thunk, fill a type variable and be bound lazily. `struct` is a
+keyword only before the name of a type in a declaration, so a program may
+still name something `struct`.
+
 ### Extended Local Declarations
 * Pragma: `ExtendedLocalDeclarations`
 * Toggleable: False

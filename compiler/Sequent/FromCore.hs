@@ -69,7 +69,7 @@ import Semantic.Index.Type2 (Index (Index, Tuple))
 import qualified Semantic.Index.Type2 as Type2 (Index (..))
 import Semantic.Scope (Environment ((:+)))
 import qualified Semantic.Scope as Scope
-import Sequent.Primitive (Primitive (Export, Field))
+import Sequent.Primitive (Primitive (Export, Field, StructField, StructNew))
 import Sequent.Borrow (Lending, lending)
 import Sequent.Hoist (Unshared (..), hoist)
 import Sequent.Accumulate (accumulate)
@@ -524,6 +524,26 @@ generateEvidences context list continue = case list of
     generateEvidences context tail $ \tail -> continue (head : tail)
 
 -- |
+-- How a struct is laid out, if a type is one: whether each field is a
+-- @Double#@, or else an @Int#@. A struct is made with 'StructNew' and its
+-- fields are read with 'StructField', where data would be constructed and
+-- taken apart: it is held unboxed, as the fields of a C struct are.
+structOf :: Context s scope -> Type2.Index scope -> Maybe [Bool]
+structOf context = \case
+  Index index | Type.Binding {struct} <- context !=. index -> struct
+  _ -> Nothing
+
+-- |
+-- Take a struct apart: name each field, and then run the statement. The
+-- struct is evaluated first.
+structFields :: Context s scope -> [Bool] -> [Text] -> Statement -> ST s Consumer
+structFields context doubles names body = do
+  struct <- fresh context
+  let read (index, double, name) rest =
+        Primitive (StructField index double) [Variable struct] (MuTilde (byValue name) rest)
+  pure $ MuTilde (byValue struct) (foldr read body (zip3 [0 ..] doubles names))
+
+-- |
 -- What the evidence a name stands for is, and whether it is known to hold a
 -- value: an instance, or evidence that was passed in.
 instanceOf :: Context s scope -> Evidence.Index scope -> (Producer, Bool)
@@ -749,6 +769,14 @@ evaluate context expression consumer = case expression of
       body <- implicit context False (Variable name) instanciation consumer
       pure $ Primitive (Field (methodIndex + constraintCount)) [dictionary] (MuTilde (byNeed name) body)
   Core.Selector
+    { selector = Selector.Index {typeIndex, selectorIndex},
+      argument
+    }
+      | Just doubles <- structOf context typeIndex -> do
+          name <- fresh context
+          evaluate context argument $
+            MuTilde (byValue name) (Primitive (StructField selectorIndex (doubles !! selectorIndex)) [Variable name] consumer)
+  Core.Selector
     { selector = Selector.Index {selectorIndex},
       argument,
       instanciation
@@ -767,7 +795,7 @@ evaluate context expression consumer = case expression of
       evaluate context argument $
         MuTilde (byValue name) (Primitive (Field selectorIndex) [Variable name] field)
   Core.Constructor
-    { constructor = Constructor.Index {constructorIndex},
+    { constructor = Constructor.Index {typeIndex, constructorIndex},
       arguments
     } -> do
       let go [] continue = continue []
@@ -784,8 +812,9 @@ evaluate context expression consumer = case expression of
             Constraints {} -> do
               function <- declaration context definition
               go rest (continue . (function :))
-      go (toList arguments) $ \fields ->
-        pure $ Cut (Constructor constructorIndex fields) consumer
+      go (toList arguments) $ \fields -> pure $ case structOf context typeIndex of
+        Just doubles -> Primitive (StructNew doubles) fields consumer
+        Nothing -> Cut (Constructor constructorIndex fields) consumer
   Core.Integer {integer} -> pure $ Cut (Literal $ Integer integer) consumer
   Core.Character {character} ->
     pure $ Cut (Literal $ Int $ fromIntegral $ ord character) consumer
@@ -962,12 +991,14 @@ peel context = \case
       | (Variable name, _) <- variable (Context.evidenceBindings Vector.empty context) index ->
           peel (singleBinding name context) body
   Statements.Bind
-    { constructor = Constructor.Index {constructorIndex},
+    { constructor = Constructor.Index {typeIndex, constructorIndex},
       levities,
       check = Core.Variable {variable = index, instanciation = _ ::<> Instanciation.Mono {}},
       thenx
     }
-      | (Variable name, strict) <- variable context index ->
+      -- A struct is not gone through by its constructor.
+      | Nothing <- structOf context typeIndex,
+        (Variable name, strict) <- variable context index ->
           Just (Head name strict constructorIndex (Info.strict <$> toList levities) context thenx)
   _ -> Nothing
 
@@ -987,6 +1018,24 @@ joined context statement continue = case statement of
 attemptOne :: Context s scope -> Statements scope -> Consumer -> Statement -> ST s Statement
 attemptOne context statements success failure = case statements of
   Statements.Done {done} -> evaluate context done success
+  Statements.Bind
+    { constructor = Constructor.Index {typeIndex},
+      levities,
+      check,
+      thenx
+    }
+      -- A struct has one constructor, so it always matches. Its fields are
+      -- values.
+      | Just doubles <- structOf context typeIndex -> do
+          names <- replicateM (length levities) (fresh context)
+          thenx <-
+            attempt
+              (Context.patternBindings (Strict.Vector.fromList names) (True <$ names) context)
+              thenx
+              success
+              failure
+          taken <- structFields context doubles names thenx
+          evaluate context check taken
   Statements.Bind
     { constructor = Constructor.Index {constructorIndex},
       levities,

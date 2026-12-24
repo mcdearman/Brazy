@@ -54,6 +54,13 @@ data Entry
   deriving (Show)
 
 -- |
+-- The entry made strict if nothing is written to say how it is held.
+strictly :: Entry -> Entry
+strictly = \case
+  Lazy {startPosition, entry} -> Strict {startPosition, entry}
+  entry -> entry
+
+-- |
 -- Whether an entry says how it is held, other than as a value held as it
 -- is: in a thunk, or with a levity of its own, written outside its brackets
 -- or inside them.

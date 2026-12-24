@@ -93,6 +93,7 @@ module Error
     universeMustBeSmall,
     uncheckable,
     invalidNewtype,
+    invalidStruct,
     maskError,
     orphanInstance,
     improperBindingGroup,
@@ -104,6 +105,8 @@ module Error
     strictDeclaration,
     nestedStrictness,
     strictValueForm,
+    lazyUnboxed,
+    lazyUnboxedField,
     unsupportedFeatureRunST,
     unsupportedFeatureConstraintedTypeDefaulting,
     unsupportedFeatureStrictFunctions,
@@ -312,6 +315,7 @@ data Type
   | MismatchedConstructorArguments
   | UniverseMustBeSmall
   | Uncheckable
+  | InvalidStruct
   | InvalidNewtype
   | Mismask
   | OrphanInstance
@@ -323,6 +327,7 @@ data Type
   | StrictDeclaration
   | NestedStrictness
   | StrictValueForm
+  | LazyUnboxed
   deriving (Show, Eq, Enum, Bounded)
 
 types :: Map String Type
@@ -583,6 +588,11 @@ mismatchedConstructorArguments :: Position -> a
 mismatchedConstructorArguments position =
   errorAt MismatchedConstructorArguments position $ fromString "mismatched number of constructor arguments"
 
+invalidStruct :: Position -> a
+invalidStruct position =
+  errorAt InvalidStruct position $
+    fromString "a struct has one constructor, written as data's is, and each of its fields is an Int# or a Double#"
+
 invalidNewtype :: Position -> a
 invalidNewtype position = errorAt InvalidNewtype position $ fromString "Invalid newtype definition"
 
@@ -632,6 +642,16 @@ strictValueForm :: Position -> a
 strictValueForm position =
   errorAt StrictValueForm position $
     fromString "a strict definition at the top of a module must already be a value: a lambda, a function with arguments, a literal of a built-in type, or a constructor; without the ! it is lazy"
+
+lazyUnboxed :: Position -> a
+lazyUnboxed position =
+  errorAt LazyUnboxed position $
+    fromString "a value of an unboxed type, such as Int# or Double#, is always evaluated, so it cannot be bound lazily: bind it strictly, with ! before its type, as in !Int# -> Int# or x :: !Int#, or, where a function or a case binds it, with a bang pattern, !x"
+
+lazyUnboxedField :: Position -> a
+lazyUnboxedField position =
+  errorAt LazyUnboxed position $
+    fromString "a field of an unboxed type, such as Int# or Double#, holds a value, so it cannot be lazy: write ! before its type"
 
 nestedStrictness :: Position -> a
 nestedStrictness position =

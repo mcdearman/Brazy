@@ -2210,6 +2210,76 @@ Points to raise with Freddy when the work starts:
 - A function's result is a term type `τ`, so results are always evaluated. Is
   a lazy result written by returning `[~τ]`?
 
+### Unboxed types and struct
+
+Freddy's view (review of Dec 24): `Int` and `Double` should always be boxed
+as far as the types go, with `Int#` and `Double#` as the unboxed types.
+Unboxing `Int` itself would be representation polymorphism on the arrow,
+which he is less sure of. He would like a C-like `struct`.
+
+- [x] K1. `Int#` and `Double#`, in `GHC.Exts` of the runtime package
+      (README, "Unboxed Types"). An `Int#` is the value of an `Int` and a
+      `Double#` the value of a `Double`, held as they are, so `boxInt` and
+      `boxDouble` are nothing at run time and `unboxInt` and `unboxDouble`
+      are a force. A value of one is never a thunk: a name for one is bound
+      strictly (`!Int# -> Int#`, `x :: !Int#`, a bang pattern in a case or
+      a function) and a field of one is strict, or `LazyUnboxed` is
+      reported. Both have kind `Type` and may fill a type variable, since
+      they are held as words as everything is; so `[Int#]` is allowed,
+      unlike GHC, and a value there may be in a thunk, which the primitives
+      evaluate as they evaluate any argument. Names may end in `#`
+      (GHC's `MagicHash`, always on); `3#` and `2.5##` are literals, in
+      patterns too, checked as the `Int` or `Double` they are the value of.
+      The primitives are GHC's names, written over the ones `Int` and
+      `Double` already had; comparisons give a `Bool` (test `unboxed`,
+      `test/good/Unboxed.hs`, bad tests `LazyUnboxed*`)
+- [x] K2. A `Double` is a boxed `Double#`. Its instances in `Hazy.Helper`
+      take out the `Double#`s, work them out with the primitives of
+      `Double#` and box the result, so the floating-point primitives that
+      are done in place and kept out of blocks within a function
+      (`materialize`, Dec 5) are the primitives of `Double#`. This made no
+      block more: a loop of floating point takes the time it did, once two
+      things were put right that the strict arrows of the primitives
+      showed. What a function of several strict arguments is given is now
+      evaluated from the left, as written; it was from the right, which
+      put the force of an accumulator after what was added to it and hid
+      that the accumulator was strict. And a consumer that only gives what
+      it names on to another is that other, so a primitive's result that
+      is boxed goes straight where it is going. An `Int` stays a tagged
+      machine word, invisible to the types
+- [x] K3. `struct`, held unboxed (README, "Unboxed Types"). `struct Vec =
+      Vec {vx :: Double#, vy :: Double#}` is data of one constructor whose
+      fields are `Int#`s and `Double#`s, made strict whether written so or
+      not, since a field of a struct is always a value; anything else is
+      `InvalidStruct`. It has the brand `Struct` from the parser to Core. A
+      struct is a block of a kind of its own, `STRUCT` (11), whose words
+      are the bits of each `Double#` and the word of each `Int#`, and which
+      holds no references, so the runtime gives it back without looking
+      inside and the checked mode counts nothing in it. `Sequent.FromCore`
+      knows a struct's layout from the declarations at the top of its
+      module (`Generate.Precontext.layout`) and makes one with the
+      primitive `StructNew`, where it would construct data, and reads a
+      field with `StructField`, where it would take data apart or select;
+      so no other pass changed. Natively a `Double#` is stored from and
+      read into a `double` of LLVM, so `plus (Vec a b) (Vec c d)` is four
+      loads, two `fadd`s and two stores into a new block. The AxCut machine
+      holds a struct as a constructed value (tests `struct`,
+      `test/good/StructName.hs`, bad tests `Struct*`). Not done:
+  - A struct is a reference to its block, which may be a thunk: the type
+    is not unboxed itself, as `Int#` is. A struct given in registers is
+    representation on the arrow, K4.
+  - A struct of a local scope is held as data with strict fields is.
+  - A field of a struct is not another struct, and a struct is not taken
+    apart in place when it is matched right where it is made, as data is.
+  - Each field read borrows the struct, so a struct used more than once is
+    shared and given up around each read.
+  - `boxDouble . vy` is refused, as any composition with a function of a
+    strict arrow is: `!a -> b` is not `a -> b`. `\v -> boxDouble (vy v)` is
+    what works
+- [ ] K4. Representation polymorphism, once Freddy's picture of it is
+      complete. Until then a `Double#` given to another function goes in
+      a block, as a `Double` does.
+
 ### Other experiments
 
 - **Linearity in the type system.** Aith has linear types at the inline level

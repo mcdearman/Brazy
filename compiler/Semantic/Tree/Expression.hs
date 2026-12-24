@@ -46,14 +46,20 @@ data Expression layout stage scope
   = CallHead
       { callHead :: !(CallHead Strict.Vector layout stage scope)
       }
-  | Integer
+  | -- | A number. An unboxed one, @1#@, is an @Int#@, and its evidence is
+    -- of the @Int@ it is.
+    Integer
       { startPosition :: !Position,
         integer :: !Integer,
+        unboxed :: !Prelude.Bool,
         evidence :: !(Inferred Simple.Evidence stage scope)
       }
-  | Float
+  | -- | A number with a point. An unboxed one, @1.0##@, is a @Double#@,
+    -- and its evidence is of the @Double@ it is.
+    Float
       { startPosition :: !Position,
         float :: !Rational,
+        unboxed :: !Prelude.Bool,
         evidence :: !(Inferred Simple.Evidence stage scope)
       }
   | Character
@@ -180,16 +186,18 @@ instance Shift0.Functor (Expression layout stage) where
 instance Shift.Functor (Expression layout stage) where
   map category = \case
     CallHead {callHead} -> CallHead {callHead = Shift.map category callHead}
-    Integer {startPosition, integer, evidence} ->
+    Integer {startPosition, integer, unboxed, evidence} ->
       Integer
         { startPosition,
           integer,
+          unboxed,
           evidence = Shift.map category evidence
         }
-    Float {startPosition, float, evidence} ->
+    Float {startPosition, float, unboxed, evidence} ->
       Float
         { startPosition,
           float,
+          unboxed,
           evidence = Shift.map category evidence
         }
     Character {startPosition, character} -> Character {startPosition, character}
@@ -358,16 +366,18 @@ instance FreeTermVariables Expression where
 instance Connect Expression where
   connect = \case
     CallHead {callHead} -> CallHead {callHead = connect callHead}
-    Integer {startPosition, integer} ->
+    Integer {startPosition, integer, unboxed} ->
       Integer
         { startPosition,
           integer,
+          unboxed,
           evidence = Inferred
         }
-    Float {startPosition, float} ->
+    Float {startPosition, float, unboxed} ->
       Float
         { startPosition,
           float,
+          unboxed,
           evidence = Inferred
         }
     Character {startPosition, character} ->
@@ -488,8 +498,8 @@ instance Connect Expression where
         }
   seperate = \case
     CallHead {callHead} -> CallHead {callHead = seperate callHead}
-    Integer {startPosition, integer, evidence} -> Integer {startPosition, integer, evidence}
-    Float {startPosition, float, evidence} -> Float {startPosition, float, evidence}
+    Integer {startPosition, integer, unboxed, evidence} -> Integer {startPosition, integer, unboxed, evidence}
+    Float {startPosition, float, unboxed, evidence} -> Float {startPosition, float, unboxed, evidence}
     Character {startPosition, character} -> Character {startPosition, character}
     String {startPosition, string} -> String {startPosition, string}
     Tuple {startPosition, elements} ->

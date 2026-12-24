@@ -9,6 +9,15 @@ import Core.Tree.Declarations (Declarations (..))
 import qualified Core.Tree.Declaration as Term (Declaration (..))
 import qualified Core.Tree.Module as Core (Module (..))
 import qualified Core.Tree.TypeDeclaration as Type (TypeDeclaration (..))
+import qualified Core.Tree.Constructor as Constructor (ConstructorF (..))
+import qualified Core.Tree.Data as Data (Data (..), DefinitionF (..))
+import qualified Core.Tree.Entry as Entry (EntryF (..))
+import Core.Tree.Forall (ForallOver (..))
+import qualified Core.Tree.Type as Core (TypeF (..))
+import Core.Tree.TypeDefinition (TypeDefinition)
+import qualified Core.Tree.TypeDefinition as TypeDefinition (TypeDefinition (..))
+import Data.Foldable (toList)
+import qualified Syntax.Tree.Brand as Brand
 import qualified Data.Map as Map
 import Data.Text (Text)
 import Data.Vector (Vector)
@@ -51,9 +60,10 @@ precontext modules =
         } = Vector.zipWith3 generate types classInstances dataInstances
         where
           global name = Global {path, name}
-          generate Type.TypeDeclaration {name} classInstances dataInstances =
+          generate Type.TypeDeclaration {name, definition} classInstances dataInstances =
             GlobalType
-              { classInstances =
+              { struct = layout definition,
+                classInstances =
                   let go key _ = global $ single Mangle.Class key
                    in Map.mapWithKey go classInstances,
                 dataInstances =
@@ -71,3 +81,24 @@ precontext modules =
                       declarations = Declarations {types}
                     } = modules Vector.! global
                   Type.TypeDeclaration {name = targetName} = types Vector.! local
+
+-- |
+-- How a struct is laid out: whether each field is a @Double#@, held as its
+-- bits, or else an @Int#@, held as its word.
+layout :: TypeDefinition scope -> Maybe [Bool]
+layout = \case
+  TypeDefinition.Data
+    Data.Data
+      { definition =
+          Data.Definition
+            { brand = Brand.Struct,
+              constructors
+            }
+      }
+      | [Constructor.Constructor {entries}] <- toList constructors ->
+          Just [double entry | Entry.Entry {entry} <- toList entries]
+  _ -> Nothing
+  where
+    double ForallOver {result} = case result of
+      Core.Constructor Type2.UnboxedDouble -> True
+      _ -> False

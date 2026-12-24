@@ -30,6 +30,10 @@ data Index scope
   | Ratio
   | Float
   | Double
+  | -- | @Int#@: an @Int@ that is always evaluated.
+    UnboxedInt
+  | -- | @Double#@: a @Double@ that is always evaluated.
+    UnboxedDouble
   | Int8
   | Int16
   | Int32
@@ -93,6 +97,8 @@ split = \case
   Ratio -> Builtin Ratio
   Float -> Builtin Float
   Double -> Builtin Double
+  UnboxedInt -> Builtin UnboxedInt
+  UnboxedDouble -> Builtin UnboxedDouble
   Int8 -> Builtin Int8
   Int16 -> Builtin Int16
   Int32 -> Builtin Int32

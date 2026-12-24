@@ -136,6 +136,8 @@ label context = \case
     Type2.Ratio -> builtin "Ratio"
     Type2.Float -> builtin "Float"
     Type2.Double -> builtin "Double"
+    Type2.UnboxedInt -> builtin "Int#"
+    Type2.UnboxedDouble -> builtin "Double#"
     Type2.Num -> builtin "Num"
     Type2.Enum -> builtin "Enum"
     Type2.Bounded -> builtin "Bounded"

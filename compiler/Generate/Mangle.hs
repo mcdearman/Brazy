@@ -102,6 +102,8 @@ mangleInstance run brand name target = Text.Lazy.toStrict $ Builder.toLazyText b
       Type2.Ratio -> fromString "Hazy.Ratio"
       Type2.Float -> fromString "Hazy.Float"
       Type2.Double -> fromString "Hazy.Double"
+      Type2.UnboxedInt -> fromString "Hazy.Int#"
+      Type2.UnboxedDouble -> fromString "Hazy.Double#"
       Type2.Num -> fromString "Hazy.Num"
       Type2.Enum -> fromString "Hazy.Enum"
       Type2.Bounded -> fromString "Hazy.Bounded"

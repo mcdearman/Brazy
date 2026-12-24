@@ -93,6 +93,8 @@ kind pure typex constructor = \case
     Type2.Int -> Type.typex
     Type2.Float -> Type.typex
     Type2.Double -> Type.typex
+    Type2.UnboxedInt -> Type.typex
+    Type2.UnboxedDouble -> Type.typex
     Type2.Num -> classKind
     Type2.Enum -> classKind
     Type2.Bounded -> classKind

@@ -18,7 +18,7 @@ import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono, levity
 import qualified Core.Tree.Forall as Forall (simplify)
 import Semantic.Check.Scheme (instanciate)
 import qualified Semantic.Check.TypeAnnotation as Annotation
-import qualified Core.Tree.Type as Core (char, list, typex)
+import qualified Core.Tree.Type as Core (TypeF (Constructor), char, constructor, list, typex)
 import Core.Tree.TypeDeclaration (assumeClass, assumeData)
 import qualified Core.Tree.Type as Type (lazy, strict)
 import qualified Core.Type.Substitute as Type.Substitute
@@ -32,6 +32,7 @@ import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict.Vector
 import Error
   ( derivingRequired,
+    lazyUnboxed,
     mismatchedConstructorArguments,
     refiningBinding,
     unsupportedFeaturePolymorphicComponents,
@@ -43,6 +44,7 @@ import qualified Semantic.Check.Instanciate.Data as DataInstance
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
 import qualified Semantic.Check.Instanciate.Entry as EntryInstance (taken)
 import qualified Semantic.Check.Simple.Data as Simple.Data
+import qualified Semantic.Check.Unboxed as Unboxed
 import Semantic.Check.Mask (Erasure (Known))
 import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
@@ -137,11 +139,13 @@ data Bindings s scope
     -- whole pattern, where what the constructors before it hold is named.
     Integer
       { integer :: !Integer,
+        unboxed :: !Prelude.Bool,
         evidence :: !(Unify.Evidence s (Scope.Pattern ':+ scope)),
         equal :: !(Unify.Evidence s (Scope.Pattern ':+ scope))
       }
   | Float
       { float :: !Rational,
+        unboxed :: !Prelude.Bool,
         evidence :: !(Unify.Evidence s (Scope.Pattern ':+ scope)),
         equal :: !(Unify.Evidence s (Scope.Pattern ':+ scope))
       }
@@ -659,17 +663,40 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
       Semantic.String {string} -> do
         Unify.unify context startPosition typex (Core.list Core.char)
         pure $ String {string}
-      Semantic.Integer {integer} -> do
+      Semantic.Integer {integer, unboxed} -> do
         let whole = inside place context
-        evidence <- Unify.constrain whole startPosition Type2.Num (Type.Substitute.shift typex)
-        equal <- Unify.constrain whole startPosition Type2.Eq (Type.Substitute.shift typex)
-        pure Integer {integer, evidence, equal}
-      Semantic.Float {float} -> do
+        -- An unboxed number, @1#@, is matched against an @Int#@ and
+        -- compared as the @Int@ it is.
+        compared <- unboxedAt context startPosition unboxed Type2.UnboxedInt Type2.Int typex
+        evidence <- Unify.constrain whole startPosition Type2.Num (Type.Substitute.shift compared)
+        equal <- Unify.constrain whole startPosition Type2.Eq (Type.Substitute.shift compared)
+        pure Integer {integer, unboxed, evidence, equal}
+      Semantic.Float {float, unboxed} -> do
         let whole = inside place context
-        evidence <- Unify.constrain whole startPosition Type2.Fractional (Type.Substitute.shift typex)
-        equal <- Unify.constrain whole startPosition Type2.Eq (Type.Substitute.shift typex)
-        pure Float {float, evidence, equal}
+        compared <- unboxedAt context startPosition unboxed Type2.UnboxedDouble Type2.Double typex
+        evidence <- Unify.constrain whole startPosition Type2.Fractional (Type.Substitute.shift compared)
+        equal <- Unify.constrain whole startPosition Type2.Eq (Type.Substitute.shift compared)
+        pure Float {float, unboxed, evidence, equal}
     pure Match {startPosition, names, levity, typex, irrefutable, match}
+
+-- |
+-- The type a number in a pattern is compared at. One written unboxed, as
+-- @1#@, is matched against its unboxed type and compared at the boxed type
+-- that it is the value of; any other is compared at the type it is matched
+-- against.
+unboxedAt ::
+  Context s scope ->
+  Position ->
+  Prelude.Bool ->
+  Type2.Index scope ->
+  Type2.Index scope ->
+  Unify.Type s scope ->
+  ST s (Unify.Type s scope)
+unboxedAt context position unboxed unboxedType boxedType typex
+  | unboxed = do
+      Unify.unify context position typex (Core.constructor unboxedType)
+      pure (Core.constructor boxedType)
+  | otherwise = pure typex
 
 -- |
 -- A match on something a value holds that the pattern does not say: the
@@ -708,7 +735,16 @@ solving whole context = \case
   Wildcard {startPosition, levity, typex, names, forced} -> do
     levity <- Unify.solve context startPosition levity
     typex <- Unify.solve context startPosition typex
-    pure Solved.Wildcard {startPosition, typex = Solved (Core.mono levity typex), names, forced}
+    -- A name for a value of an unboxed type holds the value: it is bound
+    -- strictly, or forced where it is bound.
+    let bound
+          | not (null names),
+            not forced,
+            Core.Constructor Type2.Lazy <- levity,
+            Unboxed.unboxed typex =
+              lazyUnboxed startPosition
+          | otherwise = typex
+    pure Solved.Wildcard {startPosition, typex = Solved (Core.mono levity bound), names, forced}
   -- What is held has a @forall@ of its own, and the name has that type.
   Polymorphic {position, scheme, names} -> do
     scheme <- Unify.solve context position scheme
@@ -762,21 +798,23 @@ solving whole context = \case
       List {items} -> do
         items <- traverse (solving whole context) items
         pure Solved.List {items}
-      Integer {integer, evidence, equal} -> do
+      Integer {integer, unboxed, evidence, equal} -> do
         evidence <- Unify.solveEvidence whole startPosition evidence
         equal <- Unify.solveEvidence whole startPosition equal
         pure
           Solved.Integer
             { integer,
+              unboxed,
               evidence = Solved evidence,
               equal = Solved equal
             }
-      Float {float, evidence, equal} -> do
+      Float {float, unboxed, evidence, equal} -> do
         evidence <- Unify.solveEvidence whole startPosition evidence
         equal <- Unify.solveEvidence whole startPosition equal
         pure
           Solved.Float
             { float,
+              unboxed,
               evidence = Solved evidence,
               equal = Solved equal
             }

@@ -128,6 +128,11 @@ instance Simplify Producer where
 instance Simplify Consumer where
   simplify = \case
     Covariable name -> Covariable name
+    -- A name for what is given that only gives it on: the consumer it is
+    -- given on to. A primitive whose result is boxed this way, as a
+    -- Double# given back as a Double, gives it straight there.
+    MuTilde Binder {name} (Cut (Variable given) (Covariable result))
+      | given == name -> Covariable result
     MuTilde binder body -> MuTilde binder (simplify body)
     Case alternatives otherwise -> Case (simplify alternatives) (simplify otherwise)
     Apply arguments result -> Apply (map settle (simplify arguments)) (simplify result)

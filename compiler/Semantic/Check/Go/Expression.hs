@@ -240,6 +240,24 @@ given context function = \case
     pure (remaining, marked : rest)
 
 -- |
+-- The type a number is made at. One written unboxed, as @1#@, has its
+-- unboxed type and is made as the boxed type whose value it is: an @Int#@
+-- is an @Int@ that is evaluated. Any other is made at its own type.
+literalAt ::
+  Context s scope ->
+  Position ->
+  Prelude.Bool ->
+  Type2.Index scope ->
+  Type2.Index scope ->
+  Unify.Type s scope ->
+  ST s (Unify.Type s scope)
+literalAt context position unboxed unboxedType boxedType typex
+  | unboxed = do
+      Unify.unify context position typex (Core.constructor unboxedType)
+      pure (Core.constructor boxedType)
+  | otherwise = pure typex
+
+-- |
 -- Whether a function can do nothing but apply: whether its type is
 -- @(a -> b) -> a -> b@ for any @a@ and @b@.
 applying :: TermBinding.Type s scope -> Prelude.Bool
@@ -377,16 +395,18 @@ check context typex Semantic.MultiwayIf {branches} = do
   pure $ do
     branches <- sequence branches
     pure Solved.MultiwayIf {branches}
-check context typex Semantic.Integer {startPosition, integer} = do
-  evidence <- Unify.constrain context startPosition Type2.Num typex
+check context typex Semantic.Integer {startPosition, integer, unboxed} = do
+  numeric <- literalAt context startPosition unboxed Type2.UnboxedInt Type2.Int typex
+  evidence <- Unify.constrain context startPosition Type2.Num numeric
   pure $ do
     evidence <- Unify.solveEvidence context startPosition evidence
-    pure Solved.Integer {startPosition, integer, evidence = Solved evidence}
-check context typex Semantic.Float {startPosition, float} = do
-  evidence <- Unify.constrain context startPosition Type2.Fractional typex
+    pure Solved.Integer {startPosition, integer, unboxed, evidence = Solved evidence}
+check context typex Semantic.Float {startPosition, float, unboxed} = do
+  numeric <- literalAt context startPosition unboxed Type2.UnboxedDouble Type2.Double typex
+  evidence <- Unify.constrain context startPosition Type2.Fractional numeric
   pure $ do
     evidence <- Unify.solveEvidence context startPosition evidence
-    pure Solved.Float {startPosition, float, evidence = Solved evidence}
+    pure Solved.Float {startPosition, float, unboxed, evidence = Solved evidence}
 check context typex Semantic.String {startPosition, string} = do
   Unify.unify context startPosition typex (Core.list Core.char)
   pure $ pure Solved.String {startPosition, string}
