@@ -19,6 +19,7 @@ import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check)
 import Semantic.Tree.Constructor (Syntax)
 import qualified Semantic.Tree.Constructor as Solved
+import Syntax.Position (Position)
 import Syntax.Tree.Brand (Brand)
 import qualified Syntax.Variable as Variable
 
@@ -45,10 +46,11 @@ data Asked scope = Asked
 type Constructor = ConstructorF Normal Void
 
 data ConstructorF instanciate logical scope = Constructor
-  { brand :: !(Store instanciate Brand),
+  { position :: !(Store instanciate Position),
+    brand :: !(Store instanciate Brand),
     name :: !Variable.Constructor,
     syntax :: !Syntax,
-    entries :: !(Strict.Vector (EntryF instanciate logical scope)),
+    entries :: !(Strict.Vector (EntryF logical scope)),
     shape :: !(Shape scope)
   }
   deriving (Show)
@@ -57,9 +59,10 @@ instance Shift0.Functor (ConstructorF instanciate logical) where
   map = Shift.mapDefault
 
 instance Shift.Functor (ConstructorF instanciate logical) where
-  map category Constructor {brand, name, syntax, entries, shape} =
+  map category Constructor {position, brand, name, syntax, entries, shape} =
     Constructor
-      { brand,
+      { position,
+        brand,
         name,
         syntax,
         entries = Shift.map category <$> entries,
@@ -88,9 +91,10 @@ instance Shift.Functor Asked where
     Asked {classx = Shift.map category classx, subject = Shift.map category subject}
 
 instance (logical ~ Void) => Substitute.Functor (ConstructorF instanciate logical) where
-  map category Constructor {brand, name, syntax, entries, shape} =
+  map category Constructor {position, brand, name, syntax, entries, shape} =
     Constructor
-      { brand,
+      { position,
+        brand,
         name,
         syntax,
         entries = Substitute.map category <$> entries,
@@ -115,7 +119,8 @@ simplify :: Solved.Constructor Check scope -> Constructor scope
 simplify = \case
   Solved.Constructor {name, syntax, entries, shape} ->
     Constructor
-      { brand = Empty,
+      { position = Empty,
+        brand = Empty,
         name,
         syntax,
         entries = Entry.simplify <$> entries,

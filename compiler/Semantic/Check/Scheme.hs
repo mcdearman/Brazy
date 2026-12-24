@@ -10,6 +10,7 @@ import {-# SOURCE #-} qualified Core.Builtin as Builtin
 import qualified Core.Tree.Class as Class (Class (..))
 import Core.Tree.Constraint (ConstraintF (..))
 import Core.Tree.Constraints (Constraints, ConstraintsF (..))
+import qualified Core.Tree.Constraints as Constraints
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Core.Tree.Forall (Forall, ForallOver (..))
 import qualified Core.Tree.Instanciation as Instanciation
@@ -37,6 +38,10 @@ import qualified Semantic.Index.Table.Type as Type (Table (..), (!))
 import qualified Semantic.Label.Binding.Local as Label
 import Semantic.Scope (Environment ((:+)), Local)
 import Semantic.Shift (shift)
+import Semantic.Stage (Check)
+import qualified Semantic.Tree.Constraints as Semantic (Constraints)
+import Semantic.Tree.TypePattern (TypePattern (..))
+import qualified Semantic.Tree.TypePattern as TypePattern
 import qualified Semantic.Unify as Unify
 import Syntax.Lexer (variableIdentifier)
 import Syntax.Position (Position)
@@ -46,7 +51,7 @@ import Prelude hiding (head)
 instanciate :: Context s scope -> Position -> Forall scope -> ST s (Unify.Type s scope, Unify.Instanciation s scope)
 instanciate context position = Unify.instanciate context position . Type.Substitute.logical
 
-augmentNamed ::
+augmentGeneral ::
   (Int -> VariableIdentifier) ->
   Position ->
   Strict.Vector (Type scope) ->
@@ -54,7 +59,7 @@ augmentNamed ::
   Mask ->
   Context s scope ->
   ST s (Context s (Local ':+ scope))
-augmentNamed name _ parameters constraints mask Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting}
+augmentGeneral name _ parameters constraints mask Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting}
   | parameters <- Strict.Vector.toLazy parameters = do
       let entailed classx arguments evidence = do
             Class.Class {constraints} <- do
@@ -100,22 +105,58 @@ augmentNamed name _ parameters constraints mask Context {termEnvironment, localE
             defaulting = shiftDefaulting defaulting
           }
 
-augment ::
+augmentAnonymous ::
   Position ->
   Strict.Vector (Type scope) ->
   Constraints scope ->
   Mask ->
   Context s scope ->
   ST s (Context s (Local ':+ scope))
-augment = augmentNamed name
+augmentAnonymous = augmentGeneral name
   where
     name i = variableIdentifier $ pack $ "__rigid_" ++ show i
 
-augmentForall ::
+augmentAnonymous' ::
   Position ->
   ForallOver typex Void scope ->
   Mask ->
   Context s scope ->
   ST s (Context s (Local ':+ scope))
-augmentForall position ForallOver {parameters, constraints} =
-  augment position parameters constraints
+augmentAnonymous' position ForallOver {parameters, constraints} =
+  augmentAnonymous position parameters constraints
+
+augmentNominal ::
+  Position ->
+  Strict.Vector (TypePattern Position Check scope) ->
+  Semantic.Constraints Position Check scope ->
+  Mask ->
+  Context s scope ->
+  ST s (Context s (Local ':+ scope))
+augmentNominal position parameters constraints =
+  augmentGeneral
+    name
+    position
+    (TypePattern.typex' <$> parameters)
+    (Constraints.simplify constraints)
+  where
+    name i = case parameters Strict.Vector.! i of
+      TypePattern {name} -> name
+
+-- |
+-- The same as 'augmentNominal', when what is required is not something that
+-- was written.
+augmentNominalNeeding ::
+  Position ->
+  Strict.Vector (TypePattern Position Check scope) ->
+  Constraints scope ->
+  Mask ->
+  Context s scope ->
+  ST s (Context s (Local ':+ scope))
+augmentNominalNeeding position parameters =
+  augmentGeneral
+    name
+    position
+    (TypePattern.typex' <$> parameters)
+  where
+    name i = case parameters Strict.Vector.! i of
+      TypePattern {name} -> name

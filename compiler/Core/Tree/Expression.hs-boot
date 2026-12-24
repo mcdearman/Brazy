@@ -7,7 +7,6 @@ import {-# SOURCE #-} Core.Tree.Evidence (Evidence)
 import {-# SOURCE #-} Core.Tree.Statements (Statements)
 import {-# SOURCE #-} qualified Core.Tree.Type as Core
 import Data.Kind (Type)
-import qualified Data.Vector.Strict as Strict
 import qualified Semantic.Index.Term as Term
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Layout (Normal)
@@ -37,7 +36,6 @@ instance Scope.Show Expression
 monoVariable :: Core.Type scope -> Term.Index scope -> Expression scope
 bindingVariable :: Core.Type scope -> Expression (Scope.SimpleDeclaration ':+ scope)
 lambdaVariable :: Expression (Scope.SimpleDeclaration ':+ scopes)
-patternVariable :: Core.Type scope -> Expression (Scope.Pattern ':+ scope)
 patternVariableAt :: Core.Type scope -> Int -> Expression (Scope.SimplePattern ':+ scope)
 character_ :: Char -> Expression scope
 join_ :: Statements scope -> Expression scope
@@ -50,8 +48,6 @@ call :: Expression scope -> Expression scope -> Expression scope
 
 class Simplify source where
   simplify :: source Normal Check scope -> Expression scope
-  simplifyWith :: source Normal Check scope -> Strict.Vector (Expression scope) -> Expression scope
-  simplifyWith main arguments = foldl Call (simplify main) arguments
 
 instance Simplify Semantic.Expression
 

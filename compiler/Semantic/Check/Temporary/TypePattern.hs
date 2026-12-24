@@ -5,7 +5,16 @@
 -- to have.
 module Semantic.Check.Temporary.TypePattern where
 
-import {-# SOURCE #-} Semantic.Check.Context (Context)
+import qualified Core.Type.Substitute as Type.Substitute
+import qualified Data.Vector.Strict as Strict
+import qualified Data.Vector.Strict as Strict.Vector
+import Semantic.Check.Binding.Local (LocalBinding (..), shiftEquality)
+import Semantic.Check.Context (Context (..), shiftDefaulting)
+import qualified Semantic.Index.Table.Local as Local
+import qualified Semantic.Index.Table.Term as Term
+import qualified Semantic.Index.Table.Type as Type
+import qualified Semantic.Label.Binding.Local as Label
+import Semantic.Scope (Environment (..), Local)
 import Semantic.Stage (Check)
 import Semantic.Tree.Combinators.Inferred (Inferred (..))
 import qualified Semantic.Tree.TypePattern as Solved
@@ -18,6 +27,24 @@ data TypePattern s scope = TypePattern
     typex :: !(Unify.Type s scope),
     name :: !VariableIdentifier
   }
+
+augment :: Strict.Vector (TypePattern s scope) -> Context s scope -> Context s (Local ':+ scope)
+augment scheme Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting}
+  | scheme <- Strict.Vector.toLazy scheme =
+      Context
+        { termEnvironment = Term.Local termEnvironment,
+          localEnvironment = Local.Local (fmap wobbly scheme) localEnvironment,
+          typeEnvironment = Type.Local typeEnvironment,
+          equalities = shiftEquality <$> equalities,
+          defaulting = shiftDefaulting defaulting
+        }
+  where
+    wobbly
+      TypePattern {name, typex = wobbly} =
+        Wobbly
+          { label = Label.LocalBinding {name},
+            wobbly = Type.Substitute.shift wobbly
+          }
 
 solve :: Context s scope -> TypePattern s scope -> Unify.Solve s (Solved.TypePattern Position Check scope)
 solve context TypePattern {position, name, typex} = do

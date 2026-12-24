@@ -19,7 +19,6 @@ import Core.Tree.TypeLambda (TypeLambda, TypeLambdaOver (..))
 import qualified Core.Tree.TypeLambda as TypeLambda
 import Data.Functor.Identity (Identity (..))
 import Data.Void (Void)
-import qualified Semantic.Check.Go.Scheme as Semantic (Scheme)
 import qualified Semantic.Index.Term as Semantic.Term
 import Semantic.Layout (Normal)
 import Semantic.Shift (shift)
@@ -36,6 +35,7 @@ import qualified Semantic.Tree.Definition3 as Semantic (Definition3 (..))
 import qualified Semantic.Tree.Definition4 as Semantic (Definition4 (..))
 import qualified Semantic.Tree.Expression as Semantic (Expression)
 import qualified Semantic.Tree.Pattern as Pattern
+import qualified Semantic.Tree.Scheme as Semantic (Scheme)
 
 data Declaration scope = Declaration
   { name :: !Key,
@@ -98,22 +98,22 @@ simplify = \case
       Semantic.Piece
         Semantic.Choice
           { index,
-            instanciation = Solved instanciation,
-            levity = Solved levity,
+            indexInstanciation = Solved indexInstanciation,
             patternx,
-            bound
+            bound,
+            instanciation = Solved instanciation
           } ->
           Expression.Join
             { statements =
-                Statements.bind
+                Statements.letBind
                   (Pattern.anonymize patternx)
-                  Expression.Variable
-                    { variable = index,
-                      instanciation
-                    }
+                  (TypeLambda.monoLazy Expression.Variable {variable = index, instanciation = indexInstanciation})
                   Statements.Done
                     { done =
-                        Expression.monoVariable (shift levity) (Semantic.Term.Pattern bound)
+                        Expression.Variable
+                          { variable = Semantic.Term.Pattern bound,
+                            instanciation = shift instanciation
+                          }
                     }
             }
       Semantic.Definition2.Shared shared -> Expression.simplify shared

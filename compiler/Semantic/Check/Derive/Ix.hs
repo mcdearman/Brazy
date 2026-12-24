@@ -26,7 +26,6 @@ import qualified Data.Map as Map
 import Core.Temporary.RightHandSide (RightHandSide (..))
 import qualified Core.Tree.Class as Class
 import Core.Tree.Data (Data)
-import Semantic.Tree.Info.Entry (EntryInfo (..))
 import Core.Tree.Evidence (Evidence, EvidenceF (Variable, instanciation, variable))
 import Core.Tree.Expression (Expression)
 import qualified Core.Tree.Expression as Expression
@@ -75,7 +74,7 @@ data Through scope = Through
 tupleInfo :: Int -> ConstructorInfo scope
 tupleInfo count =
   ConstructorInfo
-    { entries = Strict.Vector.replicate count EntryInfo {levity = Core.Constructor Type2.Lazy}
+    { levities = Strict.Vector.replicate count (Core.Constructor Type2.Lazy)
     }
 
 -- |
@@ -96,14 +95,15 @@ matchTuple :: Int -> Pattern () Check scope
 matchTuple count =
   Match
     { startPosition = (),
-      levity = Solved Levity.lazy,
+      typex = Solved (Pattern.levityOnly Levity.lazy),
       names = Map.empty,
+      instanciation = Solved (Strict.Vector.empty ::<> Mono {levity = Levity.lazy}),
       irrefutable = False,
       match =
         Pattern.Constructor
           { constructorPosition = (),
             constructor = Constructor.tuple count,
-            patterns = Strict.Vector.replicate count Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+            patterns = Strict.Vector.replicate count Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
             constructorInfo = Solved (tupleInfo count),
             failable = Unused
           }
@@ -150,14 +150,15 @@ through context position typeIndex datax = do
                 matched =
                   Match
                     { startPosition = (),
-                      levity = Solved Levity.lazy,
+                      typex = Solved (Pattern.levityOnly Levity.lazy),
                       names = Map.empty,
+                      instanciation = Solved (Strict.Vector.empty ::<> Mono {levity = Levity.lazy}),
                       irrefutable = False,
                       match =
                         Pattern.Constructor
                           { constructorPosition = (),
                             constructor,
-                            patterns = Strict.Vector.replicate count Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+                            patterns = Strict.Vector.replicate count Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                             constructorInfo = Solved info,
                             failable = Unused
                           }
@@ -267,7 +268,7 @@ compared which context position typeIndex datax = do
                     { patternx = matchTuple 2,
                       body =
                         Bound
-                          { patternx = Pattern.Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+                          { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                             body = Plain {plain = Done {done}}
                           }
                     }

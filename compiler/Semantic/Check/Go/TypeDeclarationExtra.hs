@@ -14,7 +14,7 @@ import qualified Data.Vector.Strict as Strict.Vector
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.MethodAbstract as MethodAbstract
 import qualified Semantic.Check.Mask as Mask
-import Semantic.Check.Scheme (augment)
+import Semantic.Check.Scheme (augmentAnonymous)
 import qualified Semantic.Index.Type as Type
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Layout (Group, Normal)
@@ -43,7 +43,7 @@ check context classx declaration
       Semantic.Class {position, methods} -> case definition of
         _ ::: Identity TypeDefinition.Class {parameter = TypePattern {typex = Solved parameter}, methods = base} -> do
           context <-
-            augment
+            augmentAnonymous
               position
               (Strict.Vector.singleton parameter)
               ( Constraints $

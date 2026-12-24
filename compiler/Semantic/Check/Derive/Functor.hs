@@ -210,14 +210,15 @@ matching :: Made scope -> Pattern () Check scope
 matching Made {constructor, info, shapes} =
   Match
     { startPosition = (),
-      levity = Solved Levity.lazy,
+      typex = Solved (Pattern.levityOnly Levity.lazy),
       names = Map.empty,
+      instanciation = Solved (Strict.Vector.empty ::<> Mono {levity = Levity.lazy}),
       irrefutable = False,
       match =
         Pattern.Constructor
           { constructorPosition = (),
             constructor,
-            patterns = Strict.Vector.replicate (length shapes) Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+            patterns = Strict.Vector.replicate (length shapes) Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
             constructorInfo = Solved info,
             failable = Unused
           }
@@ -264,7 +265,7 @@ fmap context position typeIndex datax scheme = do
       Definition
         { definition =
             Bound
-              { patternx = Pattern.Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+              { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                 body =
                   Bound
                     { patternx = shift (matching constructorx),
@@ -321,13 +322,13 @@ foldr context position typeIndex datax scheme = do
       Definition
         { definition =
             Bound
-              { patternx = Pattern.Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+              { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                 body =
                   Bound
-                    { patternx = Pattern.Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+                    { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                       body =
                         Bound
-                          { patternx = Pattern.Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+                          { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                             body = Plain {plain = Done {done = shift (Expression.patternVariable Levity.lazy)}}
                           }
                     }
@@ -337,10 +338,10 @@ foldr context position typeIndex datax scheme = do
       Definition
         { definition =
             Bound
-              { patternx = Pattern.Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+              { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                 body =
                   Bound
-                    { patternx = Pattern.Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+                    { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                       body =
                         Bound
                           { patternx = shift (shift (matching constructorx)),
@@ -416,7 +417,7 @@ traverse context position typeIndex datax scheme = do
       Definition
         { definition =
             Bound
-              { patternx = Pattern.Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+              { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                 body =
                   Bound
                     { patternx = shift (matching constructorx),
