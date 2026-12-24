@@ -1,3 +1,4 @@
+{-# LANGUAGE MagicHash #-}
 -- |
 -- This is the module for accessing primitives defined in Javascript
 module Hazy where
@@ -85,6 +86,35 @@ primFloatMantissa :: Int -> a -> Integer
 primFloatExponent :: Int -> a -> Int
 primFloatEncode :: Int -> Integer -> Int -> a
 primFloatTruncate :: a -> Integer
+-- The unboxed types. An Int# is the value of an Int and a Double# the
+-- value of a Double, held as they are, so boxing one is nothing and
+-- unboxing is evaluating. See "GHC.Exts".
+boxInt :: !Int# -> Int
+unboxInt :: Int -> Int#
+boxDouble :: !Double# -> Double
+unboxDouble :: Double -> Double#
+(+#), (-#), (*#) :: !Int# -> !Int# -> Int#
+quotInt#, remInt# :: !Int# -> !Int# -> Int#
+negateInt# :: !Int# -> Int#
+(==#), (<=#) :: !Int# -> !Int# -> Bool
+(+##), (-##), (*##), (/##), (**##) :: !Double# -> !Double# -> Double#
+negateDouble#, fabsDouble#, expDouble#, logDouble#, sqrtDouble# :: !Double# -> Double#
+sinDouble#, cosDouble#, tanDouble# :: !Double# -> Double#
+asinDouble#, acosDouble#, atanDouble# :: !Double# -> Double#
+sinhDouble#, coshDouble#, tanhDouble# :: !Double# -> Double#
+asinhDouble#, acoshDouble#, atanhDouble# :: !Double# -> Double#
+
+-- What sign a Double# has: -1.0, 1.0, or the number itself if it is a
+-- zero or not a number.
+signumDouble# :: !Double# -> Double#
+
+-- Which of two Double#s comes first: 0 if the first, 1 if neither, 2 if
+-- the second, and 3 if either is not a number.
+compareDouble# :: !Double# -> !Double# -> Int
+infixl 6 +#, -#, +##, -##
+infixl 7 *#, *##, /##
+infixr 8 **##
+infix 4 ==#, <=#
 primIntegerBits :: Int -> Integer -> Integer -> Integer
 primIntegerShift :: Integer -> Int -> Integer
 primIntegerPopCount :: Integer -> Int

@@ -19,6 +19,8 @@ import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check, Equal (..), IsResolve (..), Unsupported)
+import {-# SOURCE #-} Semantic.Tree.Scheme (Scheme)
+import {-# SOURCE #-} qualified Semantic.Tree.Scheme as Scheme (anonymize)
 import Prelude hiding (Bool (False, True))
 import qualified Prelude
 
@@ -52,12 +54,21 @@ data Type position stage scope
         operatorPosition :: !position,
         result :: !(Type position stage scope)
       }
-  | StrictFunction
+  | -- | A function that is given its argument evaluated: @!a -> b@.
+    StrictFunction
       { startPosition :: !position,
         parameter :: !(Type position stage scope),
         operatorPosition :: !position,
-        result :: !(Type position stage scope),
-        unsupported :: !(Unsupported stage)
+        result :: !(Type position stage scope)
+      }
+  | -- | A function whose parameter has a scheme of its own, as in
+    -- @(forall a. a -> a) -> b@ or @(forall a. Num a => a) -> b@, or a
+    -- levity written for it, as in @~!s a -> b@.
+    SchemeFunction
+      { startPosition :: !position,
+        parameterScheme :: !(Scheme position stage scope),
+        operatorPosition :: !position,
+        result :: !(Type position stage scope)
       }
   | LiftedList
       { startPosition :: !position,
@@ -129,13 +140,19 @@ instance Shift.Functor (Type stage position) where
           operatorPosition,
           result = Shift.map category result
         }
-    StrictFunction {startPosition, parameter, operatorPosition, result, unsupported} ->
+    StrictFunction {startPosition, parameter, operatorPosition, result} ->
       StrictFunction
         { startPosition,
           parameter = Shift.map category parameter,
           operatorPosition,
-          result = Shift.map category result,
-          unsupported
+          result = Shift.map category result
+        }
+    SchemeFunction {startPosition, parameterScheme, operatorPosition, result} ->
+      SchemeFunction
+        { startPosition,
+          parameterScheme = Shift.map category parameterScheme,
+          operatorPosition,
+          result = Shift.map category result
         }
     LiftedList {startPosition, items} ->
       LiftedList
@@ -174,6 +191,11 @@ instance FreeTypeVariables (Type position) where
     StrictFunction {parameter, result} ->
       concat
         [ freeTypeVariables target parameter,
+          freeTypeVariables target result
+        ]
+    SchemeFunction {parameterScheme, result} ->
+      concat
+        [ freeTypeVariables target parameterScheme,
           freeTypeVariables target result
         ]
     LiftedList {items} -> foldMap (freeTypeVariables target) items
@@ -251,13 +273,19 @@ anonymize = \case
         operatorPosition = (),
         result = anonymize result
       }
-  StrictFunction {parameter, result, unsupported} ->
+  StrictFunction {parameter, result} ->
     StrictFunction
       { startPosition = (),
         parameter = anonymize parameter,
         operatorPosition = (),
-        result = anonymize result,
-        unsupported
+        result = anonymize result
+      }
+  SchemeFunction {parameterScheme, result} ->
+    SchemeFunction
+      { startPosition = (),
+        parameterScheme = Scheme.anonymize parameterScheme,
+        operatorPosition = (),
+        result = anonymize result
       }
   LiftedList {items} ->
     LiftedList

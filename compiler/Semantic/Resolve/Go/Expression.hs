@@ -110,16 +110,18 @@ resolveWith context expression arguments@(_ : _) =
           argument
         }
 resolveWith context expression [] = case expression of
-  Syntax.Integer {startPosition, integer} ->
+  Syntax.Integer {startPosition, integer, unboxed} ->
     Integer
       { startPosition,
         integer,
+        unboxed,
         evidence = Inferred
       }
-  Syntax.Float {startPosition, float} ->
+  Syntax.Float {startPosition, float, unboxed} ->
     Float
       { startPosition,
         float,
+        unboxed,
         evidence = Inferred
       }
   Syntax.Character {startPosition, character} -> Character {startPosition, character}

@@ -9,12 +9,14 @@
 -- starting an interactive session.
 module Main (main) where
 
+import qualified AxCut.Cycles as Cycles (describe, faulty, findings)
 import qualified AxCut.Lower as AxCut (lower)
 import qualified AxCut.Machine as AxCut (run)
 import qualified AxCut.Printer as AxCut (print)
 import Control.Exception (catch)
 import Control.Monad (zipWithM_)
 import qualified Core.Eta as Eta (expand)
+import qualified Core.Inline as Inline (expand)
 import qualified Core.Tree.Module as Core (Module, name)
 import qualified Core.Tree.Module as Module (simplify)
 import Data.Char (toLower, toUpper)
@@ -97,6 +99,7 @@ import System.IO
   ( IOMode (..),
     hClose,
     hFlush,
+    hPutStrLn,
     hSetEncoding,
     hSetNewlineMode,
     noNewlineTranslation,
@@ -222,7 +225,7 @@ stage4 ::
   Debug ->
   Vector (Semantic.Module Identity Layout.Normal Stage.Check Scope.Global) ->
   IO (Vector Core.Module)
-stage4 _ = pure . Eta.expand . Vector.map Module.simplify
+stage4 _ = pure . Inline.expand . Eta.expand . Vector.map Module.simplify
 
 -- |
 -- What a directory is called: its own name, without what it is in.
@@ -268,6 +271,7 @@ data Mode
   | Sequent
   | AxCut
   | Run
+  | Cycles
   | LLVM
   | Native FilePath
   | Object FilePath
@@ -371,6 +375,7 @@ options =
     Option [] ["debug-sequent"] (NoArg sequent) "Show the program in the sequent calculus",
     Option [] ["debug-axcut"] (NoArg axcut) "Show the program in AxCut",
     Option [] ["run-axcut"] (NoArg runAxCut) "Run the program on the AxCut machine",
+    Option [] ["check-cycles"] (NoArg checkCycles) "Check that nothing the modules make can hold itself, and say where it could",
     Option [] ["debug-llvm"] (NoArg llvm) "Show the program in LLVM IR",
     Option [] ["native"] (ReqArg native "PATH") "Compile the program to a native executable",
     Option [] ["native-object"] (ReqArg object "PATH") "Compile the modules to a native object, for a package",
@@ -394,6 +399,7 @@ options =
     sequent execute = execute {mode = Sequent}
     axcut execute = execute {mode = AxCut}
     runAxCut execute = execute {mode = Run}
+    checkCycles execute = execute {mode = Cycles}
     interactive execute = execute {mode = Repl}
     llvm execute = execute {mode = LLVM}
     native path execute = execute {mode = Native path}
@@ -533,6 +539,17 @@ main'' args = case getOpt order options args of
             (program, _) <- whole all
             hSetEncoding stdout utf8
             AxCut.run $ AxCut.lower program
+          -- Every definition of the modules that are not a package's is
+          -- checked, as they would be compiled to an object: a package is
+          -- checked by itself.
+          Cycles -> do
+            Sequent.Unit {own, shared, arities} <- unit all
+            let found = Cycles.findings (Map.union (AxCut.lowerUnit arities own) (AxCut.lowerUnit arities shared))
+            hSetEncoding stdout utf8
+            for_ (filter (not . Cycles.faulty) found) $ \finding ->
+              putStrLn $ "note: " ++ Cycles.describe finding
+            refuseCycles found
+            Status.finished progress "no cycles"
           LLVM -> do
             (program, lends) <- whole all
             hSetEncoding stdout utf8
@@ -544,7 +561,9 @@ main'' args = case getOpt order options args of
             case linking of
               Whole -> do
                 (program, lends) <- whole all
-                emit (target ++ ".ll") $ LLVM.generate (machine lends) $ AxCut.lower program
+                let lowered = AxCut.lower program
+                checkCycles (AxCut.definitions lowered)
+                emit (target ++ ".ll") $ LLVM.generate (machine lends) lowered
                 finishWith (Status.finished progress (packageName target)) "clang" $
                   [clangLevel, "-Wno-override-module"]
                     ++ sections
@@ -555,12 +574,15 @@ main'' args = case getOpt order options args of
                 Sequent.Unit {own, shared, lends, arities, unshared} <-
                   Sequent.reached (Sequent.start Runtime.main) <$> unit all
                 warn unshared
+                let defined = AxCut.lowerUnit arities own
+                    shared' = AxCut.lowerUnit arities shared
+                checkCycles (Map.union defined shared')
                 emit (target ++ ".ll") $
                   LLVM.generateUnit
                     (machine lends)
                     LLVM.Unit
-                      { defined = AxCut.lowerUnit arities own,
-                        shared = AxCut.lowerUnit arities shared,
+                      { defined,
+                        shared = shared',
                         start = Just (AxCut.entry (AxCut.lower (startProgram)))
                       }
                 let objects = [directory </> "native.o" | Package {root = directory} <- packages]
@@ -580,12 +602,15 @@ main'' args = case getOpt order options args of
             Sequent.Unit {own, shared, lends, arities, unshared} <- unit all
             warn unshared
             let source = dropExtension target ++ ".ll"
+                defined = AxCut.lowerUnit arities own
+                shared' = AxCut.lowerUnit arities shared
+            checkCycles (Map.union defined shared')
             emit source $
               LLVM.generateUnit
                 (machine lends)
                 LLVM.Unit
-                  { defined = AxCut.lowerUnit arities own,
-                    shared = AxCut.lowerUnit arities shared,
+                  { defined,
+                    shared = shared',
                     start = Nothing
                   }
             finishWith (Status.finished progress label) "clang" $
@@ -675,6 +700,19 @@ main'' args = case getOpt order options args of
         library
           | os == "mingw32" = "hazy_runtime.lib"
           | otherwise = "libhazy_runtime.a"
+        -- A program that is compiled to be checked is checked for values
+        -- that could come to hold themselves first: see "AxCut.Cycles".
+        checkCycles definitions
+          | checking = refuseCycles (Cycles.findings definitions)
+          | otherwise = pure ()
+        -- Say where a value could come to hold itself, if it could
+        -- anywhere, and stop there.
+        refuseCycles found = case filter Cycles.faulty found of
+          [] -> pure ()
+          faults -> do
+            for_ faults $ \finding -> hPutStrLn stderr $ "cycle: " ++ Cycles.describe finding
+            hPutStrLn stderr $ Prelude.show (length faults) ++ " places where a value could come to hold itself"
+            exitFailure
         -- Tell of each value that is no longer shared with itself.
         warn unshared = for_ unshared $ \(Sequent.Unshared global local) ->
           Status.warning progress $
@@ -684,7 +722,7 @@ main'' args = case getOpt order options args of
                 ", `",
                 takeWhile (/= '%') (unpack local),
                 "` refers to itself and uses variables of where it is defined. ",
-                "So that nothing holds itself, it is worked out again each time it refers to itself. ",
+                "So that nothing holds itself, it refers to a copy of itself, which is worked out again when it is first wanted. ",
                 "Defined at the top of the module it would be worked out once."
               ]
         -- Run clang as the last thing the compiler does. Where a process

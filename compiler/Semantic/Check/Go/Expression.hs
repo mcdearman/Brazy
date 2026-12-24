@@ -22,19 +22,19 @@ import qualified Core.Tree.Data as Data
 import qualified Core.Tree.Forall as Forall
 import Core.Tree.Type ((#), (-#>))
 import qualified Core.Tree.Type as Core
-import qualified Core.Tree.Type as Type (lazy)
 import Core.Tree.TypeDeclaration (assumeData)
 import qualified Core.Tree.TypeLambda as Simple
 import Data.Foldable (toList)
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict.Vector
-import Error (badRunSTCall, mismatchedConstructorArguments)
+import Error (badRunSTCall, mismatchedConstructorArguments, unsupportedFeatureStrictFunctions)
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
+import qualified Semantic.Check.Arrow as Arrow
 import Semantic.Check.Context (Context (..))
 import Semantic.Check.Instanciate.Data (DataInstance (DataInstance))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
-import qualified Semantic.Check.Instanciate.Entry as EntryInstance (entry)
+import qualified Semantic.Check.Instanciate.Entry as EntryInstance (entry, levity)
 import qualified Semantic.Check.Go.Alternative as Alternative
 import qualified Semantic.Check.Go.CallHead as CallHead
 import qualified Semantic.Check.Go.Comprehension as Comprehension
@@ -70,7 +70,7 @@ import Semantic.Tree.Expression (Explicit (..))
 import qualified Semantic.Tree.Expression as Semantic (Expression (..), Field (..))
 import qualified Semantic.Tree.Expression as Solved
 import qualified Semantic.Unify as Unify
-import Syntax.Position (Position)
+import Syntax.Position (Position, internal)
 import Prelude hiding (Bool (False, True))
 import qualified Prelude
 import qualified Core.Substitute as Substitute
@@ -184,6 +184,80 @@ holding
       else pure Nothing
 
 -- |
+-- Where an expression is, as near as it says: where it starts, or where
+-- what it calls is.
+expressionPosition :: Semantic.Expression layout stage scope -> Position
+expressionPosition = \case
+  Semantic.CallHead {callHead} -> headPosition callHead
+  Semantic.Call {function} -> expressionPosition function
+  Semantic.Record {constructorPosition} -> constructorPosition
+  Semantic.Update {updatePosition} -> updatePosition
+  Semantic.RightSection {operatorPosition} -> operatorPosition
+  Semantic.LeftSection {operatorPosition} -> operatorPosition
+  Semantic.Annotation {operatorPosition} -> operatorPosition
+  Semantic.If {condition} -> expressionPosition condition
+  Semantic.Evaluated {evaluated} -> expressionPosition evaluated
+  Semantic.Let {} -> internal
+  Semantic.MultiwayIf {} -> internal
+  Semantic.Generalized {} -> internal
+  expression -> Semantic.startPosition expression
+
+headPosition :: Head.CallHead arguments layout stage scope -> Position
+headPosition = \case
+  Head.Variable {variablePosition} -> variablePosition
+  Head.Constructor {constructorPosition} -> constructorPosition
+  Head.Selector {selectorPosition} -> selectorPosition
+  Head.Method {methodPosition} -> methodPosition
+
+-- |
+-- Check what a function is given, one argument at a time, against the type
+-- of the function as far as it is known, as the scheme of its parameter
+-- says: an argument with a @forall@ of its own is checked against it as
+-- what a constructor holds is, and an argument at a strict levity, as a
+-- function of type @!a -> b@ is given, is marked to be evaluated first.
+-- The levity has to be known where the function is called. What is left of
+-- the type once it has them all is given back.
+given ::
+  Context s scope ->
+  Unify.Type s scope ->
+  [Semantic.Expression Group Resolve scope] ->
+  ST s (Unify.Type s scope, [Solve s scope])
+given context function = \case
+  [] -> pure (function, [])
+  argument : rest -> do
+    let position = expressionPosition argument
+    (parameter, result) <- Arrow.parameter context position function
+    Unify.mark context position Mask.Known (EntryInstance.levity parameter)
+    argument <- fill context parameter argument
+    let marked = do
+          argument <- argument
+          levity <- Unify.solve context position (EntryInstance.levity parameter)
+          pure $ case levity of
+            Core.Constructor Type2.Strict -> Solved.Evaluated {evaluated = argument}
+            Core.Constructor Type2.Lazy -> argument
+            _ -> unsupportedFeatureStrictFunctions position
+    (remaining, rest) <- given context result rest
+    pure (remaining, marked : rest)
+
+-- |
+-- The type a number is made at. One written unboxed, as @1#@, has its
+-- unboxed type and is made as the boxed type whose value it is: an @Int#@
+-- is an @Int@ that is evaluated. Any other is made at its own type.
+literalAt ::
+  Context s scope ->
+  Position ->
+  Prelude.Bool ->
+  Type2.Index scope ->
+  Type2.Index scope ->
+  Unify.Type s scope ->
+  ST s (Unify.Type s scope)
+literalAt context position unboxed unboxedType boxedType typex
+  | unboxed = do
+      Unify.unify context position typex (Core.constructor unboxedType)
+      pure (Core.constructor boxedType)
+  | otherwise = pure typex
+
+-- |
 -- Whether a function can do nothing but apply: whether its type is
 -- @(a -> b) -> a -> b@ for any @a@ and @b@.
 applying :: TermBinding.Type s scope -> Prelude.Bool
@@ -225,14 +299,17 @@ check context@Context {termEnvironment} typex call@Semantic.CallHead {callHead} 
   case special of
     Just expression -> pure expression
     Nothing -> do
-      types <- sequence $ Strict.Vector.replicate (length arguments) $ Unify.fresh Core.typex
-      let function = foldr (-#>) typex types
-      callHead <- CallHead.check context function callHead
-      arguments <- sequence $ Strict.Vector.zipWith (check context) types arguments
+      -- What is called is looked at first, so that a function that is
+      -- given its argument evaluated is known to be one before what it is
+      -- given is checked.
+      function <- Unify.fresh Core.typex
+      checked <- CallHead.check context function callHead
+      (remaining, arguments) <- given context function (toList arguments)
+      Unify.unify context (headPosition callHead) typex remaining
       pure $ do
-        callHead <- callHead
+        callHead <- checked
         arguments <- sequence arguments
-        pure Solved.CallHead {callHead = callHead arguments}
+        pure Solved.CallHead {callHead = callHead (Strict.Vector.fromList arguments)}
 check
   context@Context {typeEnvironment}
   typex
@@ -287,13 +364,16 @@ check context resultType call@Semantic.Call {function, argument} = do
   case special of
     Just expression -> pure expression
     Nothing -> do
-      argumentType <- Unify.fresh Core.typex
-      function <- check context (argumentType -#> resultType) function
-      argument <- check context argumentType argument
+      functionType <- Unify.fresh Core.typex
+      function <- check context functionType function
+      (remaining, arguments) <- given context functionType [argument]
+      Unify.unify context (expressionPosition call) resultType remaining
       pure $ do
         function <- function
-        argument <- argument
-        pure Solved.Call {function, argument}
+        arguments <- sequence arguments
+        pure $ case arguments of
+          [argument] -> Solved.Call {function, argument}
+          _ -> error "one argument"
 check context typex Semantic.Let {declarations, letBody} = do
   context Declarations.:& declarations <- Declarations.check context declarations
   letBody <- check context (Type.Substitute.shift typex) letBody
@@ -315,16 +395,18 @@ check context typex Semantic.MultiwayIf {branches} = do
   pure $ do
     branches <- sequence branches
     pure Solved.MultiwayIf {branches}
-check context typex Semantic.Integer {startPosition, integer} = do
-  evidence <- Unify.constrain context startPosition Type2.Num typex
+check context typex Semantic.Integer {startPosition, integer, unboxed} = do
+  numeric <- literalAt context startPosition unboxed Type2.UnboxedInt Type2.Int typex
+  evidence <- Unify.constrain context startPosition Type2.Num numeric
   pure $ do
     evidence <- Unify.solveEvidence context startPosition evidence
-    pure Solved.Integer {startPosition, integer, evidence = Solved evidence}
-check context typex Semantic.Float {startPosition, float} = do
-  evidence <- Unify.constrain context startPosition Type2.Fractional typex
+    pure Solved.Integer {startPosition, integer, unboxed, evidence = Solved evidence}
+check context typex Semantic.Float {startPosition, float, unboxed} = do
+  numeric <- literalAt context startPosition unboxed Type2.UnboxedDouble Type2.Double typex
+  evidence <- Unify.constrain context startPosition Type2.Fractional numeric
   pure $ do
     evidence <- Unify.solveEvidence context startPosition evidence
-    pure Solved.Float {startPosition, float, evidence = Solved evidence}
+    pure Solved.Float {startPosition, float, unboxed, evidence = Solved evidence}
 check context typex Semantic.String {startPosition, string} = do
   Unify.unify context startPosition typex (Core.list Core.char)
   pure $ pure Solved.String {startPosition, string}
@@ -364,7 +446,9 @@ check
     let typex' = DataInstance.baseType instancex updateType
         updateInfo = DataInstance.updateInfo instancex
         checkSelect Semantic.Field {index, field} = do
-          -- What is put in has the type that the value holds there.
+          -- What is put in has the type that the value holds there, in
+          -- every constructor that holds it.
+          Simple.Data.agree context updatePosition datax instancex index
           Unify.unify context updatePosition typex (DataInstance.selected instancex updateType index)
           field <- fill context (DataInstance.selectorEntry instancex index) field
           pure $ do
@@ -400,15 +484,12 @@ check context typex Semantic.Do {startPosition, dox} = do
     dox <- dox
     pure Solved.Do {startPosition, dox}
 check context typex Semantic.Lambda {startPosition, parameter, body} = do
-  parameterType <- Unify.fresh Core.typex
-  resultType <- Unify.fresh Core.typex
   -- What the function is to be is said before its parameter is looked at:
   -- matching on a constructor that says what type it makes tells nothing
   -- of a type that is not known yet.
-  Unify.unify context startPosition typex (parameterType -#> resultType)
-  parameter <- Pattern.check context Type.lazy parameterType parameter
+  (parameter, resultType) <- Arrow.bound context startPosition typex parameter
   body <- Lambda.check (Pattern.augment parameter context) (Type.Substitute.shift resultType) body
-  Pattern.sealed context parameter [parameterType, resultType]
+  Pattern.sealed context parameter [typex]
   pure $ do
     parameter <- Pattern.solve context parameter
     body <- body
@@ -483,6 +564,7 @@ check context typex Semantic.RunST {startPosition, imperative} = do
     pure Solved.RunST {startPosition, imperative}
 -- Only the checker makes these.
 check _ _ Semantic.Generalized {} = error "an expression the resolver does not make"
+check _ _ Semantic.Evaluated {} = error "an expression the resolver does not make"
 check context typex Semantic.Negate {startPosition, negative} = do
   evidence <- Unify.constrain context startPosition Type2.Num typex
   negative <- check context typex negative

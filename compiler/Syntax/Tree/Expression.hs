@@ -63,13 +63,17 @@ data Expression position
     -- > 1
     Integer
       { startPosition :: !position,
-        integer :: !Integer
+        integer :: !Integer,
+        -- | Whether it is written @1#@, an @Int#@.
+        unboxed :: !Bool
       }
   | -- |
     -- > 1.0
     Float
       { startPosition :: !position,
-        float :: !Rational
+        float :: !Rational,
+        -- | Whether it is written @1.0##@, a @Double#@.
+        unboxed :: !Bool
       }
   | -- |
     -- > 'a'
@@ -366,8 +370,10 @@ parse4 =
       cons <$> position <* try (betweenParens $ token ":"),
       betweenParens parseParen,
       betweenBrackets (position <**> parse5),
-      integer <$> position <*> Parser.integer,
-      float <$> position <*> decimal,
+      integer False <$> position <*> Parser.integer,
+      integer True <$> position <*> Parser.unboxedInteger,
+      float False <$> position <*> decimal,
+      float True <$> position <*> Parser.unboxedDecimal,
       character <$> position <*> char,
       string <$> position <*> text
     ]
@@ -375,8 +381,8 @@ parse4 =
     variable variable = Variable {variable}
     constructor constructor = Constructor {constructor}
     cons startPosition = Cons {startPosition}
-    integer startPosition integer = Integer {startPosition, integer}
-    float startPosition float = Float {startPosition, float}
+    integer unboxed startPosition integer = Integer {startPosition, integer, unboxed}
+    float unboxed startPosition float = Float {startPosition, float, unboxed}
     character startPosition character = Character {startPosition, character}
     string startPosition string = String {startPosition, string}
     tupling startPosition count = Tupling {startPosition, count}
@@ -421,7 +427,7 @@ parse4 =
             pure (\startPosition -> tuple startPosition (first : rest))
         annotated expression operatorPosition annotation =
           Annotation {expression, operatorPosition, annotation}
-        parseRightSection = rightSection <$> Marked.parseOperator <*> ExpressionInfix.parse
+        parseRightSection = rightSection <$> Marked.parseExpressionOperator <*> ExpressionInfix.parse
         parseRightSectionCons = rightSectionCons <$ token ":" <*> position <*> ExpressionInfix.parse
 
 -- brackets

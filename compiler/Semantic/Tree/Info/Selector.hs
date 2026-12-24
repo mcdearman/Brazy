@@ -8,7 +8,8 @@
 -- "Semantic.Check.Temporary.SelectorInfo".
 module Semantic.Tree.Info.Selector where
 
-import qualified Core.Tree.Type as Simple
+import qualified Core.Tree.Instanciation as Simple (Instanciation)
+import qualified Core.Tree.Type as Simple (Type)
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
@@ -21,6 +22,17 @@ data SelectorInfo scope
       }
   | Disjoint
       { select :: !(Strict.Vector (Select scope))
+      }
+  | -- | A field in the same place in every constructor whose scheme
+    -- requires something: it is taken at the types and with the evidence
+    -- given here.
+    Constrained
+      { instanciation :: !(Simple.Instanciation scope)
+      }
+  | -- | The field of a newtype whose scheme requires something, taken in
+    -- the same way.
+    ConstrainedNewtype
+      { instanciation :: !(Simple.Instanciation scope)
       }
   deriving (Show)
 
@@ -46,6 +58,8 @@ instance Shift.Functor SelectorInfo where
     Newtype -> Newtype
     Uniform {levity} -> Uniform {levity = Shift.map category levity}
     Disjoint {select} -> Disjoint {select = Shift.map category <$> select}
+    Constrained {instanciation} -> Constrained {instanciation = Shift.map category instanciation}
+    ConstrainedNewtype {instanciation} -> ConstrainedNewtype {instanciation = Shift.map category instanciation}
 
 instance Shift0.Functor Select where
   map = Shift.mapDefault

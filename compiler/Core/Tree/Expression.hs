@@ -68,7 +68,7 @@ import qualified Semantic.Tree.Expression as Semantic (Expression (..), Field (.
 import qualified Semantic.Tree.Info.Constructor as Semantic (ConstructorInfo (..))
 import qualified Semantic.Tree.Info.Constructor as Semantic.ConstructorInfo
 import Semantic.Tree.Info.Method (MethodInfo (..))
-import qualified Semantic.Tree.Info.Selector as Semantic (Select (..), SelectorInfo (Disjoint, Uniform))
+import qualified Semantic.Tree.Info.Selector as Semantic (Select (..), SelectorInfo (Constrained, ConstrainedNewtype, Disjoint, Uniform))
 import qualified Semantic.Tree.Info.Selector as Semantic.Selector
 import Semantic.Tree.Info.Update (Update (..))
 import qualified Semantic.Tree.Info.Update as Semantic (UpdateInfo (..))
@@ -556,26 +556,66 @@ call function argument = Call {function, argument}
 class Simplify source where
   simplify :: source Normal Check scope -> Expression scope
 
+-- |
+-- A function called with what it is given. What it is given evaluated, as
+-- a function of type @!a -> b@ is, is evaluated first, and the function is
+-- given the value.
+apply :: Expression scope -> Semantic.Expression Normal Check scope -> Expression scope
+apply function = \case
+  Semantic.Evaluated {evaluated} -> evaluating function (simplify evaluated)
+  argument -> Call {function, argument = simplify argument}
+
+-- |
+-- A function called with a value it is given evaluated. What the function
+-- was given evaluated before is evaluated before this, so that what a
+-- function of several such arguments is given is evaluated from the left,
+-- as it is written.
+evaluating :: Expression scope -> Expression scope -> Expression scope
+evaluating function argument = case function of
+  Join {statements = Statements.LetStrict {forced, body = Statements.Done {done}}} ->
+    Join
+      { statements =
+          Statements.LetStrict
+            { forced,
+              body = Statements.Done {done = evaluating done (shift argument)}
+            }
+      }
+  _ ->
+    Join
+      { statements =
+          Statements.LetStrict
+            { forced = argument,
+              body =
+                Statements.Done
+                  { done =
+                      Call
+                        { function = shift function,
+                          argument = monoVariable Type.strict Term.SimpleDeclaration
+                        }
+                  }
+            }
+      }
+
 instance (Functor arguments, Foldable arguments) => Simplify (Semantic.CallHead arguments) where
   simplify = \case
     Semantic.Variable {variable, instanciation = Solved instanciation, arguments} ->
       foldl
-        (\function argument -> Call {function, argument})
+        apply
         Variable
           { variable,
             instanciation
           }
-        (fmap simplify arguments)
+        arguments
     Semantic.Selector {selector, selectorInfo = Solved selectorInfo, arguments} ->
-      case toList (fmap simplify arguments) of
+      case toList arguments of
         [] ->
           Lambda
             { body = simplifySelector (shift selector) (shift selectorInfo) lambdaVariable
             }
         (argument : arguments) ->
           foldl
-            (\function argument -> Call {function, argument})
-            (simplifySelector selector selectorInfo argument)
+            apply
+            (simplifySelector selector selectorInfo (simplify argument))
             arguments
     Semantic.Method
       { method,
@@ -585,14 +625,14 @@ instance (Functor arguments, Foldable arguments) => Simplify (Semantic.CallHead 
         arguments
       } ->
         foldl
-          (\function argument -> Call {function, argument})
+          apply
           Method
             { method,
               evidence,
               instanciation,
               constraintCount
             }
-          (fmap simplify arguments)
+          arguments
     Semantic.Constructor {constructor, constructorInfo = Solved constructorInfo, arguments}
       | Semantic.ConstructorInfo.entryCount constructorInfo == length arguments ->
           simplifyConstructorExact
@@ -828,6 +868,18 @@ simplifySelector Selector.Index {typeIndex} Semantic.Selector.Newtype argument =
       expression = argument,
       instanciation = Instanciation.monoStrict
     }
+simplifySelector Selector.Index {typeIndex} Semantic.ConstrainedNewtype {instanciation} argument =
+  Unwrap
+    { newtypex = typeIndex,
+      expression = argument,
+      instanciation
+    }
+simplifySelector selector Semantic.Constrained {instanciation} argument =
+  Selector
+    { selector,
+      argument,
+      instanciation
+    }
 simplifySelector selector Semantic.Uniform {levity} argument =
   Selector
     { selector,
@@ -840,7 +892,12 @@ simplifySelector Selector.Index {typeIndex} Semantic.Disjoint {select} argument 
     generate index select =
       Statements.Bind
         { constructor = Constructor.Index {typeIndex, constructorIndex = index},
-          entryCount = Semantic.entryCount select,
+          -- Only what is selected is used, and it is held as its use says.
+          levities = case select of
+            Semantic.Select {entryCount, specificLevity, selection} ->
+              Strict.Vector.generate entryCount $ \index ->
+                if index == selection then specificLevity else Type.lazy
+            Semantic.Bottom {entryCount} -> Strict.Vector.replicate entryCount Type.lazy,
           check = argument,
           thenx = case select of
             Semantic.Select {specificLevity, selection} ->
@@ -854,11 +911,7 @@ simplifySelector Selector.Index {typeIndex} Semantic.Disjoint {select} argument 
 instance Simplify Semantic.Expression where
   simplify = \case
     Semantic.CallHead {callHead} -> simplify callHead
-    Semantic.Call {function, argument} ->
-      Call
-        { function = simplify function,
-          argument = simplify argument
-        }
+    Semantic.Call {function, argument} -> apply (simplify function) argument
     Semantic.Record {constructor, constructorInfo = Solved constructorInfo, fields} ->
       simplifyConstructorExact constructor constructorInfo arguments
       where
@@ -902,7 +955,7 @@ instance Simplify Semantic.Expression where
           update constructorIndex Update {levities, selectorIndexes} =
             Statements.Bind
               { constructor,
-                entryCount = length levities,
+                levities = shift <$> levities,
                 check = lambdaVariable,
                 thenx =
                   Statements.Done
@@ -993,6 +1046,8 @@ instance Simplify Semantic.Expression where
     Semantic.Do {dox} -> simplify dox
     Semantic.RunST {imperative} -> Run {imperative = simplify imperative}
     Semantic.RunSTAlone {} -> error "runST with no action is checked away"
+    -- Away from a call, what is to be evaluated first is only what it is.
+    Semantic.Evaluated {evaluated} -> simplify evaluated
     Semantic.Generalized {expression = Known TypeLambdaOver {parameters, constraints, result}} ->
       Generalized
         { definition =

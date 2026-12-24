@@ -2,6 +2,7 @@
 Control/Applicative.hs
 Control/Exception.hs
 Control/Monad/ST.hs
+Control/Monad/ST/Region.hs
 Control/Monad.hs
 Data/Array.hs
 Data/Bits.hs
@@ -36,6 +37,7 @@ Data/Vector.hs
 Data/Word.hs
 Debug/Trace.hs
 Foreign/Ptr.hs
+GHC/Exts.hs
 Hazy/Helper.hs
 Hazy.hs
 Numeric.hs

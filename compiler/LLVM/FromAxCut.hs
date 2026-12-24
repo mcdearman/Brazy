@@ -529,7 +529,7 @@ spreading Target {registers, common} =
 
 -- Block layouts -------------------------------------------------------------
 
-dataKind, closureKind, thunkKind, integerKind, huskKind, floatKind :: Integer
+dataKind, closureKind, thunkKind, integerKind, huskKind, floatKind, structKind :: Integer
 dataKind = 0
 closureKind = 1
 thunkKind = 2
@@ -537,6 +537,8 @@ integerKind = 5
 huskKind = 7
 -- A floating-point number, as the runtime has it.
 floatKind = 10
+-- A struct, whose fields are held unboxed, as the runtime has it.
+structKind = 11
 
 -- |
 -- The tag of an @Integer@ that is kept in its block, as the runtime has it.
@@ -2106,6 +2108,7 @@ wanted state token environment = \case
         given = map snd taken
     (boxing, arguments) <- case (primitive, floatInline state primitive given) of
       (Call _, _) -> pure (mempty, given)
+      (StructNew _, _) -> pure (mempty, given)
       (_, Just _) -> pure (mempty, given)
       _ -> do
         (boxing, taken') <- materialized state taken
@@ -2113,6 +2116,7 @@ wanted state token environment = \case
     (code, value) <- case (primitive, arguments) of
       (Call call, _) -> foreignCall state call arguments
       _ | Just made <- floatInline state primitive arguments -> made
+      _ | Just made <- structInline state primitive arguments -> made
       _ | Just made <- intInline state primitive arguments -> made
       (Export call exported, _) -> do
         exportStub state call exported
@@ -2530,10 +2534,52 @@ floatInline state primitive arguments = case (primitive, map toLazyText argument
       | otherwise = pure (mempty, result)
 
 -- |
+-- A primitive of structs, done where it is used. A struct is a block of
+-- its own kind whose words are its fields, held unboxed: a @Double#@ as
+-- its 64 bits and an @Int#@ as its word. It holds nothing that is counted.
+-- Making one takes a @Double#@ that is not in a block as it is, and reads
+-- any other out of its block; a field that is a @Double#@ is given as a
+-- number that is not in a block, as 'floatInline' gives one.
+structInline :: State s -> Primitive -> [Builder] -> Maybe (ST s (Builder, Builder))
+structInline state primitive arguments = case (primitive, arguments) of
+  (StructNew doubles, given) -> Just $ do
+    (code, block) <- allocate state (fieldsAt + length doubles) (header structKind 0 (length doubles))
+    fields <- for (zip3 [fieldsAt ..] doubles given) $ \(index, double, value) -> do
+      (code, place) <- slot state block index
+      held <-
+        if not double
+          then pure (line [fromString "store i64 ", value, fromString ", ptr ", place])
+          else
+            if rawDouble value
+              then pure (line [fromString "store double ", value, fromString ", ptr ", place])
+              else do
+                pointer <- temporary state
+                inside <- temporary state
+                bits <- temporary state
+                pure
+                  ( line [pointer, fromString " = inttoptr i64 ", value, fromString " to ptr"]
+                      <> line [inside, fromString " = getelementptr i64, ptr ", pointer, fromString ", i64 1"]
+                      <> line [bits, fromString " = load i64, ptr ", inside]
+                      <> line [fromString "store i64 ", bits, fromString ", ptr ", place]
+                  )
+      pure (code <> held)
+    (code', value) <- word state block
+    pure (code <> mconcat fields <> code', value)
+  (StructField index double, [struct]) -> Just $ do
+    (code, pointer) <- address state struct
+    (code', place) <- slot state pointer (fieldsAt + index)
+    value <- if double then localDouble state else localWord state
+    let kind = if double then fromString " = load double, ptr " else fromString " = load i64, ptr "
+    pure (code <> code' <> line [value, kind, place], value)
+  _ -> Nothing
+
+-- |
 -- What the runtime calls a primitive.
 primitiveName :: Primitive -> String
 primitiveName = \case
   Field _ -> error "a field is read in place"
+  StructNew _ -> error "a struct is made in place"
+  StructField _ _ -> error "a field of a struct is read in place"
   Error -> "hazy_prim_error"
   PutStrLn -> "hazy_prim_put_str_ln"
   TextSnoc -> "hazy_prim_text_snoc"

@@ -440,6 +440,63 @@ What this leaves:
   one test that is compiled whole. What a package's function gets wrong
   is still found, at the start of the next function that is checked.
 
+Ruling cycles out before the program runs, the second half of Freddy's
+plan (2026-12-24, on the `no-cycles` branch):
+
+- [x] A check of AxCut that nothing a program makes can come to hold
+      itself (`compiler/AxCut/Cycles.hs`). A block only ever refers to
+      blocks made before it, but for three things: objects of a `Rec` that
+      capture each other, a thunk that is replaced by its value, and a
+      place that is written. So it looks for objects of a `Rec` that
+      capture each other in a circle, and for a function or a thunk that
+      captures a consumer: forcing a thunk gives it a consumer that
+      remembers the thunk, and such a function is the only way its value
+      could lead back there. A write to a reference or an array is told of,
+      and is not a fault, since AxCut has no types to say what the place
+      may hold
+- [x] Run it. `--check-cycles` checks every definition of the modules that
+      are not a package's, as `--native-object` would compile them, prints
+      a note for each write and says where a cycle could arise. A program
+      compiled with `--checked` is checked first, and is not compiled if
+      one could. `tools/test.sh` checks the two packages, and every native
+      test, which it compiles that way
+- [x] What it found. In the test programs and in `base`, nothing but
+      writes to arrays. In the
+      runtime's package, one thing, in 41 places it is put by inlining: the
+      function a catch goes on from holds the consumer where the catch was
+      begun. That is what a catch is. The runtime keeps it beside what is
+      running, where no value holds it, and gives it back when the catch
+      ends, to be called or given up at once, so the check lets a function
+      that is only given to `catch_push` hold one
+- [x] And in the compiler's own source, three places where thunks held
+      themselves, in `Sequent.FromCore.tables`, `Semantic.Tree.Module.connect` and the
+      derived `Show`. Lambda lifting gave every function taken out of a
+      `where` all that any of them used. A thunk that called one of them
+      was then given itself, when another function used the thunk, though
+      it did not refer to itself and so was left where it was. Now a
+      function is given what it uses and what the functions it calls use,
+      and nothing more. `test/run/cycles` has such a `where`, and the
+      compiler's source now checks with nothing found
+- [x] Every local function is lifted. The functions that use a consumer of
+      where they are, which `Sequent.Hoist` leaves where they are, turn out
+      to be that one alone: it was the only one in the two packages and
+      every test. Lifting it would not help, since the function it would
+      become, given the consumer, is again a function that holds a
+      consumer. If another is ever made, the check says where
+- [x] No collector, which was taken out above. The check is what says it
+      is safe to have none
+
+What is still left, and is the program's own:
+
+- `fixIO` and `fixST` make a cycle when the value they are given refers to
+  itself: the place they write leads to the value, and the value to the
+  thunk that reads the place. Under `HAZY_CHECK`, a native program that
+  does this is told that a block is reached by nothing. It is the same
+  bargain as a reference counted cell in Rust, and the check says where
+  each such write is.
+- A reference or an array that is written a value that leads back to it,
+  in the same way.
+
 What it left, all three dealt with in M5:
 
 - Counting was done by calls into the runtime, and for every value.
@@ -770,6 +827,14 @@ The order to take it in:
         parameters, with or without constructors, and a `deriving` clause.
         Instances are derived by looking at each constructor as a match
         does (test `gadt-record`)
+  - [x] What an instance from a `deriving` clause requires, for such a
+        type. What a constructor holds is read in the type's parameters
+        where it gives the type its own variable bare, so the class is
+        asked of each field's type and what falls on the type's variables
+        is kept, as for a type declared the other way; a parameter that
+        nothing is held of needs nothing. A type with a constructor that
+        holds a type it does not give bare is still required to have the
+        class of each parameter (test `derive-gadt`)
   - [x] A constructor that requires something of its types. For a class, a
         value holds the evidence after everything else it holds
         (`Dictionary`, an expression, and `Held`, evidence that a match
@@ -779,15 +844,35 @@ The order to take it in:
         beside what is known of types. That two types are the same is
         required without evidence, and means what saying so in the type
         made means (test `gadt-context`)
-  - [ ] What is not done. An instance is not derived for a type with a
-        constructor that requires a class. A branch that cannot be reached
-        is taken without a word, where GHC warns. What a constructor
-        requires is known in the branch its pattern leads to, but not in the
-        patterns beside it inside the same pattern, so a number matched
-        there cannot use it. Types required to be the
-        same in the type of a function, a class or an instance are not
-        read: that is its own feature, and needs a type with a `forall` to
-        carry what is required to be the same
+  - [x] What a constructor requires is known in the patterns for what it
+        holds and in the patterns beside it that come after it, so a number
+        matched there can use it. The evidence a number is compared with is
+        in the scope of the whole pattern it is part of, where it may be
+        what a constructor before it holds; Core moves it with the pattern
+        as it takes the pattern apart (test `gadt-literal`)
+  - [x] An instance derived for a type with a constructor that requires a
+        class: `Show`, `Eq` and `Ord` look at what the constructor holds
+        knowing what it requires, with the evidence the value holds, named
+        as a match on it names it. What it requires of a variable is not
+        required again by an instance from a `deriving` clause, and a
+        variable it does not give the type bare may be held if what is
+        needed of it is what it requires. `Eq` and `Ord` look at two values
+        with the evidence of the first, so a constructor that hides a type
+        and requires something cannot be compared (test `derive-required`)
+  - [ ] What is not done. The other classes are not derived for a type
+        with a constructor that requires a class: `Read`, `Enum`, `Bounded`
+        and `Ix` would make values, and have to give the evidence, and
+        `Functor` and the rest would make them at other types. A branch
+        that cannot be reached is taken without a word, where GHC warns.
+        Where that is found is plain: making a type that is matched the
+        same as what a constructor makes (`Semantic.Unify.refine`) meets
+        two types that cannot be the same. But the checker has no way to
+        say anything but an error: it is cells checked when first needed,
+        across every module, and a warning would have to be kept with what
+        is checked and gathered where the compiler reports. Types required
+        to be the same in the type of a function, a class or an instance
+        are not read: that is its own feature, and needs a type with a
+        `forall` to carry what is required to be the same
 - [x] The kind of `Core.Tree.Expression`. The check stopped there with
       "cyclical type checking". Types defined by each other across modules
       that import each other are checked without trouble in the small
@@ -2182,21 +2267,247 @@ Points to raise with Freddy when the work starts:
 - A function's result is a term type `τ`, so results are always evaluated. Is
   a lazy result written by returning `[~τ]`?
 
+### Unboxed types and struct
+
+Freddy's view (review of Dec 24): `Int` and `Double` should always be boxed
+as far as the types go, with `Int#` and `Double#` as the unboxed types.
+Unboxing `Int` itself would be representation polymorphism on the arrow,
+which he is less sure of. He would like a C-like `struct`.
+
+- [x] K1. `Int#` and `Double#`, in `GHC.Exts` of the runtime package
+      (README, "Unboxed Types"). An `Int#` is the value of an `Int` and a
+      `Double#` the value of a `Double`, held as they are, so `boxInt` and
+      `boxDouble` are nothing at run time and `unboxInt` and `unboxDouble`
+      are a force. A value of one is never a thunk: a name for one is bound
+      strictly (`!Int# -> Int#`, `x :: !Int#`, a bang pattern in a case or
+      a function) and a field of one is strict, or `LazyUnboxed` is
+      reported. Both have kind `Type` and may fill a type variable, since
+      they are held as words as everything is; so `[Int#]` is allowed,
+      unlike GHC, and a value there may be in a thunk, which the primitives
+      evaluate as they evaluate any argument. Names may end in `#`
+      (GHC's `MagicHash`, always on); `3#` and `2.5##` are literals, in
+      patterns too, checked as the `Int` or `Double` they are the value of.
+      The primitives are GHC's names, written over the ones `Int` and
+      `Double` already had; comparisons give a `Bool` (test `unboxed`,
+      `test/good/Unboxed.hs`, bad tests `LazyUnboxed*`)
+- [x] K2. A `Double` is a boxed `Double#`. Its instances in `Hazy.Helper`
+      take out the `Double#`s, work them out with the primitives of
+      `Double#` and box the result, so the floating-point primitives that
+      are done in place and kept out of blocks within a function
+      (`materialize`, Dec 5) are the primitives of `Double#`. This made no
+      block more: a loop of floating point takes the time it did, once two
+      things were put right that the strict arrows of the primitives
+      showed. What a function of several strict arguments is given is now
+      evaluated from the left, as written; it was from the right, which
+      put the force of an accumulator after what was added to it and hid
+      that the accumulator was strict. And a consumer that only gives what
+      it names on to another is that other, so a primitive's result that
+      is boxed goes straight where it is going. An `Int` stays a tagged
+      machine word, invisible to the types
+- [x] K3. `struct`, held unboxed (README, "Unboxed Types"). `struct Vec =
+      Vec {vx :: Double#, vy :: Double#}` is data of one constructor whose
+      fields are `Int#`s and `Double#`s, made strict whether written so or
+      not, since a field of a struct is always a value; anything else is
+      `InvalidStruct`. It has the brand `Struct` from the parser to Core. A
+      struct is a block of a kind of its own, `STRUCT` (11), whose words
+      are the bits of each `Double#` and the word of each `Int#`, and which
+      holds no references, so the runtime gives it back without looking
+      inside and the checked mode counts nothing in it. `Sequent.FromCore`
+      knows a struct's layout from the declarations at the top of its
+      module (`Generate.Precontext.layout`) and makes one with the
+      primitive `StructNew`, where it would construct data, and reads a
+      field with `StructField`, where it would take data apart or select;
+      so no other pass changed. Natively a `Double#` is stored from and
+      read into a `double` of LLVM, so `plus (Vec a b) (Vec c d)` is four
+      loads, two `fadd`s and two stores into a new block. The AxCut machine
+      holds a struct as a constructed value (tests `struct`,
+      `test/good/StructName.hs`, bad tests `Struct*`). Not done:
+  - A struct is a reference to its block, which may be a thunk: the type
+    is not unboxed itself, as `Int#` is. A struct given in registers is
+    representation on the arrow, K4.
+  - A struct of a local scope is held as data with strict fields is.
+  - A field of a struct is not another struct, and a struct is not taken
+    apart in place when it is matched right where it is made, as data is.
+  - Each field read borrows the struct, so a struct used more than once is
+    shared and given up around each read.
+  - `boxDouble . vy` is refused, as any composition with a function of a
+    strict arrow is: `!a -> b` is not `a -> b`. `\v -> boxDouble (vy v)` is
+    what works
+- [ ] K4. Representation polymorphism, once Freddy's picture of it is
+      complete. Until then a `Double#` given to another function goes in
+      a block, as a `Double` does.
+
+### Linearity and uniqueness
+
+Freddy (review of Dec 24) is wary of linear types changing the code that is
+made, and notes that linear and uniqueness types are not the same thing: a
+linear function promises to use what it is given once, and a unique value
+is one that nothing else holds. Reuse wants the second.
+
+- [x] R1. Linear arrows, checked, changing nothing (README, "Linear
+      Types"). `a %1 -> b` under the `LinearTypes` pragma, lexed as GHC
+      has it: a `%` straight before a `1`, with an arrow after them. The
+      arrow is a `Function` with `linear` set in the syntax, and is resolved
+      as any other, so the LLVM of a program is the same with and without
+      its `%1`s (checked by hand on the `linear-types` test). The check,
+      `Syntax.Linear`, runs on each module's syntax where the pragma is on,
+      before names are resolved: each clause of a function whose signature
+      has a linear arrow, top level or local, uses each linear parameter
+      exactly once in each branch, and what a case takes apart of a linear
+      value is linear in turn (tests `linear-types`, bad tests `Linear*`).
+      Not done, and refused where it is met rather than let through:
+  - A linear name may only be given to a constructor or to a function whose
+    signature, in the same module, is linear in it. A function of another
+    module is not known to be, so the check would have to run after names
+    are resolved, with the signatures of every module, to know it.
+  - A lambda, a local definition, a guard, a do block or a comprehension
+    that uses a linear name is refused. GHC allows a lambda whose own arrow
+    is linear, and a `let` used once; both want the multiplicity of the
+    arrow in the types, so that the checker works it out.
+  - An operator chain of more than two operands, unless every operator is a
+    constructor, since fixities are not known before names are resolved.
+  - Multiplicity polymorphism, `a %m -> b`, and `%Many`.
+  - Classes and instances: a method's signature is not looked at.
+  - A constructor is taken as linear in all its fields, as GHC takes one
+    declared without a signature of its own; one declared with `->` in a
+    GADT is taken as linear too.
+
+  Doing it properly is putting the multiplicity in Core's arrow, a type of
+  kind `Multiplicity` that unifies as `One`, `Many` or a variable, and
+  counting uses as the checker goes. Since that would change the type of
+  every function, it is left until it is wanted.
+
+- [ ] R2. Uniqueness, studied before anything is made of it. No code is
+      changed by this step; this is how it would go.
+
+  *What it would buy.* Reuse (M5) is decided as the program runs. Where a
+  `case` takes apart a counted value and a value of as many fields is built
+  after it, `LLVM.FromAxCut` reads the count out of the header and tests
+  it against one: if it is, the block is kept back as a husk, and if not,
+  each field is shared and the count is lowered (`hazy_split`, or
+  `fewerOf` where it is written out). Where the value is built, the husk
+  is tested against nothing to choose between the kept block and a new one,
+  and a `phi` joins the two. A value known to be unique, the only reference
+  to its block, needs none of that: the `case` would keep the block back
+  with no test and no sharing of fields, and what is built would be built
+  in it with no test either. A value that is unique and not built again
+  would be freed without its count being looked at.
+
+  *What it is.* Uniqueness is a property of a value, not of how a function
+  uses what it is given: a linear function (R1) may be given a value that
+  is shared, and a unique value may be given to a function that is not
+  linear, which is then no longer unique. So it is an attribute of types,
+  as in Clean and in Aith's runtime level, and not a multiplicity on the
+  arrow.
+
+  *How it would be checked.* Proposed:
+  - A type is unique or shared: an attribute of a kind of its own, say
+    `Uniqueness`, with variables, as `Levity` is a kind of its own. A
+    unique value may be used where a shared one is wanted, and never the
+    other way: the attributes are related by implication, so they are
+    worked out with the Boolean unification that regions already use
+    (`Semantic.Unify.Boolean`), which keeps types principal.
+  - A name of a unique type is used at most once on each path, by the
+    counting R1 does, made affine: once or not at all. A use inside a
+    lambda makes the lambda unique, so that it is called once at most.
+  - Laziness is where it is hard. A thunk that holds a unique value holds a
+    reference to it, and so does everything that holds the thunk. So a
+    name of a unique type is bound strictly, `!*T` in Freddy's schemes,
+    and a thunk that would capture one is refused, or is unique itself and
+    forced once at most. A thunk with one owner already gives its value
+    over unshared (M5), so a unique value that came out of one stays
+    unique.
+  - What is built is unique: a constructor's result, and what a function
+    whose signature says so gives back. Taking a unique value apart gives
+    fields that are unique only if their types say so, as in Clean: a
+    shared field of a unique cell may be shared with anything.
+  - The check runs on Core, after types are known, so that the attributes
+    of every function's type are in hand, those of other modules too.
+
+  *How code generation would use it.* Core marks the scrutinee of a `case`
+  whose type is unique; `Sequent.FromCore` and `AxCut.Lower` keep the mark
+  on the `Switch`; `LLVM.FromAxCut` then writes the kept branch alone,
+  with no load of the header, no test and no shared branch, and the `Let`
+  built in its place stores into the husk with no test and no `phi`.
+  Under `--checked` the test is still made, and a count other than one
+  stops the program, which is how a fault in the checker would be found.
+  `tools/bench.sh` would say what it is worth: `reverse`, `map` and `tree`
+  reuse a block for each element, so each would lose a load, a shift, a
+  test and a branch for each.
+
+  *Steps, if it is wanted.* The attribute and its kind, with the strict
+  binding it needs, refused wherever it is not handled; the affine check
+  on Core; the mark carried to AxCut, with `--checked` testing it; then
+  the LLVM without the test, measured. Freddy has no answer yet for
+  regions and uniqueness under laziness (see the open questions), and the
+  strict schemes of Track B are what this rests on.
+
 ### Other experiments
 
 - **Linearity in the type system.** Aith has linear types at the inline level
   (multiplicity on the arrow, as in Linear Haskell) and unique types at the
   runtime level. The linear IR already tracks last use dynamically; types
-  would let the compiler guarantee reuse and drop the count checks.
+  would let the compiler guarantee reuse and drop the count checks. Begun:
+  see "Linearity and uniqueness" above.
 - **Boolean unification.** Aith's mechanism for checking linearity and
   regions while keeping principal types. A prerequisite for the item above
-  and for regions.
+  and for regions. Done for regions (B1, B2, Dec 24): `Semantic.Unify.Boolean`
+  is a port of Freddy's `Boolean_Unification` (commit 23366bf), stricter and
+  writing each answer into its unknown's box in `ST`, and
+  `Semantic.Unify.Region` uses it where a region is written with an
+  operator. Not done: linearity, and showing a worked out region more
+  simply than as a sum of products where or and and do not do.
 - **Representation through kinds.** Extending `Levity` so a type's kind
   decides its runtime representation, which lets unboxed values be typed
   without monomorphization.
 - **First-class inline functions (staging).** An inline level in the kind
-  system, erased before runtime.
-- **Effectful regions.**
+  system, erased before runtime. Begun as a declaration (I1, I2, Dec 24):
+
+  - [x] I1. `inline f, g`, under the `InlineFunctions` pragma (README,
+        "Inline Functions"). The resolver keeps the names with the module,
+        and refuses one that is not defined at the top of it; Core keeps
+        their places among its terms. `Core.Inline` then puts each where
+        it is used, in every module, by a substitution of its own,
+        `Core.Substitute.Inline`: a variable that names an inline function
+        is replaced with its definition, given the types and evidence the
+        variable is instanciated with, as a `let` of one name is. An inline
+        function's own inline functions are put in it first, and one that
+        would come to be inside itself is refused (`InvalidInline`). The
+        definitions themselves are left out of what `Sequent.FromCore`
+        compiles. A use with fewer arguments than the function takes is
+        not refused: what is put there is the function, a lambda, which is
+        a value where it is used and no definition of the program's (tests
+        `inline-functions`, `test/bad/resolve/InlineUnknown.hs`, and
+        `test/bad/core`, which is checked as far as the AxCut machine)
+  - [x] I2. The test suite checks that the LLVM of `inline-functions`
+        defines none of its inline functions, one of which is big enough
+        that it is a definition of its own when it is not declared inline,
+        and one of which is in another module.
+
+  How it would become a level of the kind system, as Aith had it. An
+  inline function is then a value of a kind of its own, say `Inline`
+  beside `Type`, whose values exist only while the program is compiled:
+  an arrow `a -> b` at kind `Inline` is a function that is always applied
+  where it is written. The checker would refuse such a value where a value
+  that runs is wanted (in a data type, given to a function of `Type`, or
+  bound lazily), which is the unsaturated use that the declaration lets
+  through now; and the substitution above would be what checking turns
+  every application at that level into, so nothing of it is left by the
+  time Core is made. The rule that a class's defaults are always put where
+  they are used, which lets a class's variable be levity polymorphic
+  (README, "Levity Polymorphic Fields"), is the case of a method of kind
+  `Inline`: a default is an inline function of the class's evidence, so
+  that the levity is known where it is used. Recursion stays refused, as
+  it is now, unless the level is given a fuel or the recursion is on
+  something known while compiling, which is staging proper.
+- **Effectful regions.** Begun (A1 to A3, Dec 24, README "Regions"): the
+  state of `ST` is a region, `r \/ s` and `r /\ s` are builtin, and
+  `Control.Monad.ST.Region` has `region`, `Pointer` and `new`, `read`,
+  `write` and `modify`; `a -[s]> b` is `a -> ST s b` under the `Regions`
+  pragma. Not done: a region is not yet memory of its own that is given
+  back whole where `region` ends, so a pointer is reference counted as an
+  `STRef` is; arrays in a region; and Aith's direct ST arrows, which run
+  their effects when applied rather than giving an action.
 - **First-class polymorphism** beyond polymorphic components.
 
 ## Open questions

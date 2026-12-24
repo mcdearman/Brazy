@@ -18,9 +18,12 @@ import Syntax.Parser
     try,
   )
 import Syntax.Position (Position)
+import Syntax.Printer (Printed)
+import qualified Syntax.Printer as Printer
 import qualified Syntax.Tree.Marked as Marked
 import Syntax.Tree.Type (Type)
 import qualified Syntax.Tree.Type as Type
+import Prelude hiding (print)
 
 data Constraint position
   = -- |
@@ -79,3 +82,17 @@ parse =
               }
        in Marked.parse <**> body
     ]
+
+print :: Constraint unit -> Printed
+print = \case
+  Constraint {classVariable, typeVariable, arguments}
+    | null arguments -> Marked.print classVariable <> Marked.print typeVariable
+    | otherwise ->
+        mconcat
+          [ Marked.print classVariable,
+            Printer.token "(",
+            Marked.print typeVariable,
+            foldMap Type.print3 arguments,
+            Printer.token ")"
+          ]
+  Equality {left, right} -> mconcat [Type.print left, Printer.token "~", Type.print right]

@@ -1,8 +1,10 @@
 {-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
--- What a constructor holds in one of its places, in Core: its type, which
--- may have a @forall@ of its own, and its levity, which says whether it is
--- held strictly.
+-- What a constructor holds in one of its places, in Core: a scheme. It may
+-- have a @forall@ of its own. Its constraints slot says how it is held: a
+-- value has a levity there, which says whether it is held strictly, and a
+-- name has the constraints it requires, and is held as a function of the
+-- evidence for them, which is always a value.
 module Core.Tree.Entry where
 
 import qualified Core.Substitute as Substitute
@@ -15,18 +17,24 @@ import Data.Void (Void)
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check)
-import Semantic.Tree.Entry (Restricted (..))
 import qualified Semantic.Tree.Entry as Solved
 import Semantic.Tree.StrictnessAnnotation (StrictnessAnnotation (..))
 
 type Entry = EntryF Void
 
-data EntryF logical scope = Entry
-  { -- | The type of what is held, which may have a @forall@ of its own.
-    entry :: !(ForallOver TypeF logical scope),
-    levity :: !(TypeF logical scope)
+newtype EntryF logical scope = Entry
+  { -- | The scheme of what is held.
+    entry :: ForallOver TypeF logical scope
   }
   deriving (Show)
+
+-- |
+-- How what is held is held: a value by its levity, and a name, which is a
+-- function of its evidence, strictly.
+levity :: EntryF logical scope -> TypeF logical scope
+levity Entry {entry = ForallOver {constraints}} = case constraints of
+  Value {levity} -> levity
+  Constraints {} -> Type.strict
 
 -- |
 -- Whether the type of what is held has a @forall@ of its own.
@@ -39,25 +47,29 @@ instance Shift0.Functor (EntryF logical) where
   map = Shift.mapDefault
 
 instance Shift.Functor (EntryF logical) where
-  map category Entry {entry, levity} =
+  map category Entry {entry} =
     Entry
-      { entry = Shift.map category entry,
-        levity = Shift.map category levity
+      { entry = Shift.map category entry
       }
 
 instance (logical ~ Void) => Substitute.Functor (EntryF logical) where
-  map category Entry {entry, levity} =
+  map category Entry {entry} =
     Entry
-      { entry = Substitute.map category entry,
-        levity = Substitute.map category levity
+      { entry = Substitute.map category entry
       }
 
 simplify :: Solved.Entry position Check scope -> Entry scope
-simplify Solved.Entry {entry = Restricted entry, strict} =
+simplify Solved.Entry {entry, strict} =
   Entry
-    { entry = Forall.simplify entry,
-      levity = case strict of
-        Lazy -> Type.lazy
-        Strict -> Type.strict
-        Polymorphic {levity} -> Type.simplify levity
+    { entry = case Forall.simplify entry of
+        -- A value is held as its annotation says.
+        scheme@ForallOver {constraints = Value {}} -> scheme {constraints = Value {levity}}
+        -- A name is a function of its evidence, which is a value whatever
+        -- is written, as in GHC.
+        scheme -> scheme
     }
+  where
+    levity = case strict of
+      Lazy -> Type.lazy
+      Strict -> Type.strict
+      Polymorphic {levity} -> Type.simplify levity

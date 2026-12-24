@@ -103,9 +103,11 @@ Memory is freed by counting references, and by nothing else: there is no
 garbage collector. Counting cannot free a value that holds itself, so the
 compiler makes none. A value in a `let` or a `where` that refers to itself
 goes to the top of the program if it uses nothing of where it is. If it does,
-it is worked out again each time it refers to itself, and the compiler warns
-of it: the value is no longer shared with itself, which can cost a great deal
-of time. Defining it at the top of the module keeps it shared.
+it refers to a copy of itself, worked out again where it is first wanted, and
+the compiler warns of it: the value is no longer shared with itself, which can
+cost a great deal of time. Inside the functions it holds, as in the methods of
+a local instance, the copy is made once with the value and shared by every
+call. Defining it at the top of the module keeps it shared.
 
 Two environment variables are read by a compiled program:
 
@@ -222,11 +224,44 @@ Hazy implements original extensions alongside some GHC extensions.
 Note that you can only toggle the only extensions that aren't fully backwards
 compatible.
 
+Each extension is meant to leave Haskell 2010 code meaning what it did, so
+that only an extension that cannot do that has a pragma to turn it on or
+off. Each section says whether its extension is toggleable, and why, where it
+is not obvious. Brazy's own extensions were looked over for this on Dec 24:
+
+* Strict functions, `!a -> b`, strict bindings, `x :: !Int`, rank-N
+  arguments and levity on an argument, `~!s a -> b`, and lazy newtype
+  fields, `newtype T = T (~Int)`: not toggleable. Each is written where
+  Haskell 2010 has no type at all (a `!`, `~`, `~!s` or `forall` before a
+  type in a signature), so no Haskell 2010 program is written that way.
+  `forall` is a keyword in a type, as it has been in Hazy, so it cannot name
+  a type variable.
+* Bang patterns: toggleable, `BangPatterns`, on unless turned off. A `!`
+  written straight before what follows it is a bang in a pattern, so with
+  them on, `xs !n = ...` is a function `xs` with a bang pattern where the
+  report would define `!`. With `NoBangPatterns`, or with `Haskell2010`, a
+  `!` is always the operator. In an expression, a `!` is the operator
+  however it is written, so `xs !1` is `xs ! 1` either way.
+* Names and numbers that end in `#`: toggleable, `MagicHash`, off unless
+  turned on, as in GHC. Without it, `x#y` and `3#4` are the operator `#`.
+* Struct declarations: toggleable, `StructDeclarations`, off unless turned
+  on. Without it, `struct T = ...` defines a function named `struct`.
+* The region operators `\/` and `/\`: not toggleable. They are types, which
+  `Control.Monad.ST.Region` exports, so they are in scope only where it is
+  imported, and an operator of terms written the same is a program's own.
+* ST arrows, `a -[s]> b`: toggleable, `Regions`, off unless turned on.
+* Linear arrows, `a %1 -> b`: toggleable, `LinearTypes`, off unless turned
+  on, since `%` is an operator that a program may define.
+* Constrained generalisation: toggleable, `ConstrainedGeneralisation`, on
+  unless turned off.
+* Inline functions, `inline f`: toggleable, `InlineFunctions`, off unless
+  turned on, since `inline` is a name a program may use.
+
 ## Major Extensions
 
 ### Levity Polymorphic Fields
 * Pragma: `LevityPolymorphicFields`
-* Toggleable: False
+* Toggleable: False, since Haskell 2010 has no `~!s` or `~` before a field
 
 Fields can be parameterized by their strictness (also called levity). A field
 can prefixed with `~!s` to signify that it has levity `s`. Here, `s` must have
@@ -275,6 +310,206 @@ class IntPair s where
 instance IntPair Lazy
 instance IntPair Strict
 ```
+
+A newtype's field is held as it is, so evaluating the newtype evaluates what
+it holds. Written with `~`, as in `newtype Later = Later (~Int)`, the field is
+held in a thunk instead, and the newtype can be evaluated while what it holds
+is not: it is then a type of its own around its field, as a data type with one
+lazy field is. A field written with `~!s` does the same, so one newtype gives a
+lazy or a strict result:
+```haskell
+type Result :: Levity -> Type -> Type
+newtype Result s a = Result ~!s a
+```
+In a data type, `~` is what a field with nothing written already is.
+
+### Arguments With Schemes
+* Toggleable: False, since Haskell 2010 has no `!`, `~!s` or `forall` before
+  a parameter's type
+
+A function's parameter may have a scheme of its own, as a constructor's
+field may, and each parameter is given as its scheme says. A signature says
+where a scheme is; there is no inference of one. What a function is given
+there is checked against the scheme, as GHC's practical type inference for
+arbitrary-rank types checks it, and inside the function the parameter has
+the whole scheme, so it can be used at more than one type:
+```haskell
+pair :: (forall a. a -> a) -> (Int, Bool)
+pair g = (g 1, g True)
+```
+A scheme with a context is given by name: what the function is given is a
+function of the evidence for the context, and it is run each time the
+parameter is used, where a plain argument is given by need and evaluated at
+most once:
+```haskell
+twice :: (forall a. Num a => a) -> (Int, Double)
+twice n = (n + n, n)
+```
+A parameter written `!t` is given evaluated, and one written `~!s t` is given
+at the levity `s`, which has to be known where the function is called, as a
+levity polymorphic field's has to be where its constructor is called. Inside
+the function such a parameter may have been evaluated or not:
+```haskell
+constant :: ~!s Int -> Int
+constant _ = 1
+```
+Only a function's parameter has a scheme. A type variable is never one, so a
+function such as `pair` cannot be put in a list or given to `map`, and
+`pair $ id` is refused: only a constructor that holds something with a scheme
+may be given it through `$`, as before.
+
+### Unboxed Types
+* Module: `GHC.Exts`
+* Pragma: `MagicHash`, for names and numbers that end in `#`, and
+  `StructDeclarations`, for `struct`
+* Toggleable: True, both off unless turned on
+
+`Int#` and `Double#` are the unboxed types. An `Int#` is the value of an
+`Int`, and a `Double#` the value of a `Double`, held as they are: always
+evaluated, never a thunk. `Int` and `Double` stay boxed as far as the types
+go: `boxInt` makes an `Int` of an `Int#`, which costs nothing, and `unboxInt`
+evaluates an `Int` to its `Int#`; `boxDouble` and `unboxDouble` do the same
+for `Double`.
+
+A number written with `#` after it, `3#`, is an `Int#`, and one with a point
+and `##` after it, `2.5##`, is a `Double#`, in a pattern too. As with GHC's
+`MagicHash`, a name may end in `#`s. Both need `{-# LANGUAGE MagicHash #-}`,
+since without it `x#y` and `3#4` are the operator `#`, as the report has it;
+an operator such as `+#` is an operator either way. The operators are
+GHC's: `+#`, `-#`, `*#`, `==#`, `<#` and so on, and `+##`, `*##`, `/##`,
+`<##` and so on, with functions such as `sqrtDouble#`, `int2Double#` and
+`double2Int#`. A comparison gives a `Bool`.
+
+Since a value of an unboxed type is always evaluated, a name for one is bound
+strictly. A function is given one with a strict arrow, `!Int# -> Int#`; a
+definition of one has a `!` in its type, `x :: !Int#`; a case binds one with
+a bang pattern, `case e of !x -> ...`; and a field of one is strict,
+`data Point = Point !Double# !Double#`. A lazy binding of one is refused:
+
+```haskell
+import GHC.Exts
+
+triangle :: !Int# -> Int#
+triangle 0# = 0#
+triangle n = n +# triangle (n -# 1#)
+
+bad :: Int# -> Int#  -- refused: x would be bound lazily
+bad x = x
+```
+
+Unlike GHC, an unboxed type may fill a type variable, as in `[Int#]`: it is
+held as a word, as any value is, and there is no representation polymorphism
+to ask for. Such a value may be held in a thunk, as anything in a lazy place
+is, and is evaluated where it is used.
+
+A `struct` is a type of one constructor whose fields are `Int#`s and
+`Double#`s, held unboxed as the fields of a C struct are: a block of its own
+that holds the 64 bits of each `Double#` and the word of each `Int#`, and
+nothing that is counted. Its fields are always values, so they are written
+without `!`. It is written as data is, with a constructor or a record:
+
+```haskell
+struct Vec = Vec {vx :: Double#, vy :: Double#}
+
+plus :: Vec -> Vec -> Vec
+plus (Vec a b) (Vec c d) = Vec (a +## c) (b +## d)
+```
+
+A struct itself is a boxed type, as `Double` is: a reference to its block,
+which may be a thunk, fill a type variable and be bound lazily. A struct is
+declared where `{-# LANGUAGE StructDeclarations #-}` is on, since without it
+`struct Vec = Vec ...` defines a function named `struct`, as the report has
+it. Even there, `struct` is a keyword only before the name of a type, so a
+program may still name something `struct`.
+
+### Regions
+* Module: `Control.Monad.ST.Region`
+* Pragma: `Regions`, for ST arrows only
+* Toggleable: True, off unless turned on. The region operators are types
+  that the module exports, so they need no pragma
+
+The state `s` of an `ST s a` action is a region: the places that the action
+may touch. Regions are made of others with `r \/ s`, what `r` and `s` have
+between them, and `r /\ s`, what they have in common, and the checker makes
+two regions the same by Boolean unification, as Aith did: two regions are the
+same if they have the same places whatever the regions that stand for
+themselves are. So an action of `ST (r \/ s)` runs where the state is
+`s \/ r` or `r \/ t \/ s`, and `ST (r \/ r)` is `ST r`. A region is a type
+of kind `Type`, as the state is in GHC, and only regions written with the
+operators are worked out this way, so code written for GHC's `ST` means what
+it did.
+
+`region` runs an action in a new region inside the one around it, and a
+`Pointer r a` is a place in the region `r`, made with `new` and used with
+`read`, `write` and `modify`. An action that touches a place is an action of
+its region and whatever else, and a place cannot leave its region:
+
+```haskell
+import Control.Monad.ST
+import Control.Monad.ST.Region
+import Prelude hiding (read)
+
+region :: (forall r. ST (r \/ s) a) -> ST s a
+new :: a -> ST (r \/ s) (Pointer r a)
+read :: Pointer r a -> ST (r \/ s) a
+
+total :: Int -> ST s Int
+total n = region (do
+  p <- new 0
+  mapM_ (\i -> modify p (+ i)) [1 .. n]
+  read p)
+
+leak :: ST s Int
+leak = do
+  p <- region (new 1) -- refused: the place would leave its region
+  read p
+```
+
+With `{-# LANGUAGE Regions #-}`, `a -[s]> b` is an ST arrow, a function whose
+result is an action in the region `s`: it is `a -> ST s b`. Freddy's sketch
+had `get :: Int* [s] -[s]> Int` and `get x = *x`. The arrow is kept, since
+`-[`, `]` and `>` are tokens Haskell already has, and a type cannot be written
+with them without type operators named `-` and `>`. The pointer is `Pointer
+s Int` instead of `Int* [s]`, since a type is applied before what it is given
+in Haskell and `*` is the kind of types in GHC, and reading is the function
+`read` instead of `*x`, since `(*x)` is a section. The `-[` of an arrow is a
+`-` written straight before a `[` whose `]` has a `>` written straight after
+it, so `x -[1] !! 0` is still an expression where the pragma is on.
+
+A place is reference counted for now, as everything else is: a region is not
+yet a block of memory that is given back whole where it ends.
+
+### Inline Functions
+* Pragma: `InlineFunctions`
+* Toggleable: True, off unless turned on
+
+A function at the top of a module may be declared inline, on a line of its
+own as a fixity is declared. It is then put where it is used, in every
+module, before the program is compiled any further, and is not in the
+program that runs: the LLVM of a program has no definition of it. A use
+that gives it every argument is a call of the function written where it
+is called; one that gives it fewer is that function, written where it is
+used. One that requires something is given its evidence where it is used.
+
+```haskell
+{-# LANGUAGE InlineFunctions #-}
+
+inline square, sumSquares
+
+square :: Int -> Int
+square x = x * x
+
+sumSquares :: Int -> Int -> Int
+sumSquares a b = square a + square b
+```
+
+An inline function may use other inline functions. One that would be put
+inside itself, by using itself or another inline function that uses it, is
+refused, even where it is not used, and so is an inline declaration of
+anything that is not defined at the top of the module. Where the extension
+is on, `inline` is a keyword only before a variable's name. This is a step
+towards inline functions as a level of the kind system, as Aith had them:
+see the roadmap.
 
 ### Extended Local Declarations
 * Pragma: `ExtendedLocalDeclarations`
@@ -501,6 +736,31 @@ Hiding constructors now has to properly mirror the explicit import list syntax:
 import Prelude hiding ( Maybe (Just) )
 ```
 
+### Constrained Generalisation
+* Pragma: `ConstrainedGeneralisation`
+* Toggleable: True
+
+As the Haskell report has it, a function with no signature is generalized
+over the types that something is required of, so a local `increment x = x +
+1` can be used at both `Int` and `Double`. This is on unless turned off. With
+`{-# LANGUAGE NoConstrainedGeneralisation #-}`, such a definition is of one
+type, as a definition that is not a function already is under the
+monomorphism restriction: a local one is of the type its uses say, and one at
+the top of a module is defaulted where it is, as `x = 1 + 2` is. What
+requires nothing is still generalized, and a signature still makes a
+definition as general as it says:
+
+```haskell
+{-# LANGUAGE NoConstrainedGeneralisation #-}
+
+add x y = x + y -- Integer -> Integer -> Integer, by defaulting
+twice f x = f (f x) -- (a -> a) -> a -> a, as before
+
+main = do
+  let increment x = x + 1
+  print (increment (1 :: Int)) -- increment is Int -> Int
+```
+
 ## GHC Extensions
 ### Scoped Type Variables
 * Pragma: `ScopedTypeVariables`
@@ -560,6 +820,58 @@ A left section `(e !)` is the operator called on `e`, `(!) e`, as with GHC's
 it takes. This is on unless turned off. With `NoPostfixOperators`, or with
 `Haskell2010`, a left section is `\y -> e ! y`, as the report has it, with
 `e` worked out once for every call.
+
+### Bang Patterns
+* Pragma: `BangPatterns`
+* Toggleable: True
+
+A pattern written `!p` is matched strictly, as with GHC's `BangPatterns`. A
+`!` is a bang when it is written straight before what follows it, and not
+straight after what comes before it. This is on unless turned off; with
+`NoBangPatterns`, or with `Haskell2010`, every `!` is the operator, so that
+`xs !n = xs !! n` defines `!`, as the report has it. In an expression, a `!`
+is the operator however it is written, whether bang patterns are on or not.
+A `!` before a type, as in a strict field, is read the same either way.
+
+### Linear Types
+* Pragma: `LinearTypes`
+* Toggleable: True, off unless turned on
+
+A function whose signature has an arrow written `a %1 -> b`, as in GHC, is
+linear in that parameter: each of its clauses has to use the parameter
+exactly once, in each branch. This is checked and is all there is to it:
+the arrow is any other arrow to the rest of the compiler, so the code that
+is made is what it would be without the `%1`. Linear types are not
+uniqueness types: a linear function promises how it uses what it is given,
+and says nothing of whether anything else holds it, so nothing is reused
+on the strength of it.
+
+```haskell
+{-# LANGUAGE LinearTypes #-}
+
+data Pair a b = Pair a b
+
+swap :: Pair a b %1 -> Pair b a
+swap (Pair x y) = Pair y x
+
+dup :: a %1 -> (a, a)
+dup x = (x, x) -- refused: x is used twice
+```
+
+The check is a focused one, made of the syntax of each module. A linear
+parameter is used once where it is what a branch gives, what a constructor
+is given, what a case takes apart (and what its pattern names is linear in
+turn), or what a function is given whose signature in the same module is
+linear in that parameter, or a parameter of the function whose type is such
+a function. A pattern of a linear parameter may take it apart, but has to
+name all it holds: `_`, `~p` and `x@p` are refused. Anything else is taken
+as a use that may be more than once, and refused: a lambda, a local
+definition, a guard, a do block, a comprehension, a record update, a
+function imported from another module or not known to be linear (such as
+`+`), and a chain of more than two operands with an operator that is not a
+constructor. Multiplicity polymorphism, `%m ->`, linear fields of
+constructors written with `%1`, and the methods of classes and instances
+are not checked; see the roadmap for what is left.
 
 ### Lambda Case
 * Pragma: `LambdaCase`

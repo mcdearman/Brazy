@@ -8,7 +8,17 @@ module Semantic.Unify.Error where
 
 import Control.Monad (liftM2)
 import Control.Monad.ST (ST)
+import qualified Core.Tree.Constraint as Required (ConstraintF (..))
+import Core.Tree.Constraints (ConstraintsF (..))
+import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Type (TypeF (..))
+import Data.Traversable (for)
+import qualified Data.Vector.Strict as Strict.Vector (imap)
+import Semantic.Tree.Combinators.Inferred (Inferred (Inferred))
+import qualified Semantic.Tree.Constraint as Semantic.Constraint (Constraint (..))
+import qualified Semantic.Tree.Constraints as Semantic (Constraints (..))
+import qualified Semantic.Tree.Scheme as Semantic (Scheme (..))
+import Semantic.Tree.TypePattern (TypePattern (..))
 import Data.List (nub)
 import Data.STRef (STRef, readSTRef)
 import qualified Data.Text as Text
@@ -148,33 +158,56 @@ abort position = \case
       [(Collected s scope, Local.Index scope')] ->
       Type s scope ->
       ST s (Semantic.Type () Resolve scope')
-    fabricate category names = \case
+    fabricate category names = fabricateUnder category names category Shift.Id
+    -- A type that may be under the variables of a scheme: its indexes are
+    -- moved as the first category for them says, and an unknown in it is
+    -- made as it is outside and put there as the second says.
+    fabricateUnder ::
+      Shift.Category scope scope' ->
+      [(Collected s scope, Local.Index scope')] ->
+      Shift.Category inner inner' ->
+      Shift.Category scope' inner' ->
+      TypeF (Logical s scope) inner ->
+      ST s (Semantic.Type () Resolve inner')
+    fabricateUnder category names indexes placed = \case
       Logical (Box reference) ->
-        readSTRef reference >>= \case
-          Solved typex -> fabricate category names typex
-          Unsolved {} -> named names reference
-          Skolem {} -> named names reference
-      Logical (Shift logical) -> fabricate (category Shift.:. Shift.Shift) names' (Logical logical)
+        Shift.map placed
+          <$> ( readSTRef reference >>= \case
+                  Solved typex -> fabricate category names typex
+                  Unsolved {} -> named names reference
+                  Skolem {} -> named names reference
+              )
+      Logical (Shift logical) -> Shift.map placed <$> fabricate (category Shift.:. Shift.Shift) names' (Logical logical)
         where
           names' = [(collect, name) | (Reach collect, name) <- names]
       Variable variable ->
         pure $
           Semantic.Variable
             { startPosition = (),
-              variable = Shift.map category variable
+              variable = Shift.map indexes variable
             }
       Constructor constructor ->
         pure $
-          Shift.map category $
+          Shift.map indexes $
             Semantic.Constructor
               { startPosition = (),
                 constructorPosition = (),
                 constructor,
                 synonym = NoSynonym
               }
+      Call (Call (Constructor Type2.StrictArrow) parameter) result -> do
+        parameter <- go parameter
+        result <- go result
+        pure $
+          Semantic.StrictFunction
+            { startPosition = (),
+              parameter,
+              operatorPosition = (),
+              result
+            }
       Call function argument -> do
-        function <- fabricate category names function
-        argument <- fabricate category names argument
+        function <- go function
+        argument <- go argument
         pure $
           Semantic.Call
             { startPosition = (),
@@ -182,8 +215,8 @@ abort position = \case
               argument
             }
       Function parameter result -> do
-        parameter <- fabricate category names parameter
-        result <- fabricate category names result
+        parameter <- go parameter
+        result <- go result
         pure $
           Semantic.Function
             { startPosition = (),
@@ -191,8 +224,41 @@ abort position = \case
               operatorPosition = (),
               result
             }
+      SchemeFunction ForallOver {parameters, constraints, result = held} result -> do
+        let under = fabricateUnder category names (Shift.Over indexes) (Shift.Shift Shift.:. placed)
+            bound index _ =
+              TypePattern
+                { position = (),
+                  name = Lexer.variableIdentifier (Text.pack $ "__bound_" ++ show index),
+                  typex = Inferred
+                }
+        constraints <- case constraints of
+          Value {levity = Constructor Type2.Lazy} -> pure Semantic.Lazy
+          Value {levity = Constructor Type2.Strict} -> pure Semantic.Strict
+          Value {levity} -> do
+            levity <- go levity
+            pure Semantic.Value {levity}
+          Constraints required -> fmap Semantic.Constraints $ for required $ \Required.Constraint {classx, head, arguments} -> do
+            arguments <- traverse under arguments
+            pure Semantic.Constraint.Constraint {startPosition = (), classx = Shift.map indexes classx, head, arguments}
+        held <- under held
+        result <- go result
+        pure $
+          Semantic.SchemeFunction
+            { startPosition = (),
+              parameterScheme =
+                Semantic.Scheme
+                  { startPosition = (),
+                    implicit = False,
+                    parameters = Strict.Vector.imap bound parameters,
+                    constraints,
+                    result = held
+                  },
+              operatorPosition = (),
+              result
+            }
       Type universe -> do
-        universe <- fabricate category names universe
+        universe <- go universe
         pure $
           Semantic.Type
             { startPosition = (),
@@ -204,3 +270,5 @@ abort position = \case
       Large -> pure $ Semantic.Large {startPosition = (), unsupported = Refl}
       Universe -> pure $ Semantic.Universe {startPosition = (), unsupported = Refl}
       Levity -> pure $ Semantic.Levity {startPosition = ()}
+      where
+        go = fabricateUnder category names indexes placed

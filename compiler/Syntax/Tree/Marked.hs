@@ -30,6 +30,12 @@ printLiteral (_ :@ node) = Variable.printLiteral node
 parseOperator :: (Variable.CanonicalVariable variable) => Parser (Marked variable Position)
 parseOperator = (:@) <$> position <*> Variable.parseOperator
 
+-- |
+-- An operator of an expression, where a @!@ is always the operator: see
+-- 'Variable.parseExpressionOperator'.
+parseExpressionOperator :: Parser (Marked Variable.QualifiedName Position)
+parseExpressionOperator = (:@) <$> position <*> Variable.parseExpressionOperator
+
 printOperator :: (Variable.CanonicalVariable variable) => Marked variable unit -> Printed
 printOperator (_ :@ node) = Variable.printOperator node
 

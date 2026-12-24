@@ -50,7 +50,9 @@ data Statements scope
   = Done {done :: !(Expression scope)}
   | Bind
       { constructor :: !(Constructor.Index scope),
-        entryCount :: !Int,
+        -- | How each thing the constructor holds is held, as its use
+        -- says.
+        levities :: !(Strict.Vector.Vector (Type.Type scope)),
         check :: !(Expression scope),
         thenx :: !(Statements (Scope.SimplePattern ':+ scope))
       }
@@ -93,10 +95,10 @@ instance Substitute.Functor Statements where
       Done
         { done = Substitute.map category done
         }
-    Bind {constructor, entryCount, check, thenx} ->
+    Bind {constructor, levities, check, thenx} ->
       Bind
         { constructor = Shift.map (Substitute.general category) constructor,
-          entryCount,
+          levities = Substitute.map category <$> levities,
           check = Substitute.map category check,
           thenx = Substitute.map (Substitute.over category) thenx
         }
@@ -202,7 +204,7 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
                     match,
                     irrefutable = False
                   },
-              target <- shift target,
+              target <- Pattern.relocate Shift.Shift (Shift.SimplifyPattern index) target,
               variable <- Term.Pattern $ Term.Select index Term.At,
               thenx <- Shift.map (Shift.SimplifyPattern index) thenx ->
                 bind patternx check (bind target variable thenx)
@@ -251,12 +253,14 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
                       irrefutable = False,
                       names = Map.empty
                     },
-                target <- shift target,
+                target <- Pattern.relocate Shift.Shift (Shift.SimplifyPattern index) target,
                 variable <- Term.Pattern $ Term.Select index Term.At,
                 thenx <- Shift.map (Shift.SimplifyPattern index) thenx ->
                   bind patternx check (bind target variable thenx)
+    -- A list is matched as the constructors it is made of. What the items
+    -- name of each other is named where they are then.
     Pattern.List {items}
-      | (head, items) <- Strict.Vector1.uncons items,
+      | (head, items) <- Strict.Vector1.uncons (Pattern.relocate Shift.Id Shift.SimplifyList <$> items),
         match <- case Strict.Vector.uncons items of
           -- todo this is inefficent
           Just (head, tail) ->
@@ -350,7 +354,7 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
             check
             Bind
               { constructor = Constructor.true,
-                entryCount = 0,
+                levities = Strict.Vector.empty,
                 check =
                   Expression.eqChar
                     (Expression1.patternVariable instanciation)
@@ -369,12 +373,12 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
             check
             Bind
               { constructor = Constructor.true,
-                entryCount = 0,
+                levities = Strict.Vector.empty,
                 check =
                   Expression.eq
-                    (shift equal)
+                    equal
                     (Expression1.patternVariable $ instanciation)
-                    (Expression.integer_ integer $ shift evidence),
+                    (Expression.integer_ integer evidence),
                 thenx = shift thenx
               }
     Pattern.Float {float, evidence = Solved evidence, equal = Solved equal}
@@ -389,12 +393,12 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
             check
             Bind
               { constructor = Constructor.true,
-                entryCount = 0,
+                levities = Strict.Vector.empty,
                 check =
                   Expression.eq
-                    (shift equal)
+                    equal
                     (Expression1.patternVariable instanciation)
-                    (Expression.float_ float $ shift evidence),
+                    (Expression.float_ float evidence),
                 thenx = shift thenx
               }
 
@@ -465,7 +469,7 @@ finish constructor constructorInfo check instanciation thenx =
     Semantic.ConstructorInfo {levities} ->
       Bind
         { constructor,
-          entryCount = length levities,
+          levities,
           check = Expression1.variable_ check instanciation,
           thenx = Shift.map Shift.FinishPattern thenx
         }
@@ -525,10 +529,10 @@ instance Simplify Semantic.Body where
 call :: Statements scope -> Expression scope -> Statements scope
 call statements argument = case statements of
   Done {done} -> Done {done = Expression.call done argument}
-  Bind {constructor, entryCount, check, thenx} ->
+  Bind {constructor, levities, check, thenx} ->
     Bind
       { constructor,
-        entryCount,
+        levities,
         check,
         thenx = call thenx (shift argument)
       }

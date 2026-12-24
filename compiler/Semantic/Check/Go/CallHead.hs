@@ -17,12 +17,14 @@ import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Context (Context (..))
 import Semantic.Check.Instanciate.Data (DataInstance (..))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
-import qualified Semantic.Check.Instanciate.Entry as EntryInstance (taken)
+import qualified Semantic.Check.Instanciate.Entry as EntryInstance (takenWith)
 import qualified Semantic.Check.Simple.Data as Simple.Data
 import Semantic.Check.Scheme (instanciate)
 import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Check.Temporary.SelectorInfo as SelectorInfo
+import qualified Semantic.Tree.Info.Selector as Solved.SelectorInfo (SelectorInfo (..))
+import Error (unsupportedFeaturePolymorphicComponents)
 import Semantic.Check.Binding.Term (TermBinding (..), Type (..))
 import qualified Semantic.Check.Binding.Type as TypeBinding
 import qualified Semantic.Index.Constructor as Constructor
@@ -85,12 +87,23 @@ check
       let get index = assumeData <$> TypeBinding.content (typeEnvironment Type.! index)
       Builtin.index pure get typeIndex
     instancex <- Simple.Data.instanciateMark context selectorPosition datax
+    Simple.Data.agree context selectorPosition datax instancex selectorIndex
     let selectorInfo = DataInstance.selectorInfo instancex selectorIndex
-    selected <- EntryInstance.taken context selectorPosition (DataInstance.selectorEntry instancex selectorIndex)
+    (selected, applied) <- EntryInstance.takenWith context selectorPosition (DataInstance.selectorEntry instancex selectorIndex)
     let typex' = DataInstance.selected instancex typeIndex selectorIndex -#> selected
     Unify.unify context selectorPosition typex typex'
     pure $ do
       selectorInfo <- SelectorInfo.solve context selectorInfo
+      -- A field whose scheme requires something is taken with the evidence
+      -- for it.
+      selectorInfo <- case applied of
+        Nothing -> pure selectorInfo
+        Just instanciation -> do
+          instanciation <- Unify.solveEvidence context selectorPosition instanciation
+          pure $ case selectorInfo of
+            Solved.SelectorInfo.Uniform {} -> Solved.SelectorInfo.Constrained {instanciation}
+            Solved.SelectorInfo.Newtype -> Solved.SelectorInfo.ConstrainedNewtype {instanciation}
+            _ -> unsupportedFeaturePolymorphicComponents selectorPosition
       pure $ \arguments ->
         Solved.Selector
           { selectorPosition,

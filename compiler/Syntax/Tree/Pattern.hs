@@ -74,13 +74,17 @@ data Pattern position
     -- > 1
     Integer
       { startPosition :: !position,
-        integer :: !Integer
+        integer :: !Integer,
+        -- | Whether it is written @1#@, an @Int#@.
+        unboxed :: !Bool
       }
   | -- |
     -- > 1.0
     Float
       { startPosition :: !position,
-        float :: !Rational
+        float :: !Rational,
+        -- | Whether it is written @1.0##@, a @Double#@.
+        unboxed :: !Bool
       }
   | -- |
     -- > -1
@@ -269,8 +273,10 @@ parse2 =
       tuple <$> position <*> try (betweenParens (sepByComma signed)),
       list <$> position <*> betweenBrackets (Strict.Vector.fromList <$> sepByComma parse),
       position <**> (Variable.parseLiteral <**> parseConstructor),
-      integer <$> position <*> Parser.integer,
-      float <$> position <*> decimal,
+      integer False <$> position <*> Parser.integer,
+      integer True <$> position <*> Parser.unboxedInteger,
+      float False <$> position <*> decimal,
+      float True <$> position <*> Parser.unboxedDecimal,
       character <$> position <*> char,
       string <$> position <*> text,
       wildcard <$> position <* token "_",
@@ -320,9 +326,9 @@ parse2 =
 
     list startPosition items = List {startPosition, items}
 
-    integer startPosition integer = Integer {startPosition, integer}
+    integer unboxed startPosition integer = Integer {startPosition, integer, unboxed}
 
-    float startPosition float = Float {startPosition, float}
+    float unboxed startPosition float = Float {startPosition, float, unboxed}
     character startPosition character = Character {startPosition, character}
     string startPosition string = String {startPosition, string}
     wildcard startPosition = Wildcard {startPosition}

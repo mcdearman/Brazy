@@ -30,6 +30,7 @@ module Syntax.Variable
     prelude',
     parseTypeOperator,
     parseLocalTypeOperator,
+    parseExpressionOperator,
   )
 where
 
@@ -49,10 +50,12 @@ import Syntax.Lexer
     runConstructorSymbol,
     runVariableSymbol,
     toQualifiers,
+    variableSymbol,
   )
 import qualified Syntax.Lexer as Lexer (FullQualifiers (..), Lexeme (..), Qualifiers (..))
 import Syntax.Parser
   ( Parser,
+    (<|>),
     asum,
     betweenParens,
     betweenTicks,
@@ -402,3 +405,16 @@ prelude = Local :.. constructorIdentifier (pack "Prelude")
 
 prelude' :: Qualifiers
 prelude' | _ :.. prelude <- prelude = Local :. prelude
+
+-- |
+-- An operator of an expression. A @!@ written as a bang is, straight before
+-- what follows it (see 'Lexer.bangs'), is the operator @!@ here, since
+-- nothing in an expression is made strict by a bang. So @xs !1@ is
+-- @xs ! 1@, as the Haskell report has it.
+parseExpressionOperator :: Parser QualifiedName
+parseExpressionOperator = parseOperator <|> bang
+  where
+    bang = satifyBind Strings.qualifiedVariableSymbol $ \case
+      Lex _ Lexer.Bang lexer _ ->
+        Parse (QualifiedVariable (Local :- VariableSymbol (variableSymbol (pack "!")))) lexer
+      _ -> Fail

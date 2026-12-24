@@ -66,7 +66,7 @@ parse =
     <$> position
     <*> (token "-" *> parse)
   where
-    operator = Left <$> Variable.parseOperator <|> Right <$> token ":"
+    operator = Left <$> Variable.parseExpressionOperator <|> Right <$> token ":"
     make position (Left operator) right left =
       Infix
         { left,
@@ -96,7 +96,7 @@ parseOpen =
     ]
   where
     negated startPosition negative = Negate {startPosition, negative}
-    operator = Left <$> Marked.parseOperator <|> Right <$> (position <* token ":")
+    operator = Left <$> Marked.parseExpressionOperator <|> Right <$> (position <* token ":")
     -- The operands and operators so far, the last first, and an operand.
     go before expression =
       optional operator >>= \case
@@ -129,7 +129,7 @@ parseOpen =
 parseLeftSection :: Parser (Expression Position)
 parseLeftSection = sectioned <$> some ((,) <$> Expression.parse2 <*> operator)
   where
-    operator = Left <$> Marked.parseOperator <|> Right <$> (position <* token ":")
+    operator = Left <$> Marked.parseExpressionOperator <|> Right <$> (position <* token ":")
 
 -- |
 -- A section, of its operands each with the operator after it.

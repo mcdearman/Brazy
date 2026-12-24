@@ -13,6 +13,7 @@ import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Index.Type3 as Type3
 import Semantic.Resolve.Context ((!$), (!=*~))
 import qualified Semantic.Resolve.Context as Resolved (Context, (!=.*))
+import {-# SOURCE #-} qualified Semantic.Resolve.Go.Scheme as Scheme (resolve)
 import {-# SOURCE #-} qualified Semantic.Resolve.Temporary.TypeInfix as Infix (fix, resolve)
 import Semantic.Stage (Equal (..), Resolve)
 import Semantic.Tree.Type (Synonym (..), Type (..))
@@ -100,8 +101,38 @@ resolve context = \case
       { startPosition,
         parameter = resolve context parameter,
         operatorPosition,
-        result = resolve context result,
-        unsupported = Refl
+        result = resolve context result
+      }
+  -- An ST arrow is a function whose result is an action in its region.
+  Syntax.RegionFunction {startPosition, parameter, operatorPosition, region, result} ->
+    Function
+      { startPosition,
+        parameter = resolve context parameter,
+        operatorPosition,
+        result =
+          Call
+            { startPosition = operatorPosition,
+              function =
+                Call
+                  { startPosition = operatorPosition,
+                    function =
+                      Constructor
+                        { startPosition = operatorPosition,
+                          constructorPosition = operatorPosition,
+                          constructor = Type2.ST,
+                          synonym = NoSynonym
+                        },
+                    argument = resolve context region
+                  },
+              argument = resolve context result
+            }
+      }
+  Syntax.SchemeFunction {startPosition, parameterScheme, operatorPosition, result} ->
+    SchemeFunction
+      { startPosition,
+        parameterScheme = Scheme.resolve context parameterScheme,
+        operatorPosition,
+        result = resolve context result
       }
   Syntax.Lifted {startPosition = constructorPosition@startPosition, lifted} ->
     Constructor

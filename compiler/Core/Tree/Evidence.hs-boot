@@ -10,7 +10,7 @@ import qualified Semantic.Shift0 as Shift0
 
 type Evidence = EvidenceF Void Void
 
-type role EvidenceF representational representational nominal
+type role EvidenceF representational nominal nominal
 
 type EvidenceF :: Type -> Type -> Environment -> Type
 data EvidenceF logicalEvidence logicalType scope

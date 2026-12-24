@@ -11,8 +11,24 @@ import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Label.Binding.Type as Label (TypeBinding (..))
 import qualified Semantic.Label.Context as Label (Context, (!-.*), (!=.), (!=.*))
 import Semantic.Stage (Resolve)
-import Semantic.Tree.Type (Type (..))
-import Syntax.Lexer (constructorIdentifier)
+import Semantic.Tree.Type (Synonym (NoSynonym), Type (..))
+import Semantic.Tree.Scheme (Scheme (..))
+import qualified Semantic.Tree.Constraint as Constraint (Constraint (..))
+import qualified Semantic.Tree.Constraints as Semantic (Constraints (..))
+import Semantic.Tree.TypePattern (TypePattern (..))
+import qualified Semantic.Index.Table.Local as Local.Table (Table (..))
+import qualified Semantic.Index.Table.Term as Term.Table (Table (..))
+import qualified Semantic.Index.Table.Type as Type.Table (Table (..))
+import qualified Semantic.Label.Binding.Local as Label (LocalBinding (..))
+import qualified Semantic.Label.Binding.Local as Label.LocalBinding (name)
+import qualified Semantic.Label.Context as Label (Context (..))
+import qualified Data.Vector as Vector ((!))
+import qualified Syntax.Tree.Constraint as Syntax.Constraint (Constraint (..))
+import qualified Syntax.Tree.Constraints as Syntax.Constraints (Constraints (..))
+import qualified Syntax.Tree.Scheme as Syntax (Scheme)
+import qualified Syntax.Tree.Scheme as Syntax.Scheme (Scheme (..))
+import qualified Syntax.Tree.TypePattern as Syntax.TypePattern (TypePattern (..))
+import Syntax.Lexer (constructorIdentifier, operatorType)
 import Syntax.Tree.Marked (Marked (..))
 import qualified Syntax.Tree.Type as Syntax (Type (..))
 import Syntax.Variable
@@ -22,6 +38,7 @@ import Syntax.Variable
     Qualifiers (..),
   )
 import Prelude hiding (Bool (False, True))
+import qualified Prelude (Bool (False))
 
 label :: Label.Context scope -> Type unit Resolve scope -> Syntax.Type ()
 label context = \case
@@ -98,6 +115,7 @@ label context = \case
           count = count - 1
         }
     Type2.NonEmpty -> builtin "NonEmpty"
+    Type2.StrictArrow -> builtin "StrictArrow"
     Type2.Bool -> builtin "Bool"
     Type2.Char -> builtin "Char"
     Type2.ST -> builtin "ST"
@@ -119,6 +137,8 @@ label context = \case
     Type2.Ratio -> builtin "Ratio"
     Type2.Float -> builtin "Float"
     Type2.Double -> builtin "Double"
+    Type2.UnboxedInt -> builtin "Int#"
+    Type2.UnboxedDouble -> builtin "Double#"
     Type2.Num -> builtin "Num"
     Type2.Enum -> builtin "Enum"
     Type2.Bounded -> builtin "Bounded"
@@ -145,11 +165,21 @@ label context = \case
     Type2.Lazy -> builtin "Lazy"
     Type2.Strict -> builtin "Strict"
     Type2.Every -> builtin "Every"
+    Type2.RegionJoin -> operator "\\/"
+    Type2.RegionMeet -> operator "/\\"
+    Type2.RegionXor -> builtin "Xor"
+    Type2.RegionNone -> builtin "None"
+    Type2.RegionAll -> builtin "All"
     where
       builtin name =
         Syntax.Constructor
           { startPosition = (),
             constructor = () :@ hazy :=. constructorIdentifier (pack name)
+          }
+      operator name =
+        Syntax.Constructor
+          { startPosition = (),
+            constructor = () :@ hazy :=. operatorType (pack name)
           }
   List {element} ->
     Syntax.List
@@ -172,12 +202,20 @@ label context = \case
       { startPosition = (),
         parameter = label context parameter,
         operatorPosition = (),
-        result = label context result
+        result = label context result,
+        linear = Prelude.False
       }
   StrictFunction {parameter, result} ->
     Syntax.StrictFunction
       { startPosition = (),
         parameter = label context parameter,
+        operatorPosition = (),
+        result = label context result
+      }
+  SchemeFunction {parameterScheme, result} ->
+    Syntax.SchemeFunction
+      { startPosition = (),
+        parameterScheme = labelScheme context parameterScheme,
         operatorPosition = (),
         result = label context result
       }
@@ -223,3 +261,46 @@ label context = \case
       }
   where
     hazy = Local :. constructorIdentifier (pack "Hazy")
+
+-- |
+-- A scheme as syntax, its variables named as it names them.
+labelScheme :: Label.Context scope -> Scheme unit Resolve scope -> Syntax.Scheme ()
+labelScheme context@Label.Context {terms, locals, types} Scheme {implicit, parameters, constraints, result}
+  | implicit = Syntax.Scheme.Implicit {startPosition = (), constraints = constraints', result = result'}
+  | otherwise =
+      Syntax.Scheme.Explicit
+        { startPosition = (),
+          parameters = (\TypePattern {name} -> Syntax.TypePattern.TypePattern {position = (), name}) <$> parameters,
+          constraints = constraints',
+          result = result'
+        }
+  where
+    inner =
+      Label.Context
+        { terms = Term.Table.Local terms,
+          locals = Local.Table.Local ((\TypePattern {name} -> Label.LocalBinding {name}) <$> Strict.Vector.toLazy parameters) locals,
+          types = Type.Table.Local types
+        }
+    result' = label inner result
+    constraints' = case constraints of
+      Semantic.Constraints required -> Syntax.Constraints.Constraints (labelConstraint <$> required)
+      Semantic.Value {levity} -> Syntax.Constraints.Value {levity = label context levity}
+      Semantic.Lazy -> Syntax.Constraints.Lazy
+      Semantic.Strict -> Syntax.Constraints.Strict
+    labelConstraint = \case
+      Constraint.Constraint {classx, head, arguments} ->
+        Syntax.Constraint.Constraint
+          { startPosition = (),
+            classVariable = case label context (Constructor {startPosition = (), constructorPosition = (), constructor = classx, synonym = NoSynonym}) of
+              Syntax.Constructor {constructor} -> constructor
+              _ -> error "a class that is not named as a type",
+            typeVariable = () :@ Label.LocalBinding.name (Strict.Vector.toLazy parameters' Vector.! head),
+            arguments = label inner <$> arguments
+          }
+      Constraint.Equality {left, right} ->
+        Syntax.Constraint.Equality
+          { startPosition = (),
+            left = label inner left,
+            right = label inner right
+          }
+    parameters' = (\TypePattern {name} -> Label.LocalBinding {name}) <$> parameters

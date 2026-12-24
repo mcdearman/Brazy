@@ -19,6 +19,8 @@ data Index scope
   | IO
   | RealWorld
   | Arrow
+  | -- | The type of a function given its argument evaluated, @!a -> b@.
+    StrictArrow
   | List
   | NonEmpty
   | Tuple !Int
@@ -28,6 +30,10 @@ data Index scope
   | Ratio
   | Float
   | Double
+  | -- | @Int#@: an @Int@ that is always evaluated.
+    UnboxedInt
+  | -- | @Double#@: a @Double@ that is always evaluated.
+    UnboxedDouble
   | Int8
   | Int16
   | Int32
@@ -64,6 +70,22 @@ data Index scope
   | Lazy
   | Strict
   | Every
+  | -- | @r \\/ s@: what regions @r@ and @s@ have between them. A region is
+    -- a set of places that state is kept in, and the state @s@ of an
+    -- @ST s@ action is the region it may touch. A region is a type, as the
+    -- state is in GHC, and regions made with these operators are worked out
+    -- by Boolean unification (see "Semantic.Unify.Region").
+    RegionJoin
+  | -- | @r /\\ s@: what @r@ and @s@ have in common.
+    RegionMeet
+  | -- | What one of two regions has and the other does not. The unifier
+    -- writes regions it works out with this, 'RegionMeet' and the two
+    -- regions below, as a sum of products.
+    RegionXor
+  | -- | The region with nothing in it, of an action that touches no state.
+    RegionNone
+  | -- | The region with everything in it.
+    RegionAll
   deriving (Show, Eq, Ord)
 
 data Split scope
@@ -81,6 +103,7 @@ split = \case
   IO -> Builtin IO
   RealWorld -> Builtin RealWorld
   Arrow -> Builtin Arrow
+  StrictArrow -> Builtin StrictArrow
   List -> Builtin List
   NonEmpty -> Builtin NonEmpty
   Tuple count -> Builtin (Tuple count)
@@ -90,6 +113,8 @@ split = \case
   Ratio -> Builtin Ratio
   Float -> Builtin Float
   Double -> Builtin Double
+  UnboxedInt -> Builtin UnboxedInt
+  UnboxedDouble -> Builtin UnboxedDouble
   Int8 -> Builtin Int8
   Int16 -> Builtin Int16
   Int32 -> Builtin Int32
@@ -126,6 +151,11 @@ split = \case
   Lazy -> Builtin Lazy
   Strict -> Builtin Strict
   Every -> Builtin Every
+  RegionJoin -> Builtin RegionJoin
+  RegionMeet -> Builtin RegionMeet
+  RegionXor -> Builtin RegionXor
+  RegionNone -> Builtin RegionNone
+  RegionAll -> Builtin RegionAll
 
 unlocal :: Index (Local ':+ scope) -> Index scope
 unlocal index = case split index of

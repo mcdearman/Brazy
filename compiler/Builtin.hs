@@ -53,7 +53,14 @@ extensions =
       constructorFields = False,
       permissiveUpdates = False,
       postfixOperators = True,
-      hygienicHiding = False
+      hygienicHiding = False,
+      regions = False,
+      constrainedGeneralisation = True,
+      magicHash = True,
+      structDeclarations = False,
+      bangPatterns = True,
+      linearTypes = False,
+      inlineFunctions = False
     }
 
 abort :: a

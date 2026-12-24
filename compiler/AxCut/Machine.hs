@@ -387,6 +387,12 @@ apply world primitive arguments = case (primitive, arguments) of
     pure (Int (fromIntegral address))
   (Field index, [Data _ fields])
     | index < length fields -> pure $ fields !! index
+  -- A struct is held here as a constructed value is: how it is laid out
+  -- is the native code's.
+  (StructNew doubles, fields)
+    | length fields == length doubles -> pure $ Data 0 fields
+  (StructField index _, [Data _ fields])
+    | index < length fields -> pure $ fields !! index
   (Error, [Text message]) -> do
     hPutStrLn stderr (unpack message)
     exitFailure

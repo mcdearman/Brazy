@@ -26,7 +26,7 @@ data ConstraintsF logical scope
   | Value
       { levity :: !(TypeF logical scope)
       }
-  deriving (Show)
+  deriving (Show, Eq)
 
 instance (Show logical) => Scope.Show (ConstraintsF logical) where
   showsPrec = showsPrec

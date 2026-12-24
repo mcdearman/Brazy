@@ -14,7 +14,7 @@ import qualified Data.Strict.Vector1 as Strict (Vector1, fromNonEmpty)
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
 import Syntax.FreeVariables (TermBindingVariables (..))
-import qualified Syntax.Lexer as Lexer (variableIdentifier)
+import qualified Syntax.Lexer as Lexer (Lexeme (Inline, Struct), variableIdentifier)
 import Syntax.Parser
   ( Parser,
     asum,
@@ -29,6 +29,7 @@ import Syntax.Parser
     sepByComma,
     text,
     token,
+    token',
     try,
     (<**>),
   )
@@ -46,6 +47,7 @@ import qualified Syntax.Tree.Constraints as Constraints
 import Syntax.Tree.Constraints (Constraints)
 import Syntax.Tree.Data (Data)
 import qualified Syntax.Tree.Data as Data
+import qualified Syntax.Tree.Constructor as Constructor
 import Syntax.Tree.Fixity (Fixity)
 import Syntax.Tree.Import (Import)
 import qualified Syntax.Tree.Import as Import
@@ -182,6 +184,16 @@ data Declaration position
     Default
       { startPosition :: !position,
         defaultTypes :: !(Strict.Vector (Marked.QualifiedConstructorIdentifier position))
+      }
+  | -- |
+    -- > inline f, g
+    --
+    -- Where the @InlineFunctions@ extension is on: functions at the top of
+    -- the module that are put where they are used, and are not in the
+    -- program that runs.
+    Inline
+      { startPosition :: !position,
+        inlineNames :: !(Strict.Vector1 (Marked Variable position))
       }
   | -- |
     -- > {-# UNORDEREDRECORDS A #-}
@@ -375,6 +387,12 @@ parse =
         <*> Brand.parse
         <*> typeHead
         <*> Data.parse,
+      -- @struct@ is a keyword only before the name of a type, where the
+      -- @StructDeclarations@ extension is on (see 'Lexer.structKeywords'),
+      -- so that a program may still name something @struct@.
+      structx
+        <$> (structHead <$> position <* token' Lexer.Struct <*> typeHead)
+        <*> Data.parse,
       kindAnnotation
         <$> try (token "type" *> (Strict.fromNonEmpty <$> sepBy1Comma Marked.parse) <* token "::")
         <*> Type.parse,
@@ -389,11 +407,13 @@ parse =
       fromClass <$> ClassDeclaration.parse,
       fromImport <$> Import.parse,
       defaultx <$> position <*> (token "default" *> betweenParens (Strict.Vector.fromList <$> sepByComma Marked.parse)),
+      inlinex <$> position <*> (token' Lexer.Inline *> (Strict.fromNonEmpty <$> sepBy1Comma Marked.parseLiteral)),
       unordered <$> betweenUnorderedPragma (Strict.fromNonEmpty <$> sepBy1Comma Marked.parseLiteral),
       fields <$> betweenFieldPragma (Strict.fromNonEmpty <$> sepBy1Comma Marked.parseLiteral)
     ]
   where
     defaultx startPosition defaultTypes = Default {startPosition, defaultTypes}
+    inlinex startPosition inlineNames = Inline {startPosition, inlineNames}
     unordered constructorNames =
       Unordered
         { constructorNames
@@ -415,6 +435,12 @@ parse =
           parameters,
           typeDefinition
         }
+    -- A field of a struct is held as a value, so it is strict whether it
+    -- says so or not.
+    structHead startPosition head = datax startPosition Brand.Struct head
+    structx make dataDefinition = make $ case dataDefinition of
+      Data.ADT {constructors, derivingx} -> Data.ADT {constructors = Constructor.strictly <$> constructors, derivingx}
+      gadt -> gadt
     datax startPosition brand (typePosition, typeName, parameters) dataDefinition =
       Data
         { startPosition,

@@ -4,6 +4,7 @@
 -- Parser syntax tree for constructors
 module Syntax.Tree.Constructor where
 
+import Data.Foldable (toList)
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
 import Syntax.FreeVariables (TermBindingVariables (..))
@@ -50,6 +51,24 @@ data Constructor position
         fields :: !(Strict.Vector (Field position))
       }
   deriving (Show)
+
+-- |
+-- The constructor with each field that has nothing written made strict.
+strictly :: Constructor position -> Constructor position
+strictly = \case
+  Constructor {constructor, entries} -> Constructor {constructor, entries = Entry.strictly <$> entries}
+  Infix {left, constructor, right} -> Infix {left = Entry.strictly left, constructor, right = Entry.strictly right}
+  Record {constructor, fields} -> Record {constructor, fields = strictField <$> fields}
+  where
+    strictField Field.Field {names, entry} = Field.Field {names, entry = Entry.strictly entry}
+
+-- |
+-- What a constructor holds, in order.
+held :: Constructor position -> [Entry]
+held = \case
+  Constructor {entries} -> toList entries
+  Infix {left, right} -> [left, right]
+  Record {fields} -> [entry | Field.Field {names, entry} <- toList fields, _ <- toList names]
 
 instance TermBindingVariables Constructor where
   termBindingVariables = \case

@@ -100,6 +100,11 @@ data Lexeme
   | !Qualifiers :=: !ConstructorSymbol
   | Integer !Integer
   | Float !Rational
+  | -- | A number written with a @#@ after it, @3#@: an @Int#@.
+    UnboxedInteger !Integer
+  | -- | A number written with a point and @##@ after it, @2.5##@: a
+    -- @Double#@.
+    UnboxedFloat !Rational
   | Char !Char
   | String !StringLiteral
   | OpenParen
@@ -148,6 +153,20 @@ data Lexeme
   | Tilde
   | -- | A @!@ written before what it is of, as in a bang pattern.
     Bang
+  | -- | The @-[@ that opens the region of an ST arrow, @a -[s]> b@, where
+    -- the @Regions@ extension is on.
+    OpenRegionArrow
+  | -- | The @]>@ that closes it.
+    CloseRegionArrow
+  | -- | The @struct@ that starts the declaration of a struct, where the
+    -- @StructDeclarations@ extension is on.
+    Struct
+  | -- | The @%1 ->@ of a linear function, @a %1 -> b@, where the
+    -- @LinearTypes@ extension is on.
+    LinearArrow
+  | -- | The @inline@ that starts the declaration of inline functions, where
+    -- the @InlineFunctions@ extension is on.
+    Inline
   | ThickArrow
   | Unordered
   | Fields
@@ -194,6 +213,12 @@ data Extension
   | PermissiveUpdates
   | PostfixOperators
   | HygienicHiding
+  | Regions
+  | ConstrainedGeneralisation
+  | MagicHash
+  | StructDeclarations
+  | LinearTypes
+  | InlineFunctions
   deriving (Show, Bounded, Enum)
 
 data Toggle
@@ -214,6 +239,13 @@ extend extension = \case
     PermissiveUpdates -> extension {permissiveUpdates = True}
     PostfixOperators -> extension {postfixOperators = True}
     HygienicHiding -> extension {hygienicHiding = True}
+    Regions -> extension {regions = True}
+    ConstrainedGeneralisation -> extension {constrainedGeneralisation = True}
+    MagicHash -> extension {magicHash = True}
+    StructDeclarations -> extension {structDeclarations = True}
+    BangPatterns -> extension {bangPatterns = True}
+    LinearTypes -> extension {linearTypes = True}
+    InlineFunctions -> extension {inlineFunctions = True}
     _ -> extension
   NoExtension position removal -> case removal of
     ImplicitPrelude -> extension {implicitPrelude = False}
@@ -223,6 +255,13 @@ extend extension = \case
     PermissiveUpdates -> extension {permissiveUpdates = False}
     PostfixOperators -> extension {postfixOperators = False}
     HygienicHiding -> extension {hygienicHiding = False}
+    Regions -> extension {regions = False}
+    ConstrainedGeneralisation -> extension {constrainedGeneralisation = False}
+    MagicHash -> extension {magicHash = False}
+    StructDeclarations -> extension {structDeclarations = False}
+    BangPatterns -> extension {bangPatterns = False}
+    LinearTypes -> extension {linearTypes = False}
+    InlineFunctions -> extension {inlineFunctions = False}
     extension -> cannotTurnoff extension
     where
       cannotTurnoff = cannotTurnoffExtension position . formatExtension
@@ -247,6 +286,8 @@ instance Format Lexeme where
     qualifiers :=: name -> format qualifiers <> format name
     Integer value -> fromString (show value)
     Float value -> fromString (show value)
+    UnboxedInteger value -> fromString (show value) <> fromString "#"
+    UnboxedFloat value -> fromString (show value) <> fromString "##"
     Char value ->
       mconcat
         [ Builder.singleton '\'',
@@ -311,6 +352,11 @@ instance Format Lexeme where
     At -> pack "@"
     Tilde -> pack "~"
     Bang -> pack "!"
+    OpenRegionArrow -> pack "-["
+    CloseRegionArrow -> pack "]>"
+    Struct -> pack "struct"
+    LinearArrow -> pack "%1 ->"
+    Inline -> pack "inline"
     ThickArrow -> pack "=>"
     value -> toStrict $ Builder.toLazyText $ format value
 
@@ -339,7 +385,7 @@ runVariableIdentifier :: VariableIdentifier -> Text
 runVariableIdentifier (VariableIdentifier' name) = name
 
 variableIdentifier :: Text -> VariableIdentifier
-variableIdentifier = parse (flip seq <$> varid <*> eof) . startStream internal
+variableIdentifier = parse (flip seq <$> varid True <*> eof) . startStream internal
 
 instance Show VariableIdentifier where
   showsPrec fixity (VariableIdentifier' text) = showsPrec fixity text
@@ -363,7 +409,7 @@ operatorType :: Text -> ConstructorIdentifier
 operatorType = ConstructorIdentifier'
 
 constructorIdentifier :: Text -> ConstructorIdentifier
-constructorIdentifier = parse (flip seq <$> conid <*> eof) . startStream internal
+constructorIdentifier = parse (flip seq <$> conid True <*> eof) . startStream internal
 
 instance Show ConstructorIdentifier where
   showsPrec fixity (ConstructorIdentifier' text) = showsPrec fixity text
@@ -605,8 +651,21 @@ legalChar letter =
       letter == '\''
     ]
 
-varid :: Parser Stream VariableIdentifier
-varid = satifyBind Strings.variableIdentifier pop
+-- |
+-- The name an identifier starts with: its letters, and, where the
+-- @MagicHash@ extension is on, any @#@s straight after them, as GHC has it,
+-- so that @Int#@ and @x#@ are names. Where it is off, @a#b@ is the operator
+-- @#@ between two names, as the report has it. The names the compiler
+-- itself makes may always end in @#@s.
+named :: Bool -> Text -> Text
+named hashes stream
+  | hashes = letters <> Text.takeWhile (== '#') (Text.drop (Text.length letters) stream)
+  | otherwise = letters
+  where
+    letters = Text.takeWhile legalChar stream
+
+varid :: Bool -> Parser Stream VariableIdentifier
+varid hashes = satifyBind Strings.variableIdentifier pop
   where
     pop Stream {location, stream} = case Text.uncons stream of
       Just (letter, _)
@@ -620,11 +679,11 @@ varid = satifyBind Strings.variableIdentifier pop
                 }
         where
           value = VariableIdentifier' name
-          name = Text.takeWhile legalChar stream
+          name = named hashes stream
       _ -> Fail
 
-conid :: Parser Stream ConstructorIdentifier
-conid = satifyBind Strings.constructorIdentifier pop
+conid :: Bool -> Parser Stream ConstructorIdentifier
+conid hashes = satifyBind Strings.constructorIdentifier pop
   where
     pop Stream {location, stream} = case Text.uncons stream of
       Just (letter, _)
@@ -637,7 +696,7 @@ conid = satifyBind Strings.constructorIdentifier pop
                 }
         where
           value = ConstructorIdentifier' name
-          name = Text.takeWhile legalChar stream
+          name = named hashes stream
       _ -> Fail
 
 varsym :: Parser Stream VariableSymbol
@@ -680,14 +739,14 @@ consym = satifyBind Strings.constructorSymbol pop
           name = Text.takeWhile isSymbol stream
       _ -> Fail
 
-identifier :: Parser Stream Lexeme
-identifier = ($ []) <$> identifier
+identifier :: Bool -> Parser Stream Lexeme
+identifier hashes = ($ []) <$> identifier
   where
     identifier :: Parser Stream ([Category] -> Lexeme)
     identifier =
       asum
-        [ varid' <$> varid,
-          conid' <$> conid <*> property,
+        [ varid' <$> varid hashes,
+          conid' <$> conid hashes <*> property,
           varsym' <$> varsym,
           consym' <$> consym
         ]
@@ -700,9 +759,23 @@ identifier = ($ []) <$> identifier
         consym' name path = qualify path :=: name
         property = optional (try (char '.' *> identifier))
 
-number :: Parser Stream Lexeme
-number = try nondecimal <|> read <$> number <**> postfix
+number :: Bool -> Parser Stream Lexeme
+number magic = (try nondecimal <|> read <$> number <**> postfix) <**> hashes
   where
+    -- A number at an unboxed type, where the @MagicHash@ extension is on:
+    -- @3#@ is an @Int#@ and @2.5##@ a @Double#@.
+    hashes
+      | magic = asum [try floating, try integral, pure id]
+      | otherwise = pure id
+      where
+        floating = unboxedFloat <$ string (pack "##")
+        integral = unboxedInteger <$ char '#'
+        unboxedFloat = \case
+          Float value -> UnboxedFloat value
+          lexeme -> lexeme
+        unboxedInteger = \case
+          Integer value -> UnboxedInteger value
+          lexeme -> lexeme
     number :: Parser Stream String
     number = Applicative.some digit
     nondecimal = parse <$> char '0' <*> asum nonbinary
@@ -857,11 +930,23 @@ multilineText = String . process <$ string (pack "\"\"\"") <*> raw
         ]
     gap = Gap <$ char '&' <|> Gap <$ spaces <* char '\\'
 
-lexeme :: Parser Stream Lexeme
-lexeme = try charText <|> special <|> number <|> identifier <|> reserved <|> multilineText <|> stringText
+-- |
+-- A lexeme, with names and numbers that end in @#@s where the flag, the
+-- @MagicHash@ extension, says.
+lexeme :: Bool -> Parser Stream Lexeme
+lexeme hashes =
+  asum
+    [ try charText,
+      special,
+      number hashes,
+      identifier hashes,
+      reserved,
+      multilineText,
+      stringText
+    ]
 
 lex :: String -> Lexeme
-lex = parse (flip seq <$> lexeme <*> eof) . startStream internal . pack
+lex = parse (flip seq <$> lexeme True <*> eof) . startStream internal . pack
 
 instance IsString Lexeme where
   fromString = lex
@@ -956,29 +1041,30 @@ toggle =
     extension = asum [token <$ string text | (text, token) <- extensionRelation]
     noExtension = asum [token <$ string text | (text, token) <- noExtensionRelation]
 
-premarked :: Parser Stream Premarked
-premarked =
+premarked :: Bool -> Parser Stream Premarked
+premarked hashes =
   asum
-    [ spaces *> premarked,
-      comment *> premarked,
+    [ spaces *> rest,
+      comment *> rest,
       pragma,
-      ncomment *> premarked,
+      ncomment *> rest,
       token,
       done
     ]
   where
+    rest = premarked hashes
     pragma = position <* string (pack "{-#") <* (spaces <|> pure ()) <**> body
-    body = known <|> const <$ ncommentBody <*> premarked
+    body = known <|> const <$ ncommentBody <*> rest
     known =
       asum
-        [ record <$> (stringIgnoreCase (pack "unorderedrecords") *> position) <*> premarked,
-          fields <$> (stringIgnoreCase (pack "constructorfields") *> position) <*> premarked,
-          builtin <$> (stringIgnoreCase (pack "builtin") *> position) <*> premarked
+        [ record <$> (stringIgnoreCase (pack "unorderedrecords") *> position) <*> rest,
+          fields <$> (stringIgnoreCase (pack "constructorfields") *> position) <*> rest,
+          builtin <$> (stringIgnoreCase (pack "builtin") *> position) <*> rest
         ]
     record position' premarked position = Premark position Unordered position' premarked
     builtin position' premarked position = Premark position Builtin position' premarked
     fields position' premarked position = Premark position Fields position' premarked
-    token = Premark <$> position <*> lexeme <*> position <*> premarked
+    token = Premark <$> position <*> lexeme hashes <*> position <*> rest
     done = Predone <$> position <* eof
 
 trailingLine :: Position -> Premarked -> Bool
@@ -1145,8 +1231,102 @@ layout ms (Done position True) =
 
 lexer :: Extensions -> Parser Stream (Lexer, Extensions)
 lexer baseline = do
-  extensions <- header
-  premark <- premarked
-  let marked = mark (bangs premark)
+  toggles <- header
+  let extended = foldl extend baseline toggles
+  premark <- premarked (magicHash extended)
+  let arrows = if regions extended then regionArrows else id
+      strict = if bangPatterns extended then bangs else id
+      structs = if structDeclarations extended then structKeywords else id
+      linear = if linearTypes extended then linearArrows else id
+      inlines = if inlineFunctions extended then inlineKeywords else id
+      marked = mark (strict (inlines (structs (linear (arrows premark)))))
       rendered = layout [] marked
-  pure (rendered, foldl extend baseline extensions)
+  pure (rendered, extended)
+
+-- |
+-- Where the @InlineFunctions@ extension is on, an @inline@ written before a
+-- variable's name is the keyword that declares inline functions, as in
+-- @inline square, cube@. Anything else written @inline@ is a name.
+inlineKeywords :: Premarked -> Premarked
+inlineKeywords = \case
+  Premark start lexeme end rest@(Premark _ (Local :-. _) _ _)
+    | lexeme == inline -> Premark start Inline end (inlineKeywords rest)
+  Premark start lexeme end rest -> Premark start lexeme end (inlineKeywords rest)
+  Predone position -> Predone position
+  where
+    inline = Local :-. VariableIdentifier' (pack "inline")
+
+-- |
+-- Where the @LinearTypes@ extension is on, a @%@ written straight before a
+-- @1@, with an arrow after them, is the arrow of a linear function, as in
+-- GHC: @a %1 -> b@. Anything else is the operators and numbers it is
+-- written as.
+linearArrows :: Premarked -> Premarked
+linearArrows = \case
+  Premark start lexeme end (Premark start' (Integer 1) _ (Premark _ RightArrow end' rest))
+    | lexeme == percent,
+      line end == line start',
+      column end == column start' ->
+        Premark start LinearArrow end' (linearArrows rest)
+  Premark start lexeme end rest -> Premark start lexeme end (linearArrows rest)
+  Predone position -> Predone position
+  where
+    percent = Local :-: VariableSymbol' (pack "%")
+
+-- |
+-- Where the @StructDeclarations@ extension is on, a @struct@ written before
+-- the name of a type, a constructor's name, is the keyword that starts the
+-- declaration of a struct. Anything else written @struct@ is a name, as it
+-- is everywhere where the extension is off, so @struct x = x@ still
+-- defines a function.
+structKeywords :: Premarked -> Premarked
+structKeywords = \case
+  Premark start lexeme end rest@(Premark _ (Local :=. _) _ _)
+    | lexeme == struct -> Premark start Struct end (structKeywords rest)
+  Premark start lexeme end rest -> Premark start lexeme end (structKeywords rest)
+  Predone position -> Predone position
+  where
+    struct = Local :-. VariableIdentifier' (pack "struct")
+
+-- |
+-- The brackets of ST arrows, @a -[s]> b@, where the @Regions@ extension is
+-- on: a @-@ written straight before a @[@ opens one if the @]@ that closes
+-- that @[@ has a @>@ written straight after it, and that @]@ and @>@ close
+-- it. Anything else is the operators and brackets it is written as, so
+-- @x -[1] !! 0@ is still an expression.
+regionArrows :: Premarked -> Premarked
+regionArrows premarked = rebuild (go tokens)
+  where
+    (tokens, done) = flatten premarked
+    flatten = \case
+      Predone position -> ([], position)
+      Premark start lexeme end rest ->
+        let (rest', position) = flatten rest
+         in ((start, lexeme, end) : rest', position)
+    rebuild = foldr (\(start, lexeme, end) rest -> Premark start lexeme end rest) (Predone done)
+    go = \case
+      (start, lexeme, end) : (start', OpenBracket, end') : rest
+        | lexeme == minus,
+          same end start',
+          Just (inside, close, after) <- closing (0 :: Int) [] rest ->
+            (start, OpenRegionArrow, end') : go inside ++ close : go after
+      token : rest -> token : go rest
+      [] -> []
+    -- The @]@ that closes the bracket that is open, if a @>@ is written
+    -- straight after it: what comes before it, the two as one, and what
+    -- comes after them.
+    closing depth before = \case
+      (start, CloseBracket, end) : (start', greater, end') : rest
+        | depth == 0,
+          greater == greaterThan,
+          same end start' ->
+            Just (reverse before, (start, CloseRegionArrow, end'), rest)
+      token@(_, CloseBracket, _) : rest
+        | depth == 0 -> Nothing
+        | otherwise -> closing (depth - 1) (token : before) rest
+      token@(_, OpenBracket, _) : rest -> closing (depth + 1) (token : before) rest
+      token : rest -> closing depth (token : before) rest
+      [] -> Nothing
+    minus = Local :-: VariableSymbol' (pack "-")
+    greaterThan = Local :-: VariableSymbol' (pack ">")
+    same one other = line one == line other && column one == column other

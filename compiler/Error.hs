@@ -93,14 +93,26 @@ module Error
     universeMustBeSmall,
     uncheckable,
     invalidNewtype,
+    invalidStruct,
     maskError,
     orphanInstance,
     improperBindingGroup,
     cannotDerive,
     derivingRequired,
+    derivingHidden,
     partialSynonym,
     derivingNonEnum,
     strictDeclaration,
+    nestedStrictness,
+    strictValueForm,
+    lazyUnboxed,
+    lazyUnboxedField,
+    linearUnused,
+    linearUsedMore,
+    linearBranches,
+    linearPattern,
+    inlineUnknown,
+    inlineRecursive,
     unsupportedFeatureRunST,
     unsupportedFeatureConstraintedTypeDefaulting,
     unsupportedFeatureStrictFunctions,
@@ -309,6 +321,7 @@ data Type
   | MismatchedConstructorArguments
   | UniverseMustBeSmall
   | Uncheckable
+  | InvalidStruct
   | InvalidNewtype
   | Mismask
   | OrphanInstance
@@ -318,6 +331,12 @@ data Type
   | PartialSynonym
   | DerivingNonEnum
   | StrictDeclaration
+  | NestedStrictness
+  | StrictValueForm
+  | LazyUnboxed
+  | NonLinear
+  | LinearPattern
+  | InvalidInline
   deriving (Show, Eq, Enum, Bounded)
 
 types :: Map String Type
@@ -514,9 +533,14 @@ illegalConstraint :: Position -> a
 illegalConstraint position =
   errorAt IllegalConstraint position $ fromString "illegal constraint"
 
-mismatchSelectorTypes :: Position -> a
-mismatchSelectorTypes position =
-  errorAt MismatchedSelectorTypes position $ fromString "mismatched selector types"
+-- |
+-- A field that its constructors hold at types that cannot be made the same,
+-- used where it would have to be one type: as a selector, or in a record
+-- update. The second position is where the field is declared.
+mismatchSelectorTypes :: Position -> Position -> a
+mismatchSelectorTypes position declared =
+  errorAlso MismatchedSelectorTypes position [declared] $
+    fromString "mismatched selector types: the constructors hold this field at types that cannot be made the same, so it can only be built and matched, not selected or updated"
 
 badRunSTCall :: Position -> b
 badRunSTCall position =
@@ -573,6 +597,11 @@ mismatchedConstructorArguments :: Position -> a
 mismatchedConstructorArguments position =
   errorAt MismatchedConstructorArguments position $ fromString "mismatched number of constructor arguments"
 
+invalidStruct :: Position -> a
+invalidStruct position =
+  errorAt InvalidStruct position $
+    fromString "a struct has one constructor, written as data's is, and each of its fields is an Int# or a Double#"
+
 invalidNewtype :: Position -> a
 invalidNewtype position = errorAt InvalidNewtype position $ fromString "Invalid newtype definition"
 
@@ -604,6 +633,11 @@ derivingRequired position =
   errorAt CannotDerive position $
     fromString "cannot derive an instance for a type with a constructor that requires something of its types"
 
+derivingHidden :: Position -> a
+derivingHidden position =
+  errorAt CannotDerive position $
+    fromString "cannot derive an instance that compares two values of a constructor that hides a type and requires something of it"
+
 partialSynonym :: Position -> a
 partialSynonym position = errorAt PartialSynonym position $ fromString "not enough type synonym arguments"
 
@@ -612,6 +646,64 @@ derivingNonEnum position = errorAt DerivingNonEnum position $ fromString "data t
 
 strictDeclaration :: Position -> a
 strictDeclaration position = errorAt StrictDeclaration position $ fromString "declarations cannot be strict"
+
+strictValueForm :: Position -> a
+strictValueForm position =
+  errorAt StrictValueForm position $
+    fromString "a strict definition at the top of a module must already be a value: a lambda, a function with arguments, a literal of a built-in type, or a constructor; without the ! it is lazy"
+
+lazyUnboxed :: Position -> a
+lazyUnboxed position =
+  errorAt LazyUnboxed position $
+    fromString "a value of an unboxed type, such as Int# or Double#, is always evaluated, so it cannot be bound lazily: bind it strictly, with ! before its type, as in !Int# -> Int# or x :: !Int#, or, where a function or a case binds it, with a bang pattern, !x"
+
+lazyUnboxedField :: Position -> a
+lazyUnboxedField position =
+  errorAt LazyUnboxed position $
+    fromString "a field of an unboxed type, such as Int# or Double#, holds a value, so it cannot be lazy: write ! before its type"
+
+-- | A linear name that is not used.
+linearUnused :: Position -> Builder -> a
+linearUnused position name =
+  errorAt NonLinear position $
+    name <> fromString " is linear, so it has to be used exactly once, but it is never used"
+
+-- | A linear name that is used more than once, or where it may be.
+linearUsedMore :: Position -> Builder -> a
+linearUsedMore position name =
+  errorAt NonLinear position $
+    name
+      <> fromString
+        " is linear, so it has to be used exactly once, but it is used more than once, or where it may be: in a lambda, a local definition, a guard, a do block or a comprehension, or given to a function or operator that is not known to be linear in it (only a signature in the same module says so)"
+
+-- | A linear name that one branch uses and another does not.
+linearBranches :: Position -> Builder -> a
+linearBranches position name =
+  errorAt NonLinear position $
+    name <> fromString " is linear, so each branch has to use it exactly once, but some branches here use it and others do not"
+
+-- | A pattern of something linear that does not keep all of it.
+linearPattern :: Position -> a
+linearPattern position =
+  errorAt LinearPattern position $
+    fromString "what is linear has to be used whole: its pattern may take it apart with constructors and name what it holds, but not leave any of it with _, be lazy with ~, or name it twice with @"
+
+-- | An inline declaration of something that is not a function of the module.
+inlineUnknown :: Position -> a
+inlineUnknown position =
+  errorAt InvalidInline position $
+    fromString "only a definition at the top of this module can be declared inline"
+
+-- | An inline function that would be put inside itself.
+inlineRecursive :: Position -> a
+inlineRecursive position =
+  errorAt InvalidInline position $
+    fromString "an inline function is put where it is used, so it cannot use itself, or another inline function that uses it"
+
+nestedStrictness :: Position -> a
+nestedStrictness position =
+  errorAt NestedStrictness position $
+    fromString "a strictness cannot be inside another, as in !(!t): give it once"
 
 strictFunctions = fromString "strict functions"
 

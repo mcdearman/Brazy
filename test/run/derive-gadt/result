@@ -1,0 +1,6 @@
+(Tagged 'x',Untagged 1)
+(True,False)
+(Wrap (Just 'x') "y",True)
+Swap 'x' True
+(Circle 1.5,Square 2,False)
+(Node {left = Leaf, value = 'x', right = Node {left = Leaf, value = 'y', right = Leaf}},True)

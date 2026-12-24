@@ -18,7 +18,7 @@ import qualified Semantic.Index.Evidence0 as Evidence0
 import qualified Semantic.Index.Local as Local
 import qualified Semantic.Index.Term as Term
 import qualified Semantic.Index.Type2 as Type2
-import Semantic.Scope (Environment (..), Local, SimpleDeclaration, Singleton (Singleton))
+import Semantic.Scope (Environment (..), Global, Local, SimpleDeclaration, Singleton (Singleton))
 import Semantic.Shift (shift)
 import qualified Semantic.Shift as Shift
 import Prelude hiding (Functor, map)
@@ -48,6 +48,14 @@ data Category term types evidences scope1 scope2 where
     !(Shift.Category scope scope') ->
     !(term (Local ':+ scope')) ->
     Category term types evidences (SimpleDeclaration ':+ scope) scope'
+  -- |
+  -- Replace each definition at the top of a module that is given, by its
+  -- module and its place there, with what it is defined as: see
+  -- "Core.Inline". The expression is instanciated with whatever arguments
+  -- the variable has.
+  Inline ::
+    (Int -> Int -> Strict.Maybe (term (Local ':+ Global))) ->
+    Category term types evidences Global Global
 
 -- |
 -- 'Over', except that a shift under a binder is still a shift. The fields
@@ -68,6 +76,7 @@ anyTerm = \case
   Over category -> Over (anyTerm category)
   SubstituteLocal category types evidences -> SubstituteLocal category types evidences
   SubstituteLet category _ -> SubstituteLet category Singleton
+  Inline _ -> Lift Shift.Id
 
 anyType :: Category term types evidences scope1 scope2 -> Category term Singleton evidences scope1 scope2
 anyType = \case
@@ -75,6 +84,7 @@ anyType = \case
   Over category -> Over (anyType category)
   SubstituteLocal category _ evidences -> SubstituteLocal category Singleton evidences
   SubstituteLet category term -> SubstituteLet category term
+  Inline found -> Inline found
 
 anyEvidence :: Category term types evidences scope1 scope2 -> Category term types Singleton scope1 scope2
 anyEvidence = \case
@@ -82,6 +92,7 @@ anyEvidence = \case
   Over category -> Over (anyEvidence category)
   SubstituteLocal category types _ -> SubstituteLocal category types Singleton
   SubstituteLet category term -> SubstituteLet category term
+  Inline found -> Inline found
 
 general :: Category term types evidences scope1 scope2 -> Shift.Category scope1 scope2
 general = \case
@@ -89,12 +100,14 @@ general = \case
   Over category -> Shift.Over (general category)
   SubstituteLocal general _ _ -> general Shift.:. Shift.Unshift (error "bad general")
   SubstituteLet general _ -> general Shift.:. Shift.Unshift (error "bad general")
+  Inline _ -> Shift.Id
 
 lookupTerm ::
   Category Expression types evidences scope1 scope2 ->
   Term.Index scope1 ->
   Strict.Maybe (Expression (Local ':+ scope2))
 lookupTerm (SubstituteLet _ term) Term.SimpleDeclaration = Strict.Just $ term
+lookupTerm (Inline found) (Term.Global global local) = found global local
 lookupTerm (Over substitute) (Term.Shift index) =
   Shift.map (Shift.Over Shift.Shift) <$> lookupTerm substitute index
 lookupTerm _ _ = Strict.Nothing

@@ -8,6 +8,7 @@ module Core.Tree.Forall where
 import qualified Core.Substitute as Substitute
 import Core.Tree.Constraints (ConstraintsF (..))
 import qualified Core.Tree.Constraints as Constraints
+import qualified Core.Tree.Constraint as Constraint (ConstraintF (..))
 import Core.Tree.Type (TypeF)
 import qualified Core.Tree.Type as Type
 import qualified Core.Type.Show as Core (Show (..))
@@ -21,6 +22,7 @@ import qualified Semantic.Scope as Scope
 import Semantic.Shift (shift)
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
+import qualified Semantic.Index.Type2 as Type2
 import Semantic.Stage (Check)
 import qualified Semantic.Tree.Scheme as Solved
 import qualified Semantic.Tree.TypePattern as Solved.TypePattern
@@ -92,6 +94,40 @@ mono levity result =
       constraints = Value {levity},
       result = shift result
     }
+
+-- |
+-- Whether two schemes are the same, as types are: with the same variables
+-- of the same kinds, requiring the same, of the same type.
+equal :: (Eq logical) => ForallOver TypeF logical scope -> ForallOver TypeF logical scope -> Bool
+equal scheme1 scheme2 =
+  parameters scheme1 == parameters scheme2
+    && constraints scheme1 == constraints scheme2
+    && result scheme1 == result scheme2
+
+-- |
+-- The type of a function whose parameter has a scheme. One whose scheme is
+-- no more than a type at a levity that is known is a plain function, or
+-- one that is given its argument evaluated, @!a -> b@.
+function :: ForallOver TypeF Void scope -> TypeF Void scope -> TypeF Void scope
+function scheme@ForallOver {parameters, constraints, result} given
+  | null parameters,
+    Value {levity} <- constraints =
+      let plain = Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result
+       in case levity of
+            Type.Constructor Type2.Lazy -> Type.Function plain given
+            Type.Constructor Type2.Strict -> Type.Constructor Type2.StrictArrow `Type.Call` plain `Type.Call` given
+            _ -> Type.SchemeFunction scheme given
+  | otherwise = Type.SchemeFunction scheme given
+
+-- |
+-- The logical variables of a scheme, wherever they are in it.
+logicals :: ForallOver TypeF logical scope -> [logical]
+logicals ForallOver {parameters, constraints, result} =
+  foldMap Type.logicals parameters ++ required ++ Type.logicals result
+  where
+    required = case constraints of
+      Value {levity} -> Type.logicals levity
+      Constraints constraints -> foldMap (foldMap Type.logicals . Constraint.arguments) constraints
 
 reinstanciate :: ForallOver typef logical scope -> ForallOver typef logical scope
 reinstanciate = \case

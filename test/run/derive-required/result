@@ -1,0 +1,7 @@
+[Showable 'x',Showable 1,Showable [Showable ()]]
+[Some [True] (Just False),Some "" Nothing,None]
+Pretty' True
+(True,True,GT)
+(Plain 3,True)
+(Labelled 'x' (Just ()),Labelled (Labelled () "") (-1))
+[Rec {item = Just (-1), count = 2},(:&) 'x' [()]]

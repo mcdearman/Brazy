@@ -1,0 +1,8 @@
+plain: forced
+boxed: not forced
+record: not forced
+lazy: not forced
+strict: forced
+55
+4
+[1,3]

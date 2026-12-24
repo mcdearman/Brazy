@@ -1,3 +1,4 @@
+{-# LANGUAGE MagicHash #-}
 -- |
 -- This module contains helpers that the runtime calls into. This is mainly
 -- for type class defaults and instances that are necessarily part of the
@@ -1438,31 +1439,38 @@ instance Read HelperFloat where
 
 newtype HelperDouble = HelperDouble Double
 
--- What the runtime has for a Double: see "Hazy". The functions and
--- operators are known by number.
+-- What the runtime has for a Double: see "Hazy". A Double is boxed, and
+-- what is worked out of one is worked out of the Double# it holds: its
+-- arithmetic takes out the Double#s, works them out and boxes the Double#
+-- that gives (see "GHC.Exts"). Boxing costs nothing, and unboxing is
+-- evaluating, so this is what was done with the Double itself.
+-- Which of two comes first, as 'compareDouble#' says.
+compareUnboxed :: HelperDouble -> HelperDouble -> Int
+compareUnboxed (HelperDouble x) (HelperDouble y) = compareDouble# (unboxDouble x) (unboxDouble y)
+
 instance Eq HelperDouble where
-  x == y = primEqualInt (primFloatCompare x y) 1
+  x == y = primEqualInt (compareUnboxed x y) 1
   x /= y = not (x == y)
 
 -- Every comparison is written out: one of a number that is not one is
 -- false, and so not the other way round of another.
 instance Ord HelperDouble where
-  x < y = primEqualInt (primFloatCompare x y) 0
-  x <= y = let order = primFloatCompare x y in primEqualInt order 0 || primEqualInt order 1
-  x > y = primEqualInt (primFloatCompare x y) 2
-  x >= y = let order = primFloatCompare x y in primEqualInt order 2 || primEqualInt order 1
-  compare x y = case primFloatCompare x y of
+  x < y = primEqualInt (compareUnboxed x y) 0
+  x <= y = let order = compareUnboxed x y in primEqualInt order 0 || primEqualInt order 1
+  x > y = primEqualInt (compareUnboxed x y) 2
+  x >= y = let order = compareUnboxed x y in primEqualInt order 2 || primEqualInt order 1
+  compare x y = case compareUnboxed x y of
     0 -> LT
     1 -> EQ
     _ -> GT
 
 instance Num HelperDouble where
-  x + y = primFloatBinary 64 0 x y
-  x - y = primFloatBinary 64 1 x y
-  x * y = primFloatBinary 64 2 x y
-  negate x = primFloatUnary 64 0 x
-  abs x = primFloatUnary 64 1 x
-  signum x = primFloatUnary 64 2 x
+  HelperDouble x + HelperDouble y = HelperDouble (boxDouble (unboxDouble x +## unboxDouble y))
+  HelperDouble x - HelperDouble y = HelperDouble (boxDouble (unboxDouble x -## unboxDouble y))
+  HelperDouble x * HelperDouble y = HelperDouble (boxDouble (unboxDouble x *## unboxDouble y))
+  negate (HelperDouble x) = HelperDouble (boxDouble (negateDouble# (unboxDouble x)))
+  abs (HelperDouble x) = HelperDouble (boxDouble (fabsDouble# (unboxDouble x)))
+  signum (HelperDouble x) = HelperDouble (boxDouble (signumDouble# (unboxDouble x)))
   fromInteger x = primFloatFromInteger 64 x
 
 instance Real HelperDouble where
@@ -1471,27 +1479,27 @@ instance Real HelperDouble where
       (m, e) = decodeFloat x
 
 instance Fractional HelperDouble where
-  x / y = primFloatBinary 64 3 x y
+  HelperDouble x / HelperDouble y = HelperDouble (boxDouble (unboxDouble x /## unboxDouble y))
   fromRational = fromRat
 
 instance Floating HelperDouble where
   pi = 3.141592653589793238
-  exp x = primFloatUnary 64 3 x
-  log x = primFloatUnary 64 4 x
-  sqrt x = primFloatUnary 64 5 x
-  sin x = primFloatUnary 64 6 x
-  cos x = primFloatUnary 64 7 x
-  tan x = primFloatUnary 64 8 x
-  asin x = primFloatUnary 64 9 x
-  acos x = primFloatUnary 64 10 x
-  atan x = primFloatUnary 64 11 x
-  sinh x = primFloatUnary 64 12 x
-  cosh x = primFloatUnary 64 13 x
-  tanh x = primFloatUnary 64 14 x
-  asinh x = primFloatUnary 64 15 x
-  acosh x = primFloatUnary 64 16 x
-  atanh x = primFloatUnary 64 17 x
-  x ** y = primFloatBinary 64 4 x y
+  exp (HelperDouble x) = HelperDouble (boxDouble (expDouble# (unboxDouble x)))
+  log (HelperDouble x) = HelperDouble (boxDouble (logDouble# (unboxDouble x)))
+  sqrt (HelperDouble x) = HelperDouble (boxDouble (sqrtDouble# (unboxDouble x)))
+  sin (HelperDouble x) = HelperDouble (boxDouble (sinDouble# (unboxDouble x)))
+  cos (HelperDouble x) = HelperDouble (boxDouble (cosDouble# (unboxDouble x)))
+  tan (HelperDouble x) = HelperDouble (boxDouble (tanDouble# (unboxDouble x)))
+  asin (HelperDouble x) = HelperDouble (boxDouble (asinDouble# (unboxDouble x)))
+  acos (HelperDouble x) = HelperDouble (boxDouble (acosDouble# (unboxDouble x)))
+  atan (HelperDouble x) = HelperDouble (boxDouble (atanDouble# (unboxDouble x)))
+  sinh (HelperDouble x) = HelperDouble (boxDouble (sinhDouble# (unboxDouble x)))
+  cosh (HelperDouble x) = HelperDouble (boxDouble (coshDouble# (unboxDouble x)))
+  tanh (HelperDouble x) = HelperDouble (boxDouble (tanhDouble# (unboxDouble x)))
+  asinh (HelperDouble x) = HelperDouble (boxDouble (asinhDouble# (unboxDouble x)))
+  acosh (HelperDouble x) = HelperDouble (boxDouble (acoshDouble# (unboxDouble x)))
+  atanh (HelperDouble x) = HelperDouble (boxDouble (atanhDouble# (unboxDouble x)))
+  HelperDouble x ** HelperDouble y = HelperDouble (boxDouble (unboxDouble x **## unboxDouble y))
 
 instance RealFrac HelperDouble where
   properFraction x = (fromInteger whole, x - fromInteger whole)

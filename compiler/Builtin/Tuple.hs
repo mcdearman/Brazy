@@ -43,8 +43,7 @@ definition n =
           brand = Empty,
           entries = Strict.Vector.generate n $ \n ->
             Entry
-              { entry = Forall.mono Type.lazy (Type.Variable (Local.Local n)),
-                levity = Type.lazy
+              { entry = Forall.mono Type.lazy (Type.Variable (Local.Local n))
               },
           syntax = Standard,
           shape = Ordinary,

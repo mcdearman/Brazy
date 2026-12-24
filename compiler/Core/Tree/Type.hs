@@ -6,6 +6,8 @@ module Core.Tree.Type where
 
 import Core.Substitute (Category (..))
 import qualified Core.Substitute as Substitute
+import {-# SOURCE #-} Core.Tree.Forall (ForallOver)
+import {-# SOURCE #-} qualified Core.Tree.Forall as Forall
 import qualified Core.Type.Show as Core (Show (..))
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Strict.Maybe as Strict
@@ -30,6 +32,15 @@ data TypeF logical scope
   | Constructor !(Type2.Index scope)
   | Call !(TypeF logical scope) !(TypeF logical scope)
   | Function !(TypeF logical scope) !(TypeF logical scope)
+  | -- | A function whose parameter has a scheme of its own, as a signature
+    -- gives it: @(forall a. a -> a) -> b@, @(forall a. Num a => a) -> b@, or
+    -- @~!s a -> b@ for a levity @s@. The scheme says how the argument is
+    -- given, as a constructor's field says how it is held: a value at its
+    -- levity, or, if it requires something, by name, as a function of the
+    -- evidence for that. A function whose parameter is a plain lazy type is
+    -- a 'Function', and one whose parameter is a plain strict type is the
+    -- builtin @!a -> b@, never this.
+    SchemeFunction !(ForallOver TypeF logical scope) !(TypeF logical scope)
   | Type !(TypeF logical scope)
   | Constraint
   | Small
@@ -61,6 +72,12 @@ instance (Show logical) => Show (TypeF logical scope) where
           . showsPrec 11 parameter
           . showString " "
           . showsPrec 11 result
+    SchemeFunction scheme result ->
+      showParen (p > 10) $
+        showString "SchemeFunction "
+          . showsPrec 11 scheme
+          . showString " "
+          . showsPrec 11 result
     Type universe -> showParen (p > 10) $ showString "Type " . showsPrec 11 universe
     Constraint -> showString "Constraint"
     Small -> showString "Small"
@@ -76,6 +93,8 @@ instance (Eq logical) => Eq (TypeF logical scope) where
     function1 == function2 && argument1 == argument2
   Function function1 argument1 == Function function2 argument2 =
     function1 == function2 && argument1 == argument2
+  SchemeFunction scheme1 result1 == SchemeFunction scheme2 result2 =
+    Forall.equal scheme1 scheme2 && result1 == result2
   Type universe1 == Type universe2 = universe1 == universe2
   Constraint == Constraint = True
   Small == Small = True
@@ -95,6 +114,8 @@ instance Shift.Functor (TypeF logical) where
     Call function argument -> Call (Shift.map category function) (Shift.map category argument)
     Function parameter result ->
       Function (Shift.map category parameter) (Shift.map category result)
+    SchemeFunction scheme result ->
+      SchemeFunction (Shift.map category scheme) (Shift.map category result)
     Type universe -> Type (Shift.map category universe)
     Constraint -> Constraint
     Small -> Small
@@ -121,12 +142,32 @@ instance Type.Substitute.Functor TypeF where
         (Type.Substitute.map category argument)
     Function parameter result ->
       Function (Type.Substitute.map category parameter) (Type.Substitute.map category result)
+    SchemeFunction scheme result ->
+      SchemeFunction (Type.Substitute.map category scheme) (Type.Substitute.map category result)
     Type universe -> Type (Type.Substitute.map category universe)
     Constraint -> Constraint
     Small -> Small
     Large -> Large
     Universe -> Universe
     Levity -> Levity
+
+-- |
+-- The logical variables of a type, wherever they are in it, in what a
+-- scheme in it is made of too.
+logicals :: TypeF logical scope -> [logical]
+logicals = \case
+  Logical logical -> [logical]
+  Variable {} -> []
+  Constructor {} -> []
+  Call function argument -> logicals function ++ logicals argument
+  Function parameter result -> logicals parameter ++ logicals result
+  SchemeFunction scheme result -> Forall.logicals scheme ++ logicals result
+  Type universe -> logicals universe
+  Constraint -> []
+  Small -> []
+  Large -> []
+  Universe -> []
+  Levity -> []
 
 infixl 9 #
 
@@ -212,6 +253,10 @@ simplifyWith typex [] = case typex of
     foldl Call (Constructor $ Type2.Tuple (length elements)) (fmap simplify elements)
   Solved.Function {parameter, result} ->
     Function (simplify parameter) (simplify result)
+  Solved.StrictFunction {parameter, result} ->
+    Constructor Type2.StrictArrow `Call` simplify parameter `Call` simplify result
+  Solved.SchemeFunction {parameterScheme, result} ->
+    Forall.function (Forall.simplify parameterScheme) (simplify result)
   Solved.List {element} -> Constructor Type2.List `Call` simplify element
   Solved.LiftedList {items} ->
     let nil = Constructor (Type2.Lifted Constructor.nil)

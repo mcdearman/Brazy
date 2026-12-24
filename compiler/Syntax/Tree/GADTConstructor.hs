@@ -109,7 +109,16 @@ parse =
           { startPosition,
             parameter = plain startPosition entry,
             operatorPosition = startPosition,
-            result
+            result,
+            linear = False
+          }
+      Entry.Thunked {startPosition, entry} ->
+        Type.Function
+          { startPosition,
+            parameter = plain startPosition entry,
+            operatorPosition = startPosition,
+            result,
+            linear = False
           }
       Entry.Strict {startPosition, entry} ->
         Type.StrictFunction

@@ -3,6 +3,7 @@
 module Semantic.Unify.Type where
 
 import Control.Monad.ST (ST)
+import {-# SOURCE #-} Core.Tree.Forall (ForallOver)
 import Core.Tree.Type (TypeF)
 import qualified Data.Kind as Kind
 import {-# SOURCE #-} Semantic.Check.Context (Context)
@@ -36,6 +37,8 @@ refine :: Context s scope -> Position -> Type s scope -> Type s scope -> ST s [E
 absorb :: [Type s scope] -> Equality s scope -> ST s Bool
 lowerEquality :: Equality s (scope' ':+ scope) -> Maybe (Equality s scope)
 alike :: Type s scope -> Type s scope -> ST s Bool
+identical :: Type s scope -> Type s scope -> ST s Bool
+function :: Type s scope -> ST s (Maybe (ForallOver TypeF (Logical s scope) scope, Type s scope))
 moved :: Type s (scope ':+ scopes) -> ST s (Maybe (Type s scopes))
 unshift ::
   forall s scope scopes.

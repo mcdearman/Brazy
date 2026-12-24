@@ -4,6 +4,7 @@
 -- equal, each by the @Eq@ instance of its type.
 module Semantic.Check.Derive.Eq where
 
+import qualified Core.Type.Substitute as Type.Substitute
 import Control.Monad.ST (ST)
 import Core.Tree.Data (Data)
 import Core.Tree.Expression (lambdaVariable)
@@ -23,17 +24,20 @@ import Semantic.Check.Instanciate.Data (DataInstance (..))
 import Semantic.Check.Instanciate.Entry (entry)
 import Semantic.Check.Simple.Data (instanciateApart)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
-import qualified Semantic.Check.Temporary.Pattern as Apart (within)
+import qualified Semantic.Check.Temporary.Pattern as Apart (apart)
 import qualified Semantic.Index.Constructor as Constructor (Index (..))
 import qualified Semantic.Index.Local as Local
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment (..), Local)
 import Semantic.Shift (shift)
+import qualified Semantic.Shift as Shift
 import Semantic.Stage (Check)
 import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import Semantic.Tree.MethodConcrete (Auto, MethodConcrete (Generated))
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
+import Control.Monad (when)
+import Error (derivingHidden)
 import Prelude hiding (Eq)
 
 equal ::
@@ -48,10 +52,17 @@ equal context position typeIndex datax = do
   sequence_ $ zipWith unify [0 ..] (toList types)
   let generate constructorIndex constructor@ConstructorInstance {entries} = do
         let types = entry <$> entries
-        inside <- Apart.within context position datay (shift typeIndex) constructor
-        evidence <- traverse (Unify.constrain inside position Type2.Eq) types
+        -- What the constructor requires of its types is known, and the
+        -- evidence for it is what the first value holds, named as the
+        -- match on it names it. That can only be had for the second value
+        -- too if the constructor hides no type, which the two could hold
+        -- differently.
+        when (not (null (ConstructorInstance.asked constructor)) && not (null (ConstructorInstance.hidden constructor))) $
+          derivingHidden position
+        inside <- Apart.apart context position datay (shift typeIndex) constructor
+        evidence <- traverse (Unify.constrain inside position Type2.Eq . Type.Substitute.shift) types
         pure $ do
-          evidence <- traverse (Unify.solveEvidence context position) evidence
+          evidence <- traverse (Unify.solveEvidence inside position) evidence
           info <- ConstructorInfo.solve context $ ConstructorInstance.info constructor
           let index =
                 Constructor.Index
@@ -62,12 +73,12 @@ equal context position typeIndex datax = do
             ConstructorInfo {levities} ->
               Statements.Bind
                 { constructor = shift $ shift $ shift index,
-                  entryCount = length levities,
+                  levities = shift . shift <$> levities,
                   check = shift $ lambdaVariable,
                   thenx =
                     Statements.Bind
                       { constructor = shift $ shift $ shift $ shift index,
-                        entryCount = length levities,
+                        levities = shift . shift . shift <$> levities,
                         check = shift $ lambdaVariable,
                         thenx =
                           Statements.Done
@@ -76,7 +87,7 @@ equal context position typeIndex datax = do
                                       | levity <- levities Strict.Vector.! index,
                                         levity <- shift $ shift levity =
                                           Expression.eq
-                                            (shift $ shift $ shift $ shift evidence)
+                                            (Shift.map (Shift.Shift Shift.:. Shift.FinishPattern Shift.:. Shift.Over (Shift.Shift Shift.:. Shift.Shift)) evidence)
                                             (shift $ Expression.patternVariableAt levity index)
                                             (Expression.patternVariableAt (shift levity) index)
                                  in foldr
@@ -91,7 +102,7 @@ equal context position typeIndex datax = do
               Statements.Done
                 { done =
                     Expression.eq
-                      (shift $ shift $ Strict.Vector.head evidence)
+                      (Shift.map (Shift.Unshift (error "evidence a newtype holds") Shift.:. Shift.Over (Shift.Shift Shift.:. Shift.Shift)) (Strict.Vector.head evidence))
                       Expression.Unwrap
                         { newtypex = shift $ shift $ shift typeIndex,
                           expression = shift $ lambdaVariable,

@@ -14,6 +14,7 @@ import Syntax.Parser
     try,
   )
 import Syntax.Position (Position)
+import qualified Syntax.Tree.Constraints as Constraints (Constraints (..))
 import Syntax.Tree.Scheme (Scheme)
 import qualified Syntax.Tree.Scheme as Scheme
 import Syntax.Tree.Type (Type)
@@ -39,7 +40,37 @@ data Entry
         levity :: !(Type Position),
         entry :: !(Scheme Position)
       }
+  | -- |
+    -- > newtype T = A (~B)
+    -- >                ^^
+    --
+    -- Held in a thunk: for a newtype, whose field is otherwise held as it
+    -- is, this makes it a type of its own around what it holds. For data it
+    -- is what a field with nothing written is.
+    Thunked
+      { startPosition :: !Position,
+        entry :: !(Scheme Position)
+      }
   deriving (Show)
+
+-- |
+-- The entry made strict if nothing is written to say how it is held.
+strictly :: Entry -> Entry
+strictly = \case
+  Lazy {startPosition, entry} -> Strict {startPosition, entry}
+  entry -> entry
+
+-- |
+-- Whether an entry says how it is held, other than as a value held as it
+-- is: in a thunk, or with a levity of its own, written outside its brackets
+-- or inside them.
+boxing :: Entry -> Bool
+boxing = \case
+  Thunked {} -> True
+  Polymorphic {} -> True
+  Lazy {entry}
+    | Constraints.Value {} <- Scheme.constraints entry -> True
+  _ -> False
 
 parse :: Parser (Scheme Position) -> Parser Entry
 parse scheme =
@@ -59,10 +90,25 @@ parse scheme =
             try $ betweenParens Scheme.parse,
             Scheme.mono <$> Type.parse3
           ],
+      thunked,
+      try $ betweenParens thunked,
       try $ lazy <$> scheme,
       lazy <$> betweenParens Scheme.parse
     ]
   where
+    thunked =
+      thunk
+        <$> (position <* token "~")
+        <*> asum
+          [ -- A tuple is in brackets as well, and is a type.
+            try $ betweenParens Scheme.parse,
+            Scheme.mono <$> Type.parse3
+          ]
+    thunk startPosition entry =
+      Thunked
+        { startPosition,
+          entry
+        }
     lazy entry =
       Lazy
         { startPosition = Scheme.startPosition entry,

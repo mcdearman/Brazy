@@ -63,6 +63,10 @@ instance Zonk TypeF where
       parameter <- zonk zonker category parameter
       result <- zonk zonker category result
       pure $ Type.Function parameter result
+    Type.SchemeFunction scheme result -> do
+      scheme <- zonk zonker category scheme
+      result <- zonk zonker category result
+      pure $ Type.SchemeFunction scheme result
     Type.Type universe -> Type.Type <$> zonk zonker category universe
     Type.Constraint -> pure Type.Constraint
     Type.Small -> pure Type.Small

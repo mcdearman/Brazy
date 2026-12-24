@@ -8,6 +8,7 @@ module Semantic.Unify.Generalizable where
 import Control.Monad.ST (ST)
 import Core.Tree.Type (TypeF)
 import qualified Core.Tree.Type as Type
+import qualified Core.Tree.Forall as Forall (logicals)
 import Data.STRef (STRef, readSTRef)
 import Semantic.Check.Mask (Mask)
 import qualified Semantic.Check.Mask as Mask
@@ -68,6 +69,10 @@ collecting mask naming = collect
           argument <- collect argument
           result <- collect result
           pure $ argument ++ result
+        Type.SchemeFunction scheme result -> do
+          scheme <- traverse (collect . Type.Logical) (Forall.logicals scheme)
+          result <- collect result
+          pure $ concat scheme ++ result
         Type.Type universe -> do
           collect universe
         Type.Constraint -> pure []

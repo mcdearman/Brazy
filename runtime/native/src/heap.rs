@@ -30,6 +30,9 @@
 //!   and how many bytes it is. The text is a `TEXT`, never another part.
 //! * `FLOAT`: a floating-point number, as the bits of a double. A `Float`
 //!   is kept as the double it is exactly.
+//! * `STRUCT`: the fields of a struct, as many as the count, held unboxed:
+//!   a `Double#` as the bits of a double and an `Int#` as its word. It holds
+//!   no references.
 //! * `ARRAY`: how many places it has, and then the places, each a value as
 //!   it was given, evaluated or not. Its length has a word of its own: a
 //!   header has room for fewer fields than an array may have.
@@ -66,8 +69,10 @@
 //! was a collector here that traced what could be reached and freed the
 //! rest. It is gone: the compiler now sees to it that a program makes no
 //! circle outside the definitions at its top, which are never freed anyway
-//! (`compiler/Sequent/Hoist.hs`). So a program pays for counting and for
-//! nothing else.
+//! (`compiler/Sequent/Hoist.hs`), and checks that before the program runs
+//! (`compiler/AxCut/Cycles.hs`). So a program pays for counting and for
+//! nothing else. A program can still make a circle itself, by writing to a
+//! reference a value that leads back to it, as `fixIO` does.
 //!
 //! # Checking
 //!
@@ -103,6 +108,8 @@ pub const SLICE: u64 = 8;
 pub const ARRAY: u64 = 9;
 /// A floating-point number.
 pub const FLOAT: u64 = 10;
+/// A struct, whose fields are held unboxed.
+pub const STRUCT: u64 = 11;
 /// The tag of a `WORKING` thunk that threw, which throws again.
 pub const THREW: u64 = 1;
 /// A slot that holds no block.
@@ -176,7 +183,7 @@ fn counted(value: Value) -> Option<*mut u64> {
 unsafe fn words(block: *mut u64) -> usize {
     let head = *block;
     match head & KIND {
-        DATA | HUSK => 1 + count(head),
+        DATA | HUSK | STRUCT => 1 + count(head),
         CLOSURE | THUNK | WORKING | DONE => 2 + count(head),
         INTEGER => 2,
         TEXT => 2 + (*block.add(1) as usize + 7) / 8,

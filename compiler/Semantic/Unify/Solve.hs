@@ -101,6 +101,10 @@ instance SolveType TypeF where
       argument <- solveWith context category position argument
       result <- solveWith context category position result
       pure $ Type.Function argument result
+    Type.SchemeFunction scheme result -> do
+      scheme <- solveWith context category position scheme
+      result <- solveWith context category position result
+      pure $ Type.SchemeFunction scheme result
     Type.Type universe -> do
       universe <- solveWith context category position universe
       pure $ Type.Type universe

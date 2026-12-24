@@ -50,6 +50,14 @@ for bad in $(sources test/bad/check); do
     $HAZY --debug-fail "$fail" --check "$bad"
 done
 
+# Run the bad tests whose error is found where Core is made, after checking
+echo "=== Bad Core ==="
+for bad in $(sources test/bad/core); do
+    base="${bad%.hs}"
+    fail=$(cat "$base.test")
+    $HAZY -q --debug-fail "$fail" "$bad" --run-axcut
+done
+
 # Run the good tests
 echo "=== Good ==="
 for good in $(sources test/good); do
@@ -69,8 +77,18 @@ for run_dir in test/run/*/; do
     diff "test/run/$run/result" ".test/$run/axcut"
 done
 
-# Run the execution tests natively. They are compiled to be checked: at the
-# start of every function every count of references is worked out again and
+# Check that nothing the packages make can come to hold itself. The test
+# programs are checked in the same way as they are compiled to be checked,
+# below.
+echo "=== Cycles ==="
+echo "Checking hazy-internal"
+$HAZY -q --bare -I runtime/header runtime/source --check-cycles $(cat runtime/flags) > /dev/null
+echo "Checking base"
+$HAZY -q --bare-runtime library/base/source --check-cycles $(cat library/base/flags) > /dev/null
+
+# Run the execution tests natively. They are compiled to be checked: first
+# for anything that could come to hold itself, and then, at the start of
+# every function, every count of references is worked out again and
 # compared, so that a reference that is lost or given up twice is found
 # where it happens. A block that nothing reaches is found as well, so no
 # program here makes values that hold themselves.
@@ -101,6 +119,16 @@ diff test/file/result .test/native/file/output
 echo "Checking that a value that is no longer shared with itself is warned of"
 $HAZY -q "test/run/cycles" --native ".test/native/cycles" --checked 2> ".test/native/cycles.warnings"
 grep -q "refers to itself" ".test/native/cycles.warnings"
+
+# An inline function is put where it is used, and leaves no definition of
+# its own in the LLVM
+echo "Checking that an inline function leaves nothing behind"
+$HAZY -q "test/run/inline-functions" --debug-llvm > ".test/native/inline-functions.ll"
+grep -q '^define i32 @main' ".test/native/inline-functions.ll"
+if grep -q '^define .*@"\(Main\.\(square\|sumSquares\|twice\|shown\|spread\)\|Area\.area\)' ".test/native/inline-functions.ll"; then
+    echo "An inline function has a definition of its own"
+    exit 1
+fi
 
 # Run one test natively as a whole program, with the packages compiled again
 echo "=== Execution (native, whole program) ==="

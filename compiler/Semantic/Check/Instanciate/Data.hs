@@ -90,7 +90,8 @@ selectorInfo :: DataInstance s scope -> Int -> SelectorInfo s scope
 -- requires, so that is how many things it holds.
 selectorInfo DataInstance {position, constructors, selectors} index = case brand of
   Brand.Newtype -> SelectorInfo.Newtype
-  Brand.Boxed -> case selector of
+  -- A struct is selected from as data is, as far as checking goes.
+  _ -> case selector of
     Selector {first, index, uniform = Selector.Uniform} -> Uniform {position, levity}
       where
         ConstructorInstance {entries} = constructors Strict.Vector.! first
@@ -125,7 +126,7 @@ holding constructor@ConstructorInstance {asked} =
 updateInfo :: DataInstance s scope -> UpdateInfo s scope
 updateInfo DataInstance {position, constructors, selectors} = case brand of
   Brand.Newtype -> UpdateInfo.Newtype
-  Brand.Boxed ->
+  _ ->
     Updates
       { position,
         updates = Strict.Vector.imap update constructors
