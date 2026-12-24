@@ -53,7 +53,8 @@ extensions =
       constructorFields = False,
       permissiveUpdates = False,
       postfixOperators = True,
-      hygienicHiding = False
+      hygienicHiding = False,
+      regions = False
     }
 
 abort :: a

@@ -382,6 +382,62 @@ which may be a thunk, fill a type variable and be bound lazily. `struct` is a
 keyword only before the name of a type in a declaration, so a program may
 still name something `struct`.
 
+### Regions
+* Module: `Control.Monad.ST.Region`
+* Pragma: `Regions`, for ST arrows only
+* Toggleable: True
+
+The state `s` of an `ST s a` action is a region: the places that the action
+may touch. Regions are made of others with `r \/ s`, what `r` and `s` have
+between them, and `r /\ s`, what they have in common, and the checker makes
+two regions the same by Boolean unification, as Aith did: two regions are the
+same if they have the same places whatever the regions that stand for
+themselves are. So an action of `ST (r \/ s)` runs where the state is
+`s \/ r` or `r \/ t \/ s`, and `ST (r \/ r)` is `ST r`. A region is a type
+of kind `Type`, as the state is in GHC, and only regions written with the
+operators are worked out this way, so code written for GHC's `ST` means what
+it did.
+
+`region` runs an action in a new region inside the one around it, and a
+`Pointer r a` is a place in the region `r`, made with `new` and used with
+`read`, `write` and `modify`. An action that touches a place is an action of
+its region and whatever else, and a place cannot leave its region:
+
+```haskell
+import Control.Monad.ST
+import Control.Monad.ST.Region
+import Prelude hiding (read)
+
+region :: (forall r. ST (r \/ s) a) -> ST s a
+new :: a -> ST (r \/ s) (Pointer r a)
+read :: Pointer r a -> ST (r \/ s) a
+
+total :: Int -> ST s Int
+total n = region (do
+  p <- new 0
+  mapM_ (\i -> modify p (+ i)) [1 .. n]
+  read p)
+
+leak :: ST s Int
+leak = do
+  p <- region (new 1) -- refused: the place would leave its region
+  read p
+```
+
+With `{-# LANGUAGE Regions #-}`, `a -[s]> b` is an ST arrow, a function whose
+result is an action in the region `s`: it is `a -> ST s b`. Freddy's sketch
+had `get :: Int* [s] -[s]> Int` and `get x = *x`. The arrow is kept, since
+`-[`, `]` and `>` are tokens Haskell already has, and a type cannot be written
+with them without type operators named `-` and `>`. The pointer is `Pointer
+s Int` instead of `Int* [s]`, since a type is applied before what it is given
+in Haskell and `*` is the kind of types in GHC, and reading is the function
+`read` instead of `*x`, since `(*x)` is a section. The `-[` of an arrow is a
+`-` written straight before a `[` whose `]` has a `>` written straight after
+it, so `x -[1] !! 0` is still an expression where the pragma is on.
+
+A place is reference counted for now, as everything else is: a region is not
+yet a block of memory that is given back whole where it ends.
+
 ### Extended Local Declarations
 * Pragma: `ExtendedLocalDeclarations`
 * Toggleable: False

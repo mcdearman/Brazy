@@ -20,10 +20,12 @@ import Syntax.Parser
     sepByComma,
     some,
     token,
+    token',
     try,
     (<**>),
     (<|>),
   )
+import qualified Syntax.Lexer as Lexer (Lexeme (CloseRegionArrow, OpenRegionArrow))
 import Syntax.Position (Position)
 import Syntax.Printer (Printed)
 import qualified Syntax.Printer as Printer
@@ -103,6 +105,19 @@ data Type position
       { startPosition :: !position,
         parameter :: !(Type position),
         operatorPosition :: !position,
+        result :: !(Type position)
+      }
+  | -- |
+    -- > t -[t]> t
+    --
+    -- An ST arrow, where the @Regions@ extension is on: @a -[s]> b@ is
+    -- @a -> ST s b@, a function whose result is an action in the region
+    -- @s@.
+    RegionFunction
+      { startPosition :: !position,
+        parameter :: !(Type position),
+        operatorPosition :: !position,
+        region :: !(Type position),
         result :: !(Type position)
       }
   | -- |
@@ -186,6 +201,8 @@ instance FreeTypeVariables Type where
     Call {function, argument} -> freeTypeVariables function ++ freeTypeVariables argument
     Function {parameter, result} -> freeTypeVariables parameter ++ freeTypeVariables result
     StrictFunction {parameter, result} -> freeTypeVariables parameter ++ freeTypeVariables result
+    RegionFunction {parameter, region, result} ->
+      freeTypeVariables parameter ++ freeTypeVariables region ++ freeTypeVariables result
     SchemeFunction {parameterScheme, result} -> Scheme.free parameterScheme ++ freeTypeVariables result
     Lifted {} -> mempty
     LiftedCons {} -> mempty
@@ -204,19 +221,28 @@ parse =
       position
         <**> try (schemeFunction <$> (betweenParens Scheme.parseQuantified <|> Scheme.parseLevity) <*> position <* token "->")
         <*> parse,
-      arrow <$> parse1 <*> position <*> optional (token "->" *> parse)
+      arrow <$> parse1 <*> position <*> optional (Left <$> (token "->" *> parse) <|> Right <$> regionArrow)
     ]
   where
     strictFunction parameter operatorPosition startPosition result =
       StrictFunction {startPosition, parameter, operatorPosition, result}
     schemeFunction parameterScheme operatorPosition startPosition result =
       SchemeFunction {startPosition, parameterScheme, operatorPosition, result}
+    regionArrow = (,) <$> (token' Lexer.OpenRegionArrow *> parse <* token' Lexer.CloseRegionArrow) <*> parse
     arrow typex _ Nothing = typex
-    arrow parameter operatorPosition (Just result) =
+    arrow parameter operatorPosition (Just (Left result)) =
       Function
         { startPosition = startPosition parameter,
           parameter,
           operatorPosition,
+          result
+        }
+    arrow parameter operatorPosition (Just (Right (region, result))) =
+      RegionFunction
+        { startPosition = startPosition parameter,
+          parameter,
+          operatorPosition,
+          region,
           result
         }
 
@@ -224,6 +250,8 @@ print :: Type unit -> Printed
 print = \case
   StrictFunction {parameter, result} -> mconcat [Printer.token "!", print3 parameter, Printer.token "->", print result]
   SchemeFunction {parameterScheme, result} -> mconcat [Scheme.printParameter parameterScheme, Printer.token "->", print result]
+  RegionFunction {parameter, region, result} ->
+    mconcat [print1 parameter, Printer.token' Lexer.OpenRegionArrow, print region, Printer.token' Lexer.CloseRegionArrow, print result]
   Function {parameter, result} -> mconcat [print1 parameter, Printer.token "->", print result]
   typex -> print1 typex
 
