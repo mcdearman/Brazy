@@ -770,6 +770,14 @@ The order to take it in:
         parameters, with or without constructors, and a `deriving` clause.
         Instances are derived by looking at each constructor as a match
         does (test `gadt-record`)
+  - [x] What an instance from a `deriving` clause requires, for such a
+        type. What a constructor holds is read in the type's parameters
+        where it gives the type its own variable bare, so the class is
+        asked of each field's type and what falls on the type's variables
+        is kept, as for a type declared the other way; a parameter that
+        nothing is held of needs nothing. A type with a constructor that
+        holds a type it does not give bare is still required to have the
+        class of each parameter (test `derive-gadt`)
   - [x] A constructor that requires something of its types. For a class, a
         value holds the evidence after everything else it holds
         (`Dictionary`, an expression, and `Held`, evidence that a match
