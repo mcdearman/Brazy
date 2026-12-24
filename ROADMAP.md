@@ -793,12 +793,29 @@ The order to take it in:
         in the scope of the whole pattern it is part of, where it may be
         what a constructor before it holds; Core moves it with the pattern
         as it takes the pattern apart (test `gadt-literal`)
-  - [ ] What is not done. An instance is not derived for a type with a
-        constructor that requires a class. A branch that cannot be reached
-        is taken without a word, where GHC warns. Types required to be the
-        same in the type of a function, a class or an instance are not
-        read: that is its own feature, and needs a type with a `forall` to
-        carry what is required to be the same
+  - [x] An instance derived for a type with a constructor that requires a
+        class: `Show`, `Eq` and `Ord` look at what the constructor holds
+        knowing what it requires, with the evidence the value holds, named
+        as a match on it names it. What it requires of a variable is not
+        required again by an instance from a `deriving` clause, and a
+        variable it does not give the type bare may be held if what is
+        needed of it is what it requires. `Eq` and `Ord` look at two values
+        with the evidence of the first, so a constructor that hides a type
+        and requires something cannot be compared (test `derive-required`)
+  - [ ] What is not done. The other classes are not derived for a type
+        with a constructor that requires a class: `Read`, `Enum`, `Bounded`
+        and `Ix` would make values, and have to give the evidence, and
+        `Functor` and the rest would make them at other types. A branch
+        that cannot be reached is taken without a word, where GHC warns.
+        Where that is found is plain: making a type that is matched the
+        same as what a constructor makes (`Semantic.Unify.refine`) meets
+        two types that cannot be the same. But the checker has no way to
+        say anything but an error: it is cells checked when first needed,
+        across every module, and a warning would have to be kept with what
+        is checked and gathered where the compiler reports. Types required
+        to be the same in the type of a function, a class or an instance
+        are not read: that is its own feature, and needs a type with a
+        `forall` to carry what is required to be the same
 - [x] The kind of `Core.Tree.Expression`. The check stopped there with
       "cyclical type checking". Types defined by each other across modules
       that import each other are checked without trouble in the small

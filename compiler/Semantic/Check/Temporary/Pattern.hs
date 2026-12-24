@@ -466,6 +466,26 @@ within context position datax typeIndex instancex
       pure (knowing equalities context)
 
 -- |
+-- The context in which what a constructor holds is looked at, as 'within'
+-- has it, where what the constructor requires is known as well. The
+-- evidence a value holds is named as a match on the constructor names it,
+-- so this context is in the scope of that match: after what the
+-- constructor holds comes the evidence.
+apart ::
+  Context s scope ->
+  Position ->
+  DataInstance s scope ->
+  Type2.Index scope ->
+  ConstructorInstance.ConstructorInstance s scope ->
+  ST s (Context s (Scope.Pattern ':+ scope))
+apart context position datax typeIndex instancex = do
+  equalities <- matched context position datax typeIndex instancex (DataInstance.baseType datax typeIndex)
+  required <- requirements context (ConstructorInstance.asked instancex)
+  let entries = ConstructorInstance.entries instancex
+      place = Place {path = id, known = holding id (length entries) required}
+  pure (inside place (knowing equalities context))
+
+-- |
 -- A context in which more is known of type variables.
 knowing :: [Equality s scope] -> Context s scope -> Context s scope
 knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting} =

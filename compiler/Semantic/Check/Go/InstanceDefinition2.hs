@@ -19,7 +19,7 @@ import Core.Tree.ClassExtra (ClassExtra (..))
 import qualified Core.Tree.Constraint as Core (Constraint, ConstraintF (..))
 import qualified Core.Tree.Constraint as Core.Constraint (argument)
 import qualified Core.Tree.Constraints as Core.Constraints (ConstraintsF (..), simplify)
-import qualified Core.Tree.Constructor as Core.Constructor (Constructor, ConstructorF (..), Shape (..))
+import qualified Core.Tree.Constructor as Core.Constructor (Asked (..), Constructor, ConstructorF (..), Shape (..))
 import qualified Core.Tree.Data as Core.Data (Data (..), DefinitionF (..))
 import qualified Core.Tree.Entry as Core.Entry (EntryF (..))
 import qualified Core.Tree.Data as Core (Data)
@@ -39,6 +39,7 @@ import qualified Core.Tree.TypeLambda as Core (TypeLambdaOver (..))
 import qualified Core.Type.Substitute as Substitute.Type
 import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (toList)
+import Data.Maybe (fromMaybe)
 import qualified Data.Map as Map
 import Data.STRef (modifySTRef, newSTRef, readSTRef)
 import Data.Functor.Identity (Identity (..))
@@ -131,10 +132,11 @@ keyHead = \case
 --
 -- A constructor that says what type it makes has types in variables of its
 -- own. Those it gives the type it makes bare are the type's parameters
--- there, and what it holds is read that way. Nothing is found for a type
--- with a constructor whose types cannot be read so: one that holds a type
--- that the type it makes does not give bare, or that requires something of
--- its types.
+-- there, and what it holds is read that way. What is required of any other
+-- has to be what the constructor requires of it, whose evidence a value
+-- holds, and what the constructor requires of a parameter is not required
+-- again. Nothing is found for a type with a constructor whose types cannot
+-- be read so, or that says two types are the same.
 requirements ::
   forall s scope.
   Context s (Local ':+ scope) ->
@@ -142,49 +144,64 @@ requirements ::
   Type2.Index scope ->
   Core.Data.Data scope ->
   ST s (Maybe [Core.Constraint scope])
-requirements Context {typeEnvironment} derived self datax = case held datax of
-  Nothing -> pure Nothing
-  Just types -> do
-    found <- within [(shift derived, shift self)] (shift derived) types
-    pure (Just (once [] (reverse found)))
+requirements Context {typeEnvironment} derived self Core.Data.Data {parameters = typeParameters, definition = Core.Data.Definition {constructors}} =
+  case traverse (piece (length typeParameters)) (toList constructors) of
+    Nothing -> pure Nothing
+    Just pieces -> do
+      found <- for pieces $ \(types, provided) -> do
+        found <- within [(shift derived, shift self)] (shift derived) (expand (length typeParameters) types)
+        provided <- concat <$> traverse entailed provided
+        let had Core.Constraint {classx, head, arguments} = null arguments && (classx, head) `elem` provided
+            kept constraint@Core.Constraint {head}
+              | head < length typeParameters = Just constraint
+              | otherwise = Nothing
+        pure (traverse kept (filter (not . had) found))
+      pure (once [] . reverse . concat <$> sequence found)
   where
     -- A class of types that take an argument is had for everything the
     -- type holds by having it for the types its last parameter is the last
     -- argument of.
     functorial = derived `elem` [Type2.Functor, Type2.Foldable, Type2.Traversable]
+    expand :: Int -> [Core.Type (Local ':+ scope')] -> [Core.Type (Local ':+ scope')]
+    expand count types = do
+      typex <- types
+      if functorial
+        then Functor.inner (count - 1) typex
+        else [typex]
     -- The types of what a type holds, in the type's own parameters, if
-    -- they can be read in them.
+    -- they can be read in them alone.
     held :: Core.Data.Data scope' -> Maybe [Core.Type (Local ':+ scope')]
     held Core.Data.Data {parameters = typeParameters, definition = Core.Data.Definition {constructors}} = do
-      types <- concat <$> traverse holding (toList constructors)
-      pure $ do
-        typex <- types
-        if functorial
-          then Functor.inner (length typeParameters - 1) typex
-          else [typex]
-    holding :: Core.Constructor.Constructor (Local ':+ scope') -> Maybe [Core.Type (Local ':+ scope')]
-    holding Core.Constructor.Constructor {entries, shape} = do
+      let count = length typeParameters
+          plain (types, provided) = null provided && all (all (< count) . variablesOf) types
+      pieces <- traverse (piece count) (toList constructors)
+      if all plain pieces
+        then Just (expand count (concatMap fst pieces))
+        else Nothing
+    -- What a constructor holds, as types in the type's parameters, of which
+    -- there are as many as given, and after them the constructor's own
+    -- variables that the type it makes is not given bare; and what the
+    -- constructor requires of a variable, by its place there.
+    piece ::
+      Int ->
+      Core.Constructor.Constructor (Local ':+ scope') ->
+      Maybe ([Core.Type (Local ':+ scope')], [(Type2.Index scope', Int)])
+    piece count Core.Constructor.Constructor {entries, shape} = do
       let types =
             [ Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result
             | Core.Entry.Entry {entry = Core.ForallOver {parameters, constraints = Core.Constraints.Value {}, result}} <- toList entries,
               null parameters
             ]
       case shape of
-        Core.Constructor.Ordinary -> Just types
+        Core.Constructor.Ordinary -> Just (types, [])
         Core.Constructor.Indexed {asked, equated, arguments}
-          | null asked,
-            null equated,
-            all (all (`elem` map fst bare) . variablesOf) types -> do
-              -- Each of the constructor's own variables that it gives the
-              -- type it makes bare is the type's parameter there.
-              let rename = \case
-                    Core.Type.Variable (Local.Local index)
-                      | Just place <- lookup index bare -> Core.Type.Variable (Local.Local place)
-                    Core.Type.Call function argument -> Core.Type.Call (rename function) (rename argument)
-                    Core.Type.Function argument result -> Core.Type.Function (rename argument) (rename result)
-                    Core.Type.Type universe -> Core.Type.Type (rename universe)
-                    typex -> typex
-              Just (rename <$> types)
+          | null equated ->
+              Just
+                ( rename <$> types,
+                  [ (Type2.unlocal classx, place index)
+                  | Core.Constructor.Asked {classx, subject = Core.Type.Variable (Local.Local index)} <- toList asked
+                  ]
+                )
           | otherwise -> Nothing
           where
             -- The constructor's own variables that it gives the type bare,
@@ -195,7 +212,14 @@ requirements Context {typeEnvironment} derived self datax = case held datax of
               Core.Type.Variable (Local.Local index)
                 | index `notElem` map fst seen -> (index, place) : seen
               _ -> seen
-    -- The constructor's own variables in a type.
+            place index = fromMaybe (count + index) (lookup index bare)
+            rename = \case
+              Core.Type.Variable (Local.Local index) -> Core.Type.Variable (Local.Local (place index))
+              Core.Type.Call function argument -> Core.Type.Call (rename function) (rename argument)
+              Core.Type.Function argument result -> Core.Type.Function (rename argument) (rename result)
+              Core.Type.Type universe -> Core.Type.Type (rename universe)
+              typex -> typex
+    -- The type's own variables in a type.
     variablesOf :: Core.Type (Local ':+ scope') -> [Int]
     variablesOf = \case
       Core.Type.Variable (Local.Local index) -> [index]
@@ -203,6 +227,17 @@ requirements Context {typeEnvironment} derived self datax = case held datax of
       Core.Type.Function argument result -> variablesOf argument ++ variablesOf result
       Core.Type.Type universe -> variablesOf universe
       _ -> []
+    -- What is had where a class is had of a variable: the class, and what
+    -- it requires in turn of the same variable.
+    entailed :: (Type2.Index scope, Int) -> ST s [(Type2.Index scope, Int)]
+    entailed (classx, place) = do
+      Core.Class.Class {constraints} <- do
+        let get index = assumeClass <$> TypeBinding.content (typeEnvironment Table.Type.! index)
+        Builtin.index pure get (shift classx)
+      more <-
+        for [super | Core.Constraint {classx = super, arguments} <- toList constraints, null arguments] $ \super ->
+          entailed (Type2.unlocal super, place)
+      pure ((classx, place) : concat more)
     -- Each thing that is required, once, and the last time it was found.
     -- There are thousands for a type that holds many types, most of them
     -- the same, and going through them is not as deep as they are many:

@@ -98,6 +98,7 @@ module Error
     improperBindingGroup,
     cannotDerive,
     derivingRequired,
+    derivingHidden,
     partialSynonym,
     derivingNonEnum,
     strictDeclaration,
@@ -605,6 +606,11 @@ derivingRequired :: Position -> a
 derivingRequired position =
   errorAt CannotDerive position $
     fromString "cannot derive an instance for a type with a constructor that requires something of its types"
+
+derivingHidden :: Position -> a
+derivingHidden position =
+  errorAt CannotDerive position $
+    fromString "cannot derive an instance that compares two values of a constructor that hides a type and requires something of it"
 
 partialSynonym :: Position -> a
 partialSynonym position = errorAt PartialSynonym position $ fromString "not enough type synonym arguments"

@@ -5,6 +5,7 @@
 -- when the precedence it is shown at asks for them.
 module Semantic.Check.Derive.Show where
 
+import qualified Core.Type.Substitute as Type.Substitute
 import {-# SOURCE #-} qualified Builtin.Show as Show
 import Control.Monad.ST (ST)
 import qualified Core.Tree.Class as Class
@@ -32,13 +33,14 @@ import Semantic.Check.Instanciate.Data (DataInstance (..))
 import Semantic.Check.Instanciate.Entry (entry)
 import Semantic.Check.Simple.Data (instanciateApart)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
-import qualified Semantic.Check.Temporary.Pattern as Apart (within)
+import qualified Semantic.Check.Temporary.Pattern as Apart (apart)
 import qualified Semantic.Index.Constructor as Constructor (Index (..), cons)
 import qualified Semantic.Index.Local as Local
 import qualified Semantic.Index.Method as Method
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment (..), Local)
 import Semantic.Shift (shift)
+import qualified Semantic.Shift as Shift
 import Semantic.Stage (Check)
 import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import qualified Semantic.Tree.Constructor as Constructor (Syntax (..))
@@ -204,10 +206,13 @@ showsPrec context position typeIndex datax = do
   sequence_ $ zipWith unify [0 ..] (toList types)
   let generate constructorIndex constructor@ConstructorInstance {name, syntax, entries} = do
         let types = entry <$> entries
-        inside <- Apart.within context position datay (shift typeIndex) constructor
-        evidence <- traverse (Unify.constrain inside position Type2.Show) types
+        -- What the constructor requires of its types is known, and the
+        -- evidence for it is what the value holds, named as the match on it
+        -- names it.
+        inside <- Apart.apart context position datay (shift typeIndex) constructor
+        evidence <- traverse (Unify.constrain inside position Type2.Show . Type.Substitute.shift) types
         pure $ do
-          evidence <- traverse (Unify.solveEvidence context position) evidence
+          evidence <- traverse (Unify.solveEvidence inside position) evidence
           info <- ConstructorInfo.solve context $ ConstructorInstance.info constructor
           let constructor = Constructor.Index {typeIndex, constructorIndex}
           pure $ case info of
@@ -225,7 +230,7 @@ showsPrec context position typeIndex datax = do
                            in showConstructor
                                 syntax
                                 name
-                                (shift . shift . shift <$> evidence)
+                                (Shift.map (Shift.FinishPattern Shift.:. Shift.Over (Shift.Shift Shift.:. Shift.Shift)) <$> evidence)
                                 (shift $ shift $ Expression.lambdaVariable)
                                 field
                       }
@@ -237,7 +242,7 @@ showsPrec context position typeIndex datax = do
                     showConstructor
                       syntax
                       name
-                      (shift . shift <$> evidence)
+                      (Shift.map (Shift.Unshift (error "evidence a newtype holds") Shift.:. Shift.Over (Shift.Shift Shift.:. Shift.Shift)) <$> evidence)
                       (shift Expression.lambdaVariable)
                       $ const
                       $ Expression.Unwrap
