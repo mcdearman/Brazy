@@ -1,3 +1,4 @@
+{-# LANGUAGE MagicHash #-}
 module LazyUnboxedField where
 
 import GHC.Exts

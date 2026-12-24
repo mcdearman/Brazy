@@ -1,3 +1,4 @@
+{-# LANGUAGE MagicHash, StructDeclarations #-}
 module Unboxed where
 
 import GHC.Exts

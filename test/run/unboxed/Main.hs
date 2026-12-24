@@ -1,3 +1,4 @@
+{-# LANGUAGE MagicHash #-}
 import GHC.Exts
 
 -- Int# and Double# are the values of Int and Double, always evaluated.

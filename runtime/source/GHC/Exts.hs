@@ -1,3 +1,4 @@
+{-# LANGUAGE MagicHash #-}
 -- |
 -- The unboxed types, @Int#@ and @Double#@, and what is done with them.
 --

@@ -1,3 +1,4 @@
+{-# LANGUAGE MagicHash, StructDeclarations #-}
 module StructBoxedField where
 
 import GHC.Exts

@@ -15,7 +15,15 @@ data Extensions = Extensions
     regions :: !Bool,
     -- | Whether a definition with no signature is generalized over a type
     -- that something is required of, as the report has it for functions.
-    constrainedGeneralisation :: !Bool
+    constrainedGeneralisation :: !Bool,
+    -- | Names and numbers that end in @#@s, @Int#@ and @3#@, as GHC's
+    -- @MagicHash@ has them.
+    magicHash :: !Bool,
+    -- | A declaration that starts with @struct@ declares a struct.
+    structDeclarations :: !Bool,
+    -- | A @!@ written straight before what follows it is a bang, as in a
+    -- bang pattern, @f !x = x@.
+    bangPatterns :: !Bool
   }
   deriving (Show)
 
@@ -30,7 +38,10 @@ haskell2010 =
       postfixOperators = False,
       hygienicHiding = False,
       regions = False,
-      constrainedGeneralisation = True
+      constrainedGeneralisation = True,
+      magicHash = False,
+      structDeclarations = False,
+      bangPatterns = False
     }
 
 hazy :: Extensions
@@ -44,5 +55,8 @@ hazy =
       postfixOperators = True,
       hygienicHiding = True,
       regions = False,
-      constrainedGeneralisation = True
+      constrainedGeneralisation = True,
+      magicHash = False,
+      structDeclarations = False,
+      bangPatterns = True
     }

@@ -1,3 +1,4 @@
+{-# LANGUAGE MagicHash, StructDeclarations #-}
 import GHC.Exts
 
 -- A struct is held unboxed: its fields are the bits of a Double# and the

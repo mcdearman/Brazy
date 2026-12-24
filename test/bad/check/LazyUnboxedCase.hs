@@ -1,3 +1,4 @@
+{-# LANGUAGE MagicHash #-}
 module LazyUnboxedCase where
 
 import GHC.Exts

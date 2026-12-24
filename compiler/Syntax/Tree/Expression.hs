@@ -427,7 +427,7 @@ parse4 =
             pure (\startPosition -> tuple startPosition (first : rest))
         annotated expression operatorPosition annotation =
           Annotation {expression, operatorPosition, annotation}
-        parseRightSection = rightSection <$> Marked.parseOperator <*> ExpressionInfix.parse
+        parseRightSection = rightSection <$> Marked.parseExpressionOperator <*> ExpressionInfix.parse
         parseRightSectionCons = rightSectionCons <$ token ":" <*> position <*> ExpressionInfix.parse
 
 -- brackets

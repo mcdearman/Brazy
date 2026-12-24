@@ -1,3 +1,4 @@
+{-# LANGUAGE MagicHash, StructDeclarations #-}
 module StructTwoConstructors where
 
 import GHC.Exts

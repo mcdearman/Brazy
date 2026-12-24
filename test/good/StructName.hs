@@ -1,6 +1,8 @@
+{-# LANGUAGE StructDeclarations #-}
 module StructName where
 
--- struct is a keyword only before the name of a type.
+-- Even where struct declarations are on, struct is a keyword only before
+-- the name of a type.
 struct :: Int -> Int
 struct x = x + 1
 

@@ -1,3 +1,4 @@
+{-# LANGUAGE MagicHash #-}
 -- |
 -- This module contains helpers that the runtime calls into. This is mainly
 -- for type class defaults and instances that are necessarily part of the

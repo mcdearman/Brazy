@@ -55,7 +55,10 @@ extensions =
       postfixOperators = True,
       hygienicHiding = False,
       regions = False,
-      constrainedGeneralisation = True
+      constrainedGeneralisation = True,
+      magicHash = True,
+      structDeclarations = False,
+      bangPatterns = True
     }
 
 abort :: a

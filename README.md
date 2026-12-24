@@ -224,11 +224,40 @@ Hazy implements original extensions alongside some GHC extensions.
 Note that you can only toggle the only extensions that aren't fully backwards
 compatible.
 
+Each extension is meant to leave Haskell 2010 code meaning what it did, so
+that only an extension that cannot do that has a pragma to turn it on or
+off. Each section says whether its extension is toggleable, and why, where it
+is not obvious. Brazy's own extensions were looked over for this on Dec 24:
+
+* Strict functions, `!a -> b`, strict bindings, `x :: !Int`, rank-N
+  arguments and levity on an argument, `~!s a -> b`, and lazy newtype
+  fields, `newtype T = T (~Int)`: not toggleable. Each is written where
+  Haskell 2010 has no type at all (a `!`, `~`, `~!s` or `forall` before a
+  type in a signature), so no Haskell 2010 program is written that way.
+  `forall` is a keyword in a type, as it has been in Hazy, so it cannot name
+  a type variable.
+* Bang patterns: toggleable, `BangPatterns`, on unless turned off. A `!`
+  written straight before what follows it is a bang in a pattern, so with
+  them on, `xs !n = ...` is a function `xs` with a bang pattern where the
+  report would define `!`. With `NoBangPatterns`, or with `Haskell2010`, a
+  `!` is always the operator. In an expression, a `!` is the operator
+  however it is written, so `xs !1` is `xs ! 1` either way.
+* Names and numbers that end in `#`: toggleable, `MagicHash`, off unless
+  turned on, as in GHC. Without it, `x#y` and `3#4` are the operator `#`.
+* Struct declarations: toggleable, `StructDeclarations`, off unless turned
+  on. Without it, `struct T = ...` defines a function named `struct`.
+* The region operators `\/` and `/\`: not toggleable. They are types, which
+  `Control.Monad.ST.Region` exports, so they are in scope only where it is
+  imported, and an operator of terms written the same is a program's own.
+* ST arrows, `a -[s]> b`: toggleable, `Regions`, off unless turned on.
+* Constrained generalisation: toggleable, `ConstrainedGeneralisation`, on
+  unless turned off.
+
 ## Major Extensions
 
 ### Levity Polymorphic Fields
 * Pragma: `LevityPolymorphicFields`
-* Toggleable: False
+* Toggleable: False, since Haskell 2010 has no `~!s` or `~` before a field
 
 Fields can be parameterized by their strictness (also called levity). A field
 can prefixed with `~!s` to signify that it has levity `s`. Here, `s` must have
@@ -291,7 +320,8 @@ newtype Result s a = Result ~!s a
 In a data type, `~` is what a field with nothing written already is.
 
 ### Arguments With Schemes
-* Toggleable: False
+* Toggleable: False, since Haskell 2010 has no `!`, `~!s` or `forall` before
+  a parameter's type
 
 A function's parameter may have a scheme of its own, as a constructor's
 field may, and each parameter is given as its scheme says. A signature says
@@ -326,7 +356,9 @@ may be given it through `$`, as before.
 
 ### Unboxed Types
 * Module: `GHC.Exts`
-* Toggleable: False
+* Pragma: `MagicHash`, for names and numbers that end in `#`, and
+  `StructDeclarations`, for `struct`
+* Toggleable: True, both off unless turned on
 
 `Int#` and `Double#` are the unboxed types. An `Int#` is the value of an
 `Int`, and a `Double#` the value of a `Double`, held as they are: always
@@ -337,7 +369,9 @@ for `Double`.
 
 A number written with `#` after it, `3#`, is an `Int#`, and one with a point
 and `##` after it, `2.5##`, is a `Double#`, in a pattern too. As with GHC's
-`MagicHash`, a name may end in `#`s, and this is always on. The operators are
+`MagicHash`, a name may end in `#`s. Both need `{-# LANGUAGE MagicHash #-}`,
+since without it `x#y` and `3#4` are the operator `#`, as the report has it;
+an operator such as `+#` is an operator either way. The operators are
 GHC's: `+#`, `-#`, `*#`, `==#`, `<#` and so on, and `+##`, `*##`, `/##`,
 `<##` and so on, with functions such as `sqrtDouble#`, `int2Double#` and
 `double2Int#`. A comparison gives a `Bool`.
@@ -378,14 +412,17 @@ plus (Vec a b) (Vec c d) = Vec (a +## c) (b +## d)
 ```
 
 A struct itself is a boxed type, as `Double` is: a reference to its block,
-which may be a thunk, fill a type variable and be bound lazily. `struct` is a
-keyword only before the name of a type in a declaration, so a program may
-still name something `struct`.
+which may be a thunk, fill a type variable and be bound lazily. A struct is
+declared where `{-# LANGUAGE StructDeclarations #-}` is on, since without it
+`struct Vec = Vec ...` defines a function named `struct`, as the report has
+it. Even there, `struct` is a keyword only before the name of a type, so a
+program may still name something `struct`.
 
 ### Regions
 * Module: `Control.Monad.ST.Region`
 * Pragma: `Regions`, for ST arrows only
-* Toggleable: True
+* Toggleable: True, off unless turned on. The region operators are types
+  that the module exports, so they need no pragma
 
 The state `s` of an `ST s a` action is a region: the places that the action
 may touch. Regions are made of others with `r \/ s`, what `r` and `s` have
@@ -747,6 +784,18 @@ A left section `(e !)` is the operator called on `e`, `(!) e`, as with GHC's
 it takes. This is on unless turned off. With `NoPostfixOperators`, or with
 `Haskell2010`, a left section is `\y -> e ! y`, as the report has it, with
 `e` worked out once for every call.
+
+### Bang Patterns
+* Pragma: `BangPatterns`
+* Toggleable: True
+
+A pattern written `!p` is matched strictly, as with GHC's `BangPatterns`. A
+`!` is a bang when it is written straight before what follows it, and not
+straight after what comes before it. This is on unless turned off; with
+`NoBangPatterns`, or with `Haskell2010`, every `!` is the operator, so that
+`xs !n = xs !! n` defines `!`, as the report has it. In an expression, a `!`
+is the operator however it is written, whether bang patterns are on or not.
+A `!` before a type, as in a strict field, is read the same either way.
 
 ### Lambda Case
 * Pragma: `LambdaCase`

@@ -14,7 +14,7 @@ import qualified Data.Strict.Vector1 as Strict (Vector1, fromNonEmpty)
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
 import Syntax.FreeVariables (TermBindingVariables (..))
-import qualified Syntax.Lexer as Lexer (variableIdentifier)
+import qualified Syntax.Lexer as Lexer (Lexeme (Struct), variableIdentifier)
 import Syntax.Parser
   ( Parser,
     asum,
@@ -29,6 +29,7 @@ import Syntax.Parser
     sepByComma,
     text,
     token,
+    token',
     try,
     (<**>),
   )
@@ -376,10 +377,11 @@ parse =
         <*> Brand.parse
         <*> typeHead
         <*> Data.parse,
-      -- @struct@ is a keyword only here, before the name of a type, so that
-      -- a program may still name something @struct@.
+      -- @struct@ is a keyword only before the name of a type, where the
+      -- @StructDeclarations@ extension is on (see 'Lexer.structKeywords'),
+      -- so that a program may still name something @struct@.
       structx
-        <$> try (structHead <$> position <* token "struct" <*> typeHead)
+        <$> (structHead <$> position <* token' Lexer.Struct <*> typeHead)
         <*> Data.parse,
       kindAnnotation
         <$> try (token "type" *> (Strict.fromNonEmpty <$> sepBy1Comma Marked.parse) <* token "::")
