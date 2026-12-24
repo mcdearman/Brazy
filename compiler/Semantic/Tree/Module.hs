@@ -47,15 +47,18 @@ data Module loeb layout stage scope = Module
   { name :: !FullQualifiers,
     declarations :: Declarations Identity Void Locality.Global loeb layout stage scope,
     -- | What the module's default declaration lists, with where it is.
-    defaultDeclaration :: Maybe (Position, [Type2.Index scope])
+    defaultDeclaration :: Maybe (Position, [Type2.Index scope]),
+    -- | Whether a definition with no signature that requires something of
+    -- a type may be generalized over it: see @ConstrainedGeneralisation@.
+    generalisesConstraints :: !Bool
   }
   deriving (Show)
 
 instance Traversable2 Module where
-  traverse2 f Module {name, declarations, defaultDeclaration} =
+  traverse2 f Module {name, declarations, defaultDeclaration, generalisesConstraints} =
     modulex <$> traverse2 f declarations
     where
-      modulex declarations = Module {name, declarations, defaultDeclaration}
+      modulex declarations = Module {name, declarations, defaultDeclaration, generalisesConstraints}
 
 labelContext :: Vector (Module Identity Normal Resolve Global) -> Label.Context Global
 labelContext modules =
@@ -73,10 +76,11 @@ labelContext modules =
 connect :: Vector (Module Identity Normal Resolve Global) -> Vector (Module Identity Group Resolve Global)
 connect modules = Vector.imap go modules
   where
-    go index Module {name, declarations, defaultDeclaration} =
+    go index Module {name, declarations, defaultDeclaration, generalisesConstraints} =
       Module
         { name,
           defaultDeclaration,
+          generalisesConstraints,
           declarations =
             Declarations.group
               (toQualifiers name)
@@ -143,10 +147,11 @@ connect modules = Vector.imap go modules
 seperate :: Vector (Module Identity Group Check Global) -> Vector (Module Identity Normal Check Global)
 seperate modules = go <$> modules
   where
-    go Module {name, declarations, defaultDeclaration} =
+    go Module {name, declarations, defaultDeclaration, generalisesConstraints} =
       Module
         { name,
           defaultDeclaration,
+          generalisesConstraints,
           declarations =
             Declarations.ungroup
               Term.unglobal

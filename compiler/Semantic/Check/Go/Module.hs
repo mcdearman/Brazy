@@ -83,10 +83,11 @@ checkModule ::
   Int ->
   Module Identity Group Resolve Global ->
   Module (Topological.Formula (Proper ModuleSet Group Check Global) s) Group Check Global
-checkModule written global Module {name, declarations, defaultDeclaration} =
+checkModule written global Module {name, declarations, defaultDeclaration, generalisesConstraints} =
   Module
     { name,
       defaultDeclaration,
+      generalisesConstraints,
       declarations =
         Declarations.checkImpl
           Link.Type.unglobal
@@ -97,7 +98,7 @@ checkModule written global Module {name, declarations, defaultDeclaration} =
           lookupType
           (lookupDataInstance global)
           (lookupClassInstance global)
-          (\set -> (globals written set) {defaulting = listed})
+          (\set -> (globals written set) {defaulting = listed, generalising = generalisesConstraints})
           declarations
     }
 

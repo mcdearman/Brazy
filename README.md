@@ -663,6 +663,31 @@ Hiding constructors now has to properly mirror the explicit import list syntax:
 import Prelude hiding ( Maybe (Just) )
 ```
 
+### Constrained Generalisation
+* Pragma: `ConstrainedGeneralisation`
+* Toggleable: True
+
+As the Haskell report has it, a function with no signature is generalized
+over the types that something is required of, so a local `increment x = x +
+1` can be used at both `Int` and `Double`. This is on unless turned off. With
+`{-# LANGUAGE NoConstrainedGeneralisation #-}`, such a definition is of one
+type, as a definition that is not a function already is under the
+monomorphism restriction: a local one is of the type its uses say, and one at
+the top of a module is defaulted where it is, as `x = 1 + 2` is. What
+requires nothing is still generalized, and a signature still makes a
+definition as general as it says:
+
+```haskell
+{-# LANGUAGE NoConstrainedGeneralisation #-}
+
+add x y = x + y -- Integer -> Integer -> Integer, by defaulting
+twice f x = f (f x) -- (a -> a) -> a -> a, as before
+
+main = do
+  let increment x = x + 1
+  print (increment (1 :: Int)) -- increment is Int -> Int
+```
+
 ## GHC Extensions
 ### Scoped Type Variables
 * Pragma: `ScopedTypeVariables`

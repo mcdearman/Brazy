@@ -248,13 +248,14 @@ under index known Place {path} = Place {path = path . Bound.Select index, known}
 -- what holds of types is read from it: nothing the pattern names may be
 -- looked up yet, since the pattern is not all checked.
 inside :: Place s scope -> Context s scope -> Context s (Scope.Pattern ':+ scope)
-inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting} =
+inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
   Context
     { termEnvironment = Term.Pattern unchecked termEnvironment,
       localEnvironment = Local.Pattern localEnvironment,
       typeEnvironment = Type.Pattern typeEnvironment,
       equalities = fmap shiftEquality equalities ++ known,
-      defaulting = shiftDefaulting defaulting
+      defaulting = shiftDefaulting defaulting,
+      generalising
     }
   where
     unchecked =
@@ -323,13 +324,14 @@ levityOf = \case
   Polymorphic {position} -> unsupportedFeaturePolymorphicComponents position
 
 augment :: Pattern s scope -> Context s scope -> Context s (Scope.Pattern ':+ scope)
-augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting} =
+augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
   Context
     { termEnvironment = Term.Pattern (augmentPattern Prelude.False patternx) termEnvironment,
       localEnvironment = Local.Pattern localEnvironment,
       typeEnvironment = Type.Pattern typeEnvironment,
       equalities = fmap shiftEquality (learnt patternx ++ equalities) ++ given id patternx,
-      defaulting = shiftDefaulting defaulting
+      defaulting = shiftDefaulting defaulting,
+      generalising
     }
 
 -- |
@@ -492,8 +494,8 @@ apart context position datax typeIndex instancex = do
 -- |
 -- A context in which more is known of type variables.
 knowing :: [Equality s scope] -> Context s scope -> Context s scope
-knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting} =
-  Context {termEnvironment, localEnvironment, typeEnvironment, equalities = found ++ equalities, defaulting}
+knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
+  Context {termEnvironment, localEnvironment, typeEnvironment, equalities = found ++ equalities, defaulting, generalising}
 
 -- |
 -- Check the pattern for something a constructor holds.

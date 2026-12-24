@@ -192,7 +192,9 @@ check position Solve {solve, logical, solved} reflection information = \case
             -- A definition's type requires what the definition requires, as
             -- the Haskell report has it, if every definition here is of a
             -- function. A definition that is not is of one type, so that
-            -- it is worked out once.
+            -- it is worked out once. With NoConstrainedGeneralisation, a
+            -- function is of one type too: what it requires is worked out
+            -- by how it is used, or defaulted.
             --
             -- A definition that uses itself, or another that is defined
             -- with it, is such a use of one type, and is given the evidence
@@ -200,7 +202,8 @@ check position Solve {solve, logical, solved} reflection information = \case
             -- (see 'Shift.grouped').
             recursive <- newSTRef False
             let functions = all (\Element {element} -> Definition3.functional element) set
-                requiring = pure functions
+                Context {generalising} = context
+                requiring = pure (functions && generalising)
             -- A definition that takes apart a value of an indexed type, and
             -- is no function, is put off until what it is inside has been
             -- checked: by then how it is used has said what type it is, and

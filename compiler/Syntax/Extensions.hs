@@ -12,7 +12,10 @@ data Extensions = Extensions
     postfixOperators :: !Bool,
     hygienicHiding :: !Bool,
     -- | ST arrows, @a -[s]> b@.
-    regions :: !Bool
+    regions :: !Bool,
+    -- | Whether a definition with no signature is generalized over a type
+    -- that something is required of, as the report has it for functions.
+    constrainedGeneralisation :: !Bool
   }
   deriving (Show)
 
@@ -26,7 +29,8 @@ haskell2010 =
       permissiveUpdates = False,
       postfixOperators = False,
       hygienicHiding = False,
-      regions = False
+      regions = False,
+      constrainedGeneralisation = True
     }
 
 hazy :: Extensions
@@ -39,5 +43,6 @@ hazy =
       permissiveUpdates = True,
       postfixOperators = True,
       hygienicHiding = True,
-      regions = False
+      regions = False,
+      constrainedGeneralisation = True
     }

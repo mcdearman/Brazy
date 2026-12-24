@@ -48,7 +48,8 @@ import Verbose (Debug (creatingIndexes))
 data Module = Module
   { name :: !FullQualifiers,
     declarations :: Declarations Global,
-    defaulting :: Maybe (Position, [Type2.Index Global])
+    defaulting :: Maybe (Position, [Type2.Index Global]),
+    generalisesConstraints :: !Bool
   }
 
 resolve :: forall verbose. (Debug verbose) => Vector (Syntax.Module Position) -> verbose (Vector Module)
@@ -89,7 +90,7 @@ resolve modules = mfix $ \main ->
           } = make <$> resolved
           where
             imports = mapMaybe Syntax.toImport (toList declarations)
-            make declarations = Module {name, declarations, defaulting}
+            make declarations = Module {name, declarations, defaulting, generalisesConstraints = constrainedGeneralisation extensions}
             -- What the module's default declaration lists, by the types
             -- that are in scope there. A module has one at most.
             defaulting = case [declaration | declaration@Syntax.Default {} <- toList declarations] of
@@ -136,9 +137,10 @@ resolve modules = mfix $ \main ->
 -- |
 -- A type a default declaration can list: a builtin type of numbers.
 shrink :: Module -> Real.Module Identity Normal Resolve Global
-shrink Module {name, declarations, defaulting} =
+shrink Module {name, declarations, defaulting, generalisesConstraints} =
   Real.Module
     { name,
+      generalisesConstraints,
       declarations = Declarations.shrink declarations,
       defaultDeclaration = defaulting
     }

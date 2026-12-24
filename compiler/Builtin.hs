@@ -54,7 +54,8 @@ extensions =
       permissiveUpdates = False,
       postfixOperators = True,
       hygienicHiding = False,
-      regions = False
+      regions = False,
+      constrainedGeneralisation = True
     }
 
 abort :: a

@@ -59,7 +59,7 @@ augmentGeneral ::
   Mask ->
   Context s scope ->
   ST s (Context s (Local ':+ scope))
-augmentGeneral name _ parameters constraints mask Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting}
+augmentGeneral name _ parameters constraints mask Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising}
   | parameters <- Strict.Vector.toLazy parameters = do
       let entailed classx arguments evidence = do
             Class.Class {constraints} <- do
@@ -102,7 +102,8 @@ augmentGeneral name _ parameters constraints mask Context {termEnvironment, loca
             localEnvironment = Local.Local locals localEnvironment,
             typeEnvironment = Type.Local typeEnvironment,
             equalities = shiftEquality <$> equalities,
-            defaulting = shiftDefaulting defaulting
+            defaulting = shiftDefaulting defaulting,
+            generalising
           }
 
 augmentAnonymous ::

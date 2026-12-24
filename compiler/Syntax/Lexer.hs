@@ -205,6 +205,7 @@ data Extension
   | PostfixOperators
   | HygienicHiding
   | Regions
+  | ConstrainedGeneralisation
   deriving (Show, Bounded, Enum)
 
 data Toggle
@@ -226,6 +227,7 @@ extend extension = \case
     PostfixOperators -> extension {postfixOperators = True}
     HygienicHiding -> extension {hygienicHiding = True}
     Regions -> extension {regions = True}
+    ConstrainedGeneralisation -> extension {constrainedGeneralisation = True}
     _ -> extension
   NoExtension position removal -> case removal of
     ImplicitPrelude -> extension {implicitPrelude = False}
@@ -236,6 +238,7 @@ extend extension = \case
     PostfixOperators -> extension {postfixOperators = False}
     HygienicHiding -> extension {hygienicHiding = False}
     Regions -> extension {regions = False}
+    ConstrainedGeneralisation -> extension {constrainedGeneralisation = False}
     extension -> cannotTurnoff extension
     where
       cannotTurnoff = cannotTurnoffExtension position . formatExtension
