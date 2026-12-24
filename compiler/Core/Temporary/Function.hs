@@ -12,6 +12,7 @@ import {-# SOURCE #-} qualified Core.Tree.Expression as Expression
 import Core.Tree.Statements (Statements)
 import qualified Core.Tree.Statements as Statements
 import qualified Core.Tree.Type as Type
+import qualified Core.Tree.TypeLambda as TypeLambda
 import qualified Semantic.Index.Term as Term
 import Semantic.Layout (Normal)
 import Semantic.Scope (Environment ((:+)))
@@ -129,6 +130,6 @@ desugarUnitary = \case
   Bind {patternx, variable, thenx} ->
     Statements.bind
       patternx
-      (Expression.monoVariable Type.lazy variable)
+      (TypeLambda.monoLazy $ Expression.monoVariable Type.lazy variable)
       (desugarUnitary thenx)
   Bound {} -> error "desugarUnitary on bound"

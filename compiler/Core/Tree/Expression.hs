@@ -638,7 +638,7 @@ instance Monadic 'Semantic.Statements.Do where
     action
     patternx
     result =
-      let check = Statements.bind (shift patternx) lambdaVariable done
+      let check = Statements.bind (shift patternx) (TypeLambda.monoLazy lambdaVariable) done
             where
               done = Statements.Done {done = (Shift.map (Shift.Over Shift) result)}
           abort = Statements.Done {done = failx (shift evidence) (shift afterType)}
@@ -664,7 +664,7 @@ instance Monadic 'Semantic.Statements.Comprehension where
             where
               variable = Index.Evidence.Direct Type2.Monad Type2.List
               instanciation = Instanciation.monoLazy
-          check = Statements.bind (shift patternx) lambdaVariable done
+          check = Statements.bind (shift patternx) (TypeLambda.monoLazy lambdaVariable) done
             where
               done = Statements.Done {done = (Shift.map (Shift.Over Shift) result)}
           abort = Statements.Done {done = nil}
@@ -711,7 +711,7 @@ comprehension statements =
     wildcard =
       Pattern.Wildcard
         { startPosition = (),
-          levity = Solved Type.lazy,
+          typex = Solved (Pattern.levityOnly Type.lazy),
           names = Map.empty,
           forced = False
         }
@@ -953,7 +953,7 @@ instance Simplify Semantic.Expression where
     Semantic.Case {scrutinee, cases}
       | null cases ->
           Join
-            { statements = Statements.bind Statements.true (simplify scrutinee) Statements.Bottom
+            { statements = Statements.bind Statements.true (TypeLambda.monoStrict $ simplify scrutinee) Statements.Bottom
             }
       | otherwise ->
           Call
@@ -967,7 +967,7 @@ instance Simplify Semantic.Expression where
           Lambda
             { body =
                 Join
-                  { statements = Statements.bind Statements.true lambdaVariable Statements.Bottom
+                  { statements = Statements.bind Statements.true (TypeLambda.monoStrict lambdaVariable) Statements.Bottom
                   }
             }
       | otherwise ->

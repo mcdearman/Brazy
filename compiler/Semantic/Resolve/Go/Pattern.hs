@@ -109,7 +109,7 @@ resolve context = \case
   Syntax.Wildcard {startPosition} ->
     Wildcard
       { startPosition,
-        levity = Inferred,
+        typex = Inferred,
         names = Map.empty,
         forced = Prelude.False
       }
@@ -118,7 +118,7 @@ resolve context = \case
   -- lazy pattern is only the lazy pattern, which does not evaluate what it
   -- is matched against first, as GHC's does.
   Syntax.Strict {patternx} -> case resolve context patternx of
-    Wildcard {startPosition, levity, names} -> Wildcard {startPosition, levity, names, forced = Prelude.True}
+    Wildcard {startPosition, typex, names} -> Wildcard {startPosition, typex, names, forced = Prelude.True}
     patternx -> patternx
   Syntax.Irrefutable {patternx} -> lazy (resolve context patternx)
   Syntax.Infix {startPosition, left, operator, operatorPosition, right} ->
@@ -155,8 +155,9 @@ resolve context = \case
   patternx ->
     Match
       { startPosition = Syntax.startPosition patternx,
-        levity = Inferred,
+        typex = Inferred,
         names = Map.empty,
+        instanciation = Inferred,
         irrefutable = Prelude.False,
         match = case patternx of
           Syntax.Constructor {startPosition, constructor, patterns} ->

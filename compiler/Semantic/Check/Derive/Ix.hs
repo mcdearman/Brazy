@@ -95,14 +95,15 @@ matchTuple :: Int -> Pattern () Check scope
 matchTuple count =
   Match
     { startPosition = (),
-      levity = Solved Levity.lazy,
+      typex = Solved (Pattern.levityOnly Levity.lazy),
       names = Map.empty,
+      instanciation = Solved (Strict.Vector.empty ::<> Mono {levity = Levity.lazy}),
       irrefutable = False,
       match =
         Pattern.Constructor
           { constructorPosition = (),
             constructor = Constructor.tuple count,
-            patterns = Strict.Vector.replicate count Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+            patterns = Strict.Vector.replicate count Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
             constructorInfo = Solved (tupleInfo count),
             failable = Unused
           }
@@ -149,14 +150,15 @@ through context position typeIndex datax = do
                 matched =
                   Match
                     { startPosition = (),
-                      levity = Solved Levity.lazy,
+                      typex = Solved (Pattern.levityOnly Levity.lazy),
                       names = Map.empty,
+                      instanciation = Solved (Strict.Vector.empty ::<> Mono {levity = Levity.lazy}),
                       irrefutable = False,
                       match =
                         Pattern.Constructor
                           { constructorPosition = (),
                             constructor,
-                            patterns = Strict.Vector.replicate count Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+                            patterns = Strict.Vector.replicate count Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                             constructorInfo = Solved info,
                             failable = Unused
                           }
@@ -266,7 +268,7 @@ compared which context position typeIndex datax = do
                     { patternx = matchTuple 2,
                       body =
                         Bound
-                          { patternx = Pattern.Wildcard {startPosition = (), levity = Solved Levity.lazy, names = Map.empty, forced = False},
+                          { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                             body = Plain {plain = Done {done}}
                           }
                     }

@@ -8,7 +8,10 @@
 module Semantic.Tree.Pattern where
 
 import qualified Core.Tree.Evidence as Simple
+import qualified Core.Tree.Forall as Core (Forall)
+import qualified Core.Tree.Forall as Forall (mono)
 import qualified Core.Tree.Type as Core (Type)
+import qualified Core.Tree.Instanciation as Core (Instanciation)
 import Data.Foldable (toList)
 import Data.Kind (Constraint, Type)
 import Data.Map (Map)
@@ -33,7 +36,7 @@ import qualified Prelude
 data Pattern position stage scope
   = Wildcard
       { startPosition :: !position,
-        levity :: !(Inferred Core.Type stage scope),
+        typex :: !(Inferred Core.Forall stage scope),
         names :: !(Map Variable position),
         -- | Whether what it is matched against is evaluated: a bang
         -- pattern, @!x@ or @!_@.
@@ -41,8 +44,9 @@ data Pattern position stage scope
       }
   | Match
       { startPosition :: !position,
-        levity :: !(Inferred Core.Type stage scope),
+        typex :: !(Inferred Core.Forall stage scope),
         names :: !(Map Variable position),
+        instanciation :: !(Inferred Core.Instanciation stage scope),
         irrefutable :: !Prelude.Bool,
         match :: !(Bindings position stage scope)
       }
@@ -61,18 +65,19 @@ instance Shift0.Functor (Pattern position stage) where
 
 instance Shift.Functor (Pattern position stage) where
   map category = \case
-    Wildcard {startPosition, levity, names, forced} ->
+    Wildcard {startPosition, typex, names, forced} ->
       Wildcard
         { startPosition,
-          levity = Shift.map category levity,
+          typex = Shift.map category typex,
           names,
           forced
         }
-    Match {startPosition, levity, names, irrefutable, match} ->
+    Match {startPosition, typex, names, instanciation, irrefutable, match} ->
       Match
         { startPosition,
-          levity = Shift.map category levity,
+          typex = Shift.map category typex,
           names,
+          instanciation = Shift.map category instanciation,
           irrefutable,
           match = Shift.map category match
         }
@@ -190,12 +195,13 @@ instance Shift.Functor (Field position stage) where
 
 lazy :: Pattern position stage scope -> Pattern position stage scope
 lazy = \case
-  Wildcard {startPosition, levity, names, forced} -> Wildcard {startPosition, levity, names, forced}
-  Match {startPosition, levity, names, match} ->
+  Wildcard {startPosition, typex, names, forced} -> Wildcard {startPosition, typex, names, forced}
+  Match {startPosition, typex, names, instanciation, match} ->
     Match
       { startPosition,
-        levity,
+        typex,
         names,
+        instanciation,
         irrefutable = Prelude.True,
         match
       }
@@ -244,13 +250,14 @@ class Anonymize patternx where
 
 instance Anonymize Pattern where
   within outer = \case
-    Wildcard {names, levity, forced} ->
-      Wildcard {startPosition = (), names = Map.map (const ()) names, levity, forced = forced && not outer}
-    Match {names, levity, irrefutable, match} ->
+    Wildcard {names, typex, forced} ->
+      Wildcard {startPosition = (), names = Map.map (const ()) names, typex, forced = forced && not outer}
+    Match {names, typex, irrefutable, instanciation, match} ->
       Match
         { startPosition = (),
+          typex,
           names = Map.map (const ()) names,
-          levity,
+          instanciation,
           irrefutable = lazily,
           match = within lazily match
         }
@@ -300,12 +307,18 @@ variable :: Position -> Variable -> Pattern Position Resolve scope
 variable position name =
   Wildcard
     { startPosition = position,
-      levity = Inferred,
+      typex = Inferred,
       names = Map.singleton name position,
       forced = Prelude.False
     }
 
-data Bounded scope = Bounded !Bound !Prelude.Bool !(Core.Type scope)
+-- |
+-- The type of a pattern made after checking, of which nothing is read but
+-- its levity.
+levityOnly :: Core.Type scope -> Core.Forall scope
+levityOnly levity = Forall.mono levity levity
+
+data Bounded scope = Bounded !Bound !Prelude.Bool !(Core.Forall scope)
 
 instance Shift0.Functor Bounded where
   map = Shift.mapDefault
@@ -315,9 +328,9 @@ instance Shift.Functor Bounded where
 
 recursive :: Prelude.Bool -> Pattern position Check scope -> [Bounded scope]
 recursive lazy patternx = case patternx of
-  Wildcard {levity = Solved levity} -> [Bounded At lazy levity]
-  Match {match, levity = Solved levity, irrefutable} ->
-    Bounded At lazy levity : children (lazy || irrefutable) match
+  Wildcard {typex = Solved typex} -> [Bounded At lazy typex]
+  Match {typex = Solved typex, match, irrefutable} ->
+    Bounded At lazy typex : children (lazy || irrefutable) match
   Signature {} -> error "a pattern the checker does not leave"
 
 children :: Prelude.Bool -> Bindings position Check scope -> [Bounded scope]

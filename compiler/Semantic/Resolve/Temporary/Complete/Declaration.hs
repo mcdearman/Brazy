@@ -120,7 +120,6 @@ merge entries@(entry :| _) =
           pure $ Method method
       | Just (position, More.Choice {index, bound, patternx}) <- choice =
           let cast declaration = Real $ Real.locality declaration
-              instanciation = Inferred
               real = case annotation of
                 Nothing ->
                   Real.Declaration
@@ -134,9 +133,9 @@ merge entries@(entry :| _) =
                                       Real.Choice
                                         { position,
                                           index,
-                                          instanciation,
-                                          levity = Inferred,
+                                          indexInstanciation = Inferred,
                                           bound,
+                                          boundInstanciation = Inferred,
                                           patternx
                                         }
                                 )
@@ -155,9 +154,9 @@ merge entries@(entry :| _) =
                                       Real.Choice
                                         { position,
                                           index,
-                                          instanciation,
-                                          levity = Inferred,
+                                          indexInstanciation = Inferred,
                                           bound,
+                                          boundInstanciation = Inferred,
                                           patternx
                                         }
                                 )

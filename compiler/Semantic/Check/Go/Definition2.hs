@@ -6,6 +6,8 @@
 module Semantic.Check.Go.Definition2 where
 
 import Control.Monad.ST (ST)
+import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono, levity))
+import qualified Data.Vector.Strict as Strict.Vector (empty)
 import qualified Core.Tree.Type as Type
 import Semantic.Check.Binding.Term (TermBinding (TermBinding), Type (..))
 import Semantic.Check.Context (Context (..))
@@ -108,8 +110,9 @@ piece context position index instanciation levity patternx bound = do
       Solved.Choice
         { position,
           index,
-          instanciation = Inferred.Solved instanciation,
-          levity = Inferred.Solved levity,
+          indexInstanciation = Inferred.Solved instanciation,
           patternx,
-          bound
+          bound,
+          -- What is bound has one type, and is taken at its levity.
+          boundInstanciation = Inferred.Solved (Strict.Vector.empty ::<> Mono {levity})
         }
