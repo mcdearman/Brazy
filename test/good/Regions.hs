@@ -44,3 +44,16 @@ counted = runST (do
 -- IO's state is a region too.
 io :: IO Int
 io = stToIO (region (new 5 >>= read))
+
+-- Regions that are the same by the laws of sets.
+same :: ST r a -> ST r a
+same = id
+
+distribute :: ST (r /\ (s \/ t)) a -> ST ((r /\ s) \/ (r /\ t)) a
+distribute = same
+
+absorb :: ST (r \/ (r /\ s)) a -> ST r a
+absorb = same
+
+associate :: ST ((r \/ s) \/ t) a -> ST (r \/ (s \/ t)) a
+associate = same
