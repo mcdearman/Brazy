@@ -19,7 +19,6 @@ import qualified Data.Vector.Strict as Strict
 import Error (unsupportedFeaturePolymorphicComponents)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import qualified Semantic.Check.Mask as Mask
-import Semantic.Check.Temporary.EntryInfo (EntryInfo (..))
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment (..), Local)
 import qualified Semantic.Shift as Shift
@@ -81,9 +80,6 @@ taken context position EntryInstance {entry, scheme, quantified}
       case Instanciation.strategy instanciation of
         Mono {} -> pure typex
         Instanciation {} -> unsupportedFeaturePolymorphicComponents position
-
-info :: EntryInstance s scope -> EntryInfo s scope
-info EntryInstance {position, levity} = EntryInfo {position, levity}
 
 mark :: Context s scope -> EntryInstance s scope -> ST s ()
 mark context EntryInstance {position, levity} =

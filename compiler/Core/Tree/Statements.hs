@@ -11,9 +11,14 @@ import {-# SOURCE #-} Core.Tree.Declarations (Declarations)
 import {-# SOURCE #-} qualified Core.Tree.Declarations as Declarations
 import {-# SOURCE #-} Core.Tree.Expression (Expression)
 import {-# SOURCE #-} qualified Core.Tree.Expression as Expression
-import Core.Tree.Type (Type)
+import {-# SOURCE #-} qualified Core.Tree.Expression1 as Expression1
+import Core.Tree.Constraints (ConstraintsF (..))
+import Core.Tree.Forall (Forall, ForallOver (..))
+import qualified Core.Tree.Forall as Forall
+import Core.Tree.Instanciation (Instanciation)
+import qualified Core.Tree.Instanciation as Instanciation
 import qualified Core.Tree.Type as Type
-import Core.Tree.TypeLambda (TypeLambda)
+import Core.Tree.TypeLambda (TypeLambda, TypeLambdaOver (..))
 import qualified Core.Tree.TypeLambda as TypeLambda
 import Data.Foldable (toList)
 import qualified Data.Map as Map
@@ -35,7 +40,6 @@ import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import qualified Semantic.Tree.Declarations as Semantic.Declarations
 import qualified Semantic.Tree.Info.Constructor as Semantic (ConstructorInfo (..))
 import qualified Semantic.Tree.Info.Constructor as Semantic.ConstructorInfo
-import Semantic.Tree.Info.Entry (EntryInfo (..))
 import Semantic.Tree.Pattern (Bounded (..), Failable (Unused), Pattern (..))
 import qualified Semantic.Tree.Pattern as Pattern
 import qualified Semantic.Tree.Statements as Semantic (Guard, Statements (..))
@@ -119,269 +123,301 @@ instance Substitute.Functor Statements where
     Bottom -> Bottom
 
 -- |
--- The levity of a pattern the checker leaves.
-solvedLevity :: Pattern () Check scope -> Type scope
-solvedLevity = \case
-  Pattern.Wildcard {levity = Solved levity} -> levity
-  Pattern.Match {levity = Solved levity} -> levity
+-- The type of a pattern the checker leaves.
+solvedType :: Pattern () Check scope -> Forall scope
+solvedType = \case
+  Pattern.Wildcard {typex = Solved typex} -> typex
+  Pattern.Match {typex = Solved typex} -> typex
   Pattern.Signature {} -> error "a pattern the checker does not leave"
 
-bind :: Pattern () Check scope -> Expression scope -> Statements (Scope.Pattern ':+ scope) -> Statements scope
+letBind :: Pattern () Check scope -> TypeLambda scope -> Statements (Scope.Pattern ':+ scope) -> Statements scope
+letBind patternx check thenx =
+  LetOne
+    { declaration = check,
+      body = bind (shift patternx) Term.SimpleDeclaration (Shift.map (Shift.Over Shift.Shift) thenx)
+    }
+
+bind :: Pattern () Check scope -> Term.Index scope -> Statements (Scope.Pattern ':+ scope) -> Statements scope
 -- The checker reads what a pattern says of its type and leaves the pattern.
 bind Pattern.Signature {} _ _ = error "a pattern the checker does not leave"
-bind Pattern.Wildcard {levity = Solved levity, forced = False} check thenx =
-  LetOne
-    { declaration = TypeLambda.mono levity check,
-      body = Shift.map Shift.ReplaceWildcard thenx
-    }
-bind Pattern.Wildcard {forced = True} check thenx =
-  LetStrict
-    { forced = check,
-      body = Shift.map Shift.ReplaceWildcard thenx
-    }
-bind patternx@Pattern.Match {levity = Solved levity, match, irrefutable} check thenx
-  | irrefutable =
-      LetOne
-        { declaration = TypeLambda.mono levity check,
-          body =
-            replace
-              (Pattern.children False $ shift match)
-              (shift patternx {irrefutable = False})
-              (Expression.bindingVariable levity)
-              (Shift.map Shift.LetPattern thenx)
+bind Pattern.Wildcard {forced = False} check thenx =
+  Shift.map (Shift.Rename check Shift.:. Shift.ReplaceWildcard) thenx
+-- A bang pattern on a name: what is matched is evaluated, and the name is
+-- for what it is then. A bang on something with a @forall@ of its own is
+-- not made by the checker.
+bind Pattern.Wildcard {forced = True, typex = Solved ForallOver {parameters, constraints}} check thenx
+  | null parameters,
+    Value {levity} <- constraints =
+      LetStrict
+        { forced = Expression.monoVariable levity check,
+          body = Shift.map Shift.ReplaceWildcard thenx
         }
-bind Pattern.Match {levity = Solved levity, match} check thenx = case match of
-  Pattern.Constructor {constructor, patterns, constructorInfo = Solved constructorInfo} ->
-    go (length patterns - 1)
-    where
-      -- todo this is `O(n^2)`
-      go (-1) = finalize levity constructor constructorInfo check thenx
-      go index = case patterns Strict.Vector.! index of
-        Pattern.Wildcard {forced = False} -> go (index - 1)
-        target
-          | innerLevity <- solvedLevity target,
-            patterns <-
-              patterns
-                // [ ( index,
-                       Pattern.Wildcard
-                         { startPosition = (),
-                           levity = Solved innerLevity,
-                           names = Map.empty, forced = False
-                         }
-                     )
-                   ],
-            match <-
-              Pattern.Constructor
-                { constructorPosition = (),
-                  constructor,
-                  patterns,
-                  constructorInfo = Solved constructorInfo,
-                  failable = Unused
-                },
-            patternx <-
-              Pattern.Match
-                { startPosition = (),
-                  levity = Solved levity,
-                  names = Map.empty,
-                  match,
-                  irrefutable = False
-                },
-            target <- shift target,
-            variable <- Term.Pattern $ Term.Select index Term.At,
-            check' <- Expression.monoVariable (shift innerLevity) variable,
-            thenx <- Shift.map (Shift.SimplifyPattern index) thenx ->
-              bind patternx check (bind target check' thenx)
-  Pattern.Record {constructor, fields, constructorInfo = Solved constructorInfo} ->
-    go (length fields - 1)
-    where
-      go (-1)
-        | indexes <- (\Pattern.Field {index} -> index) <$> fields,
-          thenx <- Shift.map (Shift.RenamePattern (indexes Strict.Vector.!)) thenx =
-            finalize levity constructor constructorInfo check thenx
-      go index = case fields Strict.Vector.! index of
-        Pattern.Field {index = field, field = patternx} -> case patternx of
+bind Pattern.Wildcard {forced = True} _ _ = error "a bang pattern on something with a forall"
+bind patternx@Pattern.Match {match, irrefutable} check thenx
+  | irrefutable =
+      Shift.map (Shift.Rename check) $
+        replace
+          (Pattern.children False $ shift match)
+          (shift patternx {irrefutable = False})
+          (shift check)
+          (Shift.map Shift.LetPattern thenx)
+bind Pattern.Match {typex, match, instanciation} check thenx =
+  case match of
+    Pattern.Constructor {constructor, patterns, constructorInfo = Solved constructorInfo} ->
+      go (length patterns - 1)
+      where
+        -- todo this is `O(n^2)`
+        go (-1)
+          | Solved instanciation <- instanciation =
+              finalize constructor constructorInfo check instanciation thenx
+        go index = case patterns Strict.Vector.! index of
           Pattern.Wildcard {forced = False} -> go (index - 1)
           target
-            | innerLevity <- solvedLevity target,
-              fields <-
-                fields
+            | innerType <- solvedType target,
+              patterns <-
+                patterns
                   // [ ( index,
-                         Pattern.Field
-                           { index = field,
-                             field =
-                               Pattern.Wildcard
-                                 { startPosition = (),
-                                   levity = Solved innerLevity,
-                                   names = Map.empty, forced = False
-                                 }
+                         Pattern.Wildcard
+                           { startPosition = (),
+                             typex = Solved innerType,
+                             names = Map.empty,
+                    forced = False
                            }
                        )
                      ],
               match <-
-                Pattern.Record
+                Pattern.Constructor
                   { constructorPosition = (),
                     constructor,
-                    fields,
+                    patterns,
                     constructorInfo = Solved constructorInfo,
                     failable = Unused
                   },
               patternx <-
                 Pattern.Match
                   { startPosition = (),
-                    levity = Solved levity,
+                    typex,
+                    names = Map.empty,
+                    instanciation,
                     match,
-                    irrefutable = False,
-                    names = Map.empty
+                    irrefutable = False
                   },
               target <- shift target,
               variable <- Term.Pattern $ Term.Select index Term.At,
-              check' <- Expression.monoVariable (shift innerLevity) variable,
               thenx <- Shift.map (Shift.SimplifyPattern index) thenx ->
-                bind patternx check (bind target check' thenx)
-  Pattern.List {items}
-    | (head, items) <- Strict.Vector1.uncons items,
-      match <- case Strict.Vector.uncons items of
-        -- todo this is inefficent
-        Just (head, tail) ->
-          Pattern.List
-            { items = Strict.Vector1.fromList' head (toList tail)
-            }
-        Nothing ->
+                bind patternx check (bind target variable thenx)
+    Pattern.Record {constructor, fields, constructorInfo = Solved constructorInfo} ->
+      go (length fields - 1)
+      where
+        go (-1)
+          | indexes <- (\Pattern.Field {index} -> index) <$> fields,
+            thenx <- Shift.map (Shift.RenamePattern (indexes Strict.Vector.!)) thenx,
+            Solved instanciation <- instanciation =
+              finalize constructor constructorInfo check instanciation thenx
+        go index = case fields Strict.Vector.! index of
+          Pattern.Field {index = field, field = patternx} -> case patternx of
+            Pattern.Wildcard {forced = False} -> go (index - 1)
+            target
+              | innerType <- solvedType target,
+                fields <-
+                  fields
+                    // [ ( index,
+                           Pattern.Field
+                             { index = field,
+                               field =
+                                 Pattern.Wildcard
+                                   { startPosition = (),
+                                     typex = Solved innerType,
+                                     names = Map.empty,
+                    forced = False
+                                   }
+                             }
+                         )
+                       ],
+                match <-
+                  Pattern.Record
+                    { constructorPosition = (),
+                      constructor,
+                      fields,
+                      constructorInfo = Solved constructorInfo,
+                      failable = Unused
+                    },
+                patternx <-
+                  Pattern.Match
+                    { startPosition = (),
+                      typex,
+                      match,
+                      instanciation,
+                      irrefutable = False,
+                      names = Map.empty
+                    },
+                target <- shift target,
+                variable <- Term.Pattern $ Term.Select index Term.At,
+                thenx <- Shift.map (Shift.SimplifyPattern index) thenx ->
+                  bind patternx check (bind target variable thenx)
+    Pattern.List {items}
+      | (head, items) <- Strict.Vector1.uncons items,
+        match <- case Strict.Vector.uncons items of
+          -- todo this is inefficent
+          Just (head, tail) ->
+            Pattern.List
+              { items = Strict.Vector1.fromList' head (toList tail)
+              }
+          Nothing ->
+            Pattern.Constructor
+              { constructorPosition = (),
+                constructor = Constructor.nil,
+                patterns = Strict.Vector.empty,
+                constructorInfo = Solved Semantic.ConstructorInfo {levities = Strict.Vector.empty},
+                failable = Unused
+              },
+        tail <-
+          Pattern.Match
+            { startPosition = (),
+              typex,
+              match,
+              instanciation = Solved Instanciation.monoLazy,
+              irrefutable = False,
+              names = Map.empty
+            },
+        patterns <- Strict.Vector.fromList [head, tail],
+        match <-
           Pattern.Constructor
             { constructorPosition = (),
-              constructor = Constructor.nil,
-              patterns = Strict.Vector.empty,
-              constructorInfo = Solved Semantic.ConstructorInfo {entries = Strict.Vector.empty},
+              constructor = Constructor.cons,
+              patterns,
+              constructorInfo =
+                Solved
+                  Semantic.ConstructorInfo
+                    { levities = Strict.Vector.fromList [Type.lazy, Type.lazy]
+                    },
               failable = Unused
             },
-      tail <-
-        Pattern.Match
-          { startPosition = (),
-            levity = Solved Type.lazy,
-            match,
-            irrefutable = False,
-            names = Map.empty
-          },
-      patterns <- Strict.Vector.fromList [head, tail],
-      match <-
-        Pattern.Constructor
-          { constructorPosition = (),
-            constructor = Constructor.cons,
-            patterns,
-            constructorInfo =
-              Solved
-                Semantic.ConstructorInfo
-                  { entries =
-                      Strict.Vector.fromList
-                        [ EntryInfo {levity = Type.lazy},
-                          EntryInfo {levity = Type.lazy}
-                        ]
-                  },
-            failable = Unused
-          },
-      cons <-
-        Pattern.Match
-          { startPosition = (),
-            levity = Solved levity,
-            match,
-            irrefutable = False,
-            names = Map.empty
-          } ->
-        bind cons check (Shift.map Shift.SimplifyList thenx)
-  Pattern.String {string}
-    | let wrap character
-            | match <- Pattern.Character {character} =
-                Pattern.Match
-                  { startPosition = (),
-                    levity = Solved Type.lazy,
-                    match,
-                    irrefutable = False,
-                    names = Map.empty
-                  },
-      characters <- map wrap $ StringLiteral.unpack string,
-      match <- case characters of
-        (head : tail) ->
-          Pattern.List
-            { items = Strict.Vector1.fromList' head tail
-            }
-        [] ->
-          Pattern.Constructor
-            { constructorPosition = (),
-              constructor = Constructor.nil,
-              patterns = Strict.Vector.empty,
-              constructorInfo = Solved Semantic.ConstructorInfo {entries = Strict.Vector.empty},
-              failable = Unused
-            },
-      patternx <-
-        Pattern.Match
-          { startPosition = (),
-            levity = Solved levity,
-            match,
-            irrefutable = False,
-            names = Map.empty
-          } ->
-        bind patternx check thenx
-  Pattern.Character {character} ->
-    bind
-      Pattern.Wildcard
-        { startPosition = (),
-          levity = Solved levity,
-          names = Map.empty, forced = False
-        }
-      check
-      $ bind true equal (shift thenx)
-    where
-      equal =
-        Expression.eqChar
-          (Expression.patternVariable levity)
-          (Expression.character_ character)
-  Pattern.Integer {integer, evidence = Solved evidence, equal = Solved equal} ->
-    bind
-      Pattern.Wildcard
-        { startPosition = (),
-          levity = Solved levity,
-          names = Map.empty, forced = False
-        }
-      check
-      $ bind true equal' (shift thenx)
-    where
-      equal' =
-        Expression.eq
-          (shift equal)
-          (Expression.patternVariable levity)
-          (Expression.integer_ integer $ shift evidence)
-  Pattern.Float {float, evidence = Solved evidence, equal = Solved equal} ->
-    bind
-      Pattern.Wildcard
-        { startPosition = (),
-          levity = Solved levity,
-          names = Map.empty, forced = False
-        }
-      check
-      $ bind true equal' (shift thenx)
-    where
-      equal' =
-        Expression.eq
-          (shift equal)
-          (Expression.patternVariable levity)
-          (Expression.float_ float $ shift evidence)
+        cons <-
+          Pattern.Match
+            { startPosition = (),
+              typex,
+              match,
+              instanciation,
+              irrefutable = False,
+              names = Map.empty
+            } ->
+          bind cons check (Shift.map Shift.SimplifyList thenx)
+    Pattern.String {string}
+      | let wrap character
+              | match <- Pattern.Character {character} =
+                  Pattern.Match
+                    { startPosition = (),
+                      typex = Solved $ Forall.mono Type.lazy Type.char,
+                      match,
+                      instanciation = Solved Instanciation.monoLazy,
+                      irrefutable = False,
+                      names = Map.empty
+                    },
+        characters <- map wrap $ StringLiteral.unpack string,
+        match <- case characters of
+          (head : tail) ->
+            Pattern.List
+              { items = Strict.Vector1.fromList' head tail
+              }
+          [] ->
+            Pattern.Constructor
+              { constructorPosition = (),
+                constructor = Constructor.nil,
+                patterns = Strict.Vector.empty,
+                constructorInfo = Solved Semantic.ConstructorInfo {levities = Strict.Vector.empty},
+                failable = Unused
+              },
+        patternx <-
+          Pattern.Match
+            { startPosition = (),
+              typex,
+              match,
+              instanciation,
+              irrefutable = False,
+              names = Map.empty
+            } ->
+          bind patternx check thenx
+    Pattern.Character {character}
+      | Solved instanciation <- instanciation ->
+          bind
+            Pattern.Wildcard
+              { startPosition = (),
+                typex,
+                names = Map.empty,
+                forced = False
+              }
+            check
+            Bind
+              { constructor = Constructor.true,
+                entryCount = 0,
+                check =
+                  Expression.eqChar
+                    (Expression1.patternVariable instanciation)
+                    (Expression.character_ character),
+                thenx = shift thenx
+              }
+    Pattern.Integer {integer, evidence = Solved evidence, equal = Solved equal}
+      | Solved instanciation <- instanciation ->
+          bind
+            Pattern.Wildcard
+              { startPosition = (),
+                typex,
+                names = Map.empty,
+                forced = False
+              }
+            check
+            Bind
+              { constructor = Constructor.true,
+                entryCount = 0,
+                check =
+                  Expression.eq
+                    (shift equal)
+                    (Expression1.patternVariable $ instanciation)
+                    (Expression.integer_ integer $ shift evidence),
+                thenx = shift thenx
+              }
+    Pattern.Float {float, evidence = Solved evidence, equal = Solved equal}
+      | Solved instanciation <- instanciation ->
+          bind
+            Pattern.Wildcard
+              { startPosition = (),
+                typex,
+                names = Map.empty,
+                forced = False
+              }
+            check
+            Bind
+              { constructor = Constructor.true,
+                entryCount = 0,
+                check =
+                  Expression.eq
+                    (shift equal)
+                    (Expression1.patternVariable instanciation)
+                    (Expression.float_ float $ shift evidence),
+                thenx = shift thenx
+              }
 
 replace ::
   [Bounded scope] ->
   Pattern () Check scope ->
-  Expression scope ->
+  Term.Index scope ->
   Statements (Scope.Pattern ':+ scope) ->
   Statements scope
 replace bounded patternx check thenx = case bounded of
   [] -> Shift.map (Shift.Unshift $ error "bad irrefutable replace") thenx
-  Bounded bound lazy levity : bounded ->
+  Bounded bound lazy typex : bounded ->
     LetOne
       { declaration =
-          let done =
-                Expression.monoVariable
-                  (if lazy then Type.lazy else shift levity)
-                  (Term.Pattern bound)
-           in TypeLambda.monoLazy $ Expression.join_ $ bind patternx check Done {done},
+          let typex'@ForallOver {parameters, constraints} = Forall.reinstanciate typex
+              done = Expression1.variable_ (Term.Pattern bound) (shift $ Instanciation.expand realType)
+                where
+                  realType = if lazy then typex' else typex
+           in TypeLambdaOver
+                { parameters,
+                  constraints,
+                  result = Expression.join_ $ bind (shift patternx) (shift check) Done {done}
+                },
         body =
           replace
             (shift <$> bounded)
@@ -391,30 +427,29 @@ replace bounded patternx check thenx = case bounded of
       }
 
 finalize ::
-  Type scope ->
   Constructor.Index scope ->
   Semantic.ConstructorInfo scope ->
-  Expression scope ->
+  Term.Index scope ->
+  Instanciation scope ->
   Statements (Scope.Pattern ':+ scope) ->
   Statements scope
-finalize levity constructor constructorInfo check thenx =
-  LetOne
-    { declaration = TypeLambda.mono levity check,
-      body =
-        finish
-          (shift constructor)
-          (shift constructorInfo)
-          (Expression.bindingVariable levity)
-          (Shift.map Shift.LetPattern thenx)
-    }
+finalize constructor constructorInfo check instanciation thenx =
+  Shift.map (Shift.Rename check) $
+    finish
+      (shift constructor)
+      (shift constructorInfo)
+      (shift check)
+      (shift instanciation)
+      (Shift.map Shift.LetPattern thenx)
 
 finish ::
   Constructor.Index scope ->
   Semantic.ConstructorInfo scope ->
-  Expression scope ->
+  Term.Index scope ->
+  Instanciation scope ->
   Statements (Scope.Pattern ':+ scope) ->
   Statements scope
-finish constructor constructorInfo check thenx =
+finish constructor constructorInfo check instanciation thenx =
   case constructorInfo of
     -- What the newtype holds is named, and not put where the name is used:
     -- what it holds may have a @forall@ of its own that requires something,
@@ -422,16 +457,16 @@ finish constructor constructorInfo check thenx =
     -- would lose.
     Semantic.Newtype ->
       LetOne
-        { declaration = TypeLambda.monoLazy $ Expression.unwrap newtypex check,
+        { declaration = TypeLambda.monoLazy $ Expression.unwrap newtypex $ Expression1.variable_ check instanciation,
           body = Shift.map (Shift.FinishNewtype Shift.:. Shift.FinishPattern) thenx
         }
       where
         Constructor.Index {typeIndex = newtypex} = constructor
-    Semantic.ConstructorInfo {entries} ->
+    Semantic.ConstructorInfo {levities} ->
       Bind
         { constructor,
-          entryCount = length entries,
-          check,
+          entryCount = length levities,
+          check = Expression1.variable_ check instanciation,
           thenx = Shift.map Shift.FinishPattern thenx
         }
     Semantic.Holding {} -> error "a pattern holds nothing"
@@ -440,14 +475,15 @@ true :: Pattern () Check scope
 true =
   ( Pattern.Match
       { startPosition = (),
-        levity = Solved Type.strict,
+        typex = Solved $ Forall.mono Type.lazy Type.bool,
         names = Map.empty,
+        instanciation = Solved Instanciation.monoStrict,
         match =
           Pattern.Constructor
             { constructorPosition = (),
               constructor = Constructor2.true,
               patterns = Strict.Vector.empty,
-              constructorInfo = Solved Semantic.ConstructorInfo {entries = Strict.Vector.empty},
+              constructorInfo = Solved Semantic.ConstructorInfo {levities = Strict.Vector.empty},
               failable = Unused
             },
         irrefutable = False
@@ -455,7 +491,7 @@ true =
   )
 
 ifx :: Expression scope -> Expression scope -> Statements scope
-ifx condition thenx = bind true condition Done {done = shift thenx}
+ifx condition thenx = letBind true (TypeLambda.monoStrict condition) Done {done = shift thenx}
 
 class Simplify statements where
   simplify :: statements Normal Check scope -> Statements scope
@@ -464,14 +500,14 @@ instance (guard ~ Semantic.Guard) => Simplify (Semantic.Statements guard) where
   simplify = \case
     Semantic.Done {done} -> Done {done = Expression.simplify done}
     Semantic.Run {effect, after} ->
-      bind
+      letBind
         true
-        (Expression.simplify effect)
+        (TypeLambda.monoStrict $ Expression.simplify effect)
         (shift $ simplify after)
     Semantic.Bind {patternx, effect, thenx} ->
-      bind
+      letBind
         (Pattern.anonymize patternx)
-        (Expression.simplify effect)
+        (TypeLambda.monoLazy $ Expression.simplify effect)
         (simplify thenx)
     Semantic.Let {declarations = Semantic.Declarations.Local declarations, body} ->
       Let

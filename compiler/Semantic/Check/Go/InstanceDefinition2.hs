@@ -60,15 +60,14 @@ import qualified Semantic.Check.Derive.Ix as Ix
 import qualified Semantic.Check.Derive.Read as Read
 import qualified Semantic.Check.Derive.Ord as Ord
 import qualified Semantic.Check.Derive.Show as Show
+import qualified Semantic.Check.Go.Constraints as Unsolved.Constraints (check)
 import Semantic.Check.Go.Definition4 (Solve (..))
-import qualified Semantic.Check.Go.Scheme as Scheme
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.Scheme as Core.Scheme
-import qualified Semantic.Check.Temporary.Constraints as Unsolved.Constraints (check, solve)
 import qualified Semantic.Check.Go.Definition as Definition
-import qualified Semantic.Check.Temporary.Scheme as Unsolved (augment)
-import qualified Semantic.Check.Temporary.Type as Unsolved.Type (check, solve)
-import qualified Semantic.Check.Temporary.TypePattern as Unsolved (TypePattern (..), solve)
+import qualified Semantic.Check.Scheme as Scheme
+import qualified Semantic.Check.Go.Type as Unsolved.Type (check)
+import qualified Semantic.Check.Temporary.TypePattern as Unsolved (TypePattern (..), augment, solve)
 import qualified Semantic.Index.Evidence as Evidence
 import qualified Semantic.Index.Evidence0 as Evidence0
 import qualified Semantic.Index.Local as Local
@@ -330,12 +329,12 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
         equated <- for equalities $ \(index, typex) -> do
           let kind = Substitute.Type.shift (Unsolved.typex (parameters Strict.Vector.! index))
           typex <- Unsolved.Type.check context kind typex
-          pure (index, typex)
+          pure $ do
+            typex <- typex
+            pure (index, typex)
         parameters <- Unify.runSolve $ traverse (Unsolved.solve outer) parameters
-        prerequisites <- Unify.runSolve $ Unsolved.Constraints.solve context prerequisites
-        equated <- Unify.runSolve $ for equated $ \(index, typex) -> do
-          typex <- Unsolved.Type.solve context typex
-          pure (index, typex)
+        prerequisites <- Unify.runSolve prerequisites
+        equated <- Unify.runSolve $ sequence equated
         -- An instance from a deriving clause requires what it takes to
         -- have the class for everything the type holds, if that can be
         -- found.
@@ -390,7 +389,7 @@ checkMethod ::
 checkMethod Method {position, context} Manual _ scheme (Definition (Resolve member)) = do
   let Core.ForallOver {parameters, constraints, result} = scheme
   result <- pure $ Substitute.Type.logical result
-  context <- Core.Scheme.augmentForall position scheme Mask.Runtime context
+  context <- Core.Scheme.augmentAnonymous' position scheme Mask.Runtime context
   definition <- Definition.check context result member
   pure $ do
     result <- definition
@@ -545,7 +544,7 @@ checkBody position key Solve {solve} reflection information lookup members =
                         { variable = Evidence.Index (Evidence0.Assumed i),
                           instanciation = Core.Instanciation.monoStrict
                         }
-        context <- Scheme.augmentNeeding position parameters prerequisites Mask.Runtime context
+        context <- Scheme.augmentNominalNeeding position parameters prerequisites Mask.Runtime context
         -- Inside the instance, a parameter that is required to be a type
         -- is known to be it.
         context <- pure $ case context of
@@ -582,7 +581,7 @@ checkBody position key Solve {solve} reflection information lookup members =
                       Strict.Vector.singleton
                         Core.Constraint {classx = shift classx, head = 0, arguments = Strict.Vector.empty}
                   kind = Core.Type.Type Core.Type.Small
-              inner <- Core.Scheme.augment position (Strict.Vector.singleton kind) given Mask.Runtime context
+              inner <- Core.Scheme.augmentAnonymous position (Strict.Vector.singleton kind) given Mask.Runtime context
               let parameter = foldl (#) (shift base) (shift <$> reverse before) # Core.Type.Variable (Local.Local 0)
               evidence <- Unify.constrain inner position (shift (shift classx)) (Substitute.Type.logical parameter)
               body <- Unify.runSolve $ Unify.solveEvidence inner position evidence

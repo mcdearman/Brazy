@@ -14,6 +14,7 @@ import qualified Core.Tree.Class as Class (Class (..))
 import qualified Core.Tree.Constraint as Constraint (ConstraintF (..))
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import qualified Core.Tree.Forall as Core (mono)
+import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono, levity))
 import qualified Core.Tree.Forall as Forall (simplify)
 import Semantic.Check.Scheme (instanciate)
 import qualified Semantic.Check.TypeAnnotation as Annotation
@@ -530,18 +531,34 @@ unnamed :: Position -> Int -> Solved.Field Position Check scope
 unnamed startPosition index =
   Solved.Field
     { index,
-      field = Solved.Wildcard {startPosition, levity = Solved Type.lazy, names = Map.empty, forced = Prelude.False}
+      field = heldEvidence startPosition
+    }
+
+-- |
+-- A name for evidence a value holds. Nothing reads its type but its levity,
+-- so the type it is given is only its levity again.
+heldEvidence :: Position -> Solved.Pattern Position Check scope
+heldEvidence startPosition =
+  Solved.Wildcard
+    { startPosition,
+      typex = Solved (Core.mono Type.lazy Type.lazy),
+      names = Map.empty,
+      forced = Prelude.False
     }
 
 solve :: Context s scope -> Pattern s scope -> Unify.Solve s (Solved.Pattern Position Check scope)
 solve context = \case
-  Wildcard {startPosition, levity, names, forced} -> do
+  Wildcard {startPosition, levity, typex, names, forced} -> do
     levity <- Unify.solve context startPosition levity
-    pure Solved.Wildcard {startPosition, levity = Solved levity, names, forced}
-  Polymorphic {position, names} ->
-    pure Solved.Wildcard {startPosition = position, levity = Solved Type.lazy, names, forced = Prelude.False}
-  Match {startPosition, levity, names, irrefutable, match} -> do
+    typex <- Unify.solve context startPosition typex
+    pure Solved.Wildcard {startPosition, typex = Solved (Core.mono levity typex), names, forced}
+  -- What is held has a @forall@ of its own, and the name has that type.
+  Polymorphic {position, scheme, names} -> do
+    scheme <- Unify.solve context position scheme
+    pure Solved.Wildcard {startPosition = position, typex = Solved scheme, names, forced = Prelude.False}
+  Match {startPosition, levity, typex, names, irrefutable, match} -> do
     levity <- Unify.solve context startPosition levity
+    typex <- Unify.solve context startPosition typex
     match <- case match of
       Constructor
         { constructorPosition,
@@ -553,7 +570,7 @@ solve context = \case
           patterns <- traverse (solve context) patterns
           -- The evidence the value holds is matched as well, so that it has
           -- a name: it comes after everything the pattern says.
-          patterns <- pure (patterns <> Strict.Vector.replicate evident Solved.Wildcard {startPosition = constructorPosition, levity = Solved Type.lazy, names = Map.empty, forced = Prelude.False})
+          patterns <- pure (patterns <> Strict.Vector.replicate evident (heldEvidence constructorPosition))
           constructorInfo <- ConstructorInfo.solve context constructorInfo
           pure
             Solved.Constructor
@@ -613,8 +630,10 @@ solve context = \case
     pure
       Solved.Match
         { startPosition,
-          levity = Solved levity,
+          typex = Solved (Core.mono levity typex),
           names,
+          -- What is matched has one type, and is taken at its levity.
+          instanciation = Solved (Strict.Vector.empty ::<> Mono {levity}),
           irrefutable,
           match
         }

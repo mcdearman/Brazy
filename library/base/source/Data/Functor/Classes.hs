@@ -1,5 +1,6 @@
 module Data.Functor.Classes where
 
+import Control.Applicative (Const (..))
 import Data.Functor.Identity (Identity (..))
 import Data.Kind (Every)
 
@@ -29,3 +30,6 @@ instance Show1 Maybe where
 
 instance Show1 [] where
   liftShowsPrec _ showValues _ = showValues
+
+instance (Show a) => Show1 (Const a) where
+  liftShowsPrec _ _ d (Const a) = showParen (d > 10) (showString "Const " . showsPrec 11 a)

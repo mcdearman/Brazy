@@ -17,7 +17,6 @@ import {-# SOURCE #-} Semantic.Check.Context (Context)
 import Semantic.Check.Instanciate.Entry (EntryInstance, entry)
 import qualified Semantic.Check.Instanciate.Entry as EntryInstance
 import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo (..))
-import Semantic.Check.Temporary.EntryInfo (EntryInfo (..))
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Tree.Constructor (Syntax)
 import qualified Semantic.Unify as Unify
@@ -68,9 +67,9 @@ info ConstructorInstance {position, entries, brand, asked} = case brand of
   Brand.Newtype -> Newtype
   -- After everything else, a value holds the evidence for what its
   -- constructor requires, unevaluated as anything else it holds may be.
-  Brand.Boxed -> ConstructorInfo {entries = fmap EntryInstance.info entries <> evidence}
+  Brand.Boxed -> ConstructorInfo {position, levities = fmap EntryInstance.levity entries <> evidence}
     where
-      evidence = Strict.Vector.fromList [EntryInfo {position, levity = Constructor Type2.Lazy} | _ <- asked]
+      evidence = Strict.Vector.fromList [Constructor Type2.Lazy | _ <- asked]
 
 -- |
 -- What says how a constructor is laid out, where it is used to make a
@@ -80,11 +79,11 @@ built :: Context s scope -> ConstructorInstance s scope -> ST s (ConstructorInfo
 built context instancex@ConstructorInstance {position, asked, equated} = do
   for_ equated $ \(left, right) -> Unify.unify context position left right
   case info instancex of
-    ConstructorInfo {entries} | not (null asked) -> do
+    ConstructorInfo {levities} | not (null asked) -> do
       held <- for asked $ \(classx, subject) -> do
         evidence <- Unify.constrain context position classx subject
         pure (position, evidence)
-      pure Holding {entries, held = Strict.Vector.fromList held}
+      pure Holding {position, levities, held = Strict.Vector.fromList held}
     plain -> pure plain
 
 types :: ConstructorInstance s scope -> Strict.Vector (Unify.Type s scope)

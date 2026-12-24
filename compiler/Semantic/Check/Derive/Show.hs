@@ -27,7 +27,6 @@ import Semantic.Check.Context (Context)
 import Semantic.Tree.Info.Constructor (ConstructorInfo (..))
 import qualified Semantic.Tree.Info.Constructor as Semantic
 import Semantic.Check.Instanciate.Constructor (ConstructorInstance (..))
-import Semantic.Tree.Info.Entry (EntryInfo (..))
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Instanciate.Data (DataInstance (..))
 import Semantic.Check.Instanciate.Entry (entry)
@@ -119,11 +118,8 @@ showConstructor syntax name evidence numberVariable constructorVariable
         Expression.simplifyConstructorExact
           Constructor.cons
           ConstructorInfo
-            { entries =
-                Strict.Vector.fromList
-                  [ EntryInfo {levity = Type.Constructor Type2.Lazy},
-                    EntryInfo {levity = Type.Constructor Type2.Lazy}
-                  ]
+            { levities =
+                Strict.Vector.fromList [Type.lazy, Type.lazy]
             }
           ( Strict.Vector.fromList
               [ Expression.Character {character},
@@ -215,16 +211,16 @@ showsPrec context position typeIndex datax = do
           info <- ConstructorInfo.solve context $ ConstructorInstance.info constructor
           let constructor = Constructor.Index {typeIndex, constructorIndex}
           pure $ case info of
-            Semantic.ConstructorInfo {entries} ->
+            Semantic.ConstructorInfo {levities} ->
               Statements.Bind
                 { constructor = shift $ shift $ shift constructor,
-                  entryCount = length entries,
+                  entryCount = length levities,
                   check = Expression.lambdaVariable,
                   thenx =
                     Statements.Done
                       { done =
                           let field index
-                                | EntryInfo {levity} <- entries Strict.Vector.! index =
+                                | levity <- levities Strict.Vector.! index =
                                     Expression.patternVariableAt (shift $ shift levity) index
                            in showConstructor
                                 syntax

@@ -9,7 +9,6 @@
 module Semantic.Tree.Definition2 where
 
 import qualified Core.Tree.Instanciation as Simple
-import qualified Core.Tree.Type as Core
 import Data.Kind (Type)
 import Semantic.Connect (Connect (..))
 import Semantic.FreeVariables (FreeTermVariables (..))
@@ -128,9 +127,12 @@ data ForeignCall = ForeignCall
 data Choice stage scope = Choice
   { position :: !Position,
     index :: !(Term.Index scope),
-    instanciation :: !(Inferred.Inferred Simple.Instanciation stage scope),
-    levity :: !(Inferred.Inferred Core.Type stage scope),
+    -- | What the whole is taken at, where the pattern is matched. Brazy's
+    -- checker matches a pattern against one type, so a whole with a
+    -- @forall@ is taken at one type first.
+    indexInstanciation :: !(Inferred.Inferred Simple.Instanciation stage scope),
     bound :: !Term.Bound,
+    instanciation :: !(Inferred.Inferred Simple.Instanciation stage scope),
     patternx :: Pattern Position stage scope
   }
   deriving (Show)
@@ -139,12 +141,12 @@ instance Shift0.Functor (Choice stage) where
   map = Shift.mapDefault
 
 instance Shift.Functor (Choice stage) where
-  map category Choice {position, index, instanciation, levity, bound, patternx} =
+  map category Choice {position, index, indexInstanciation, bound, instanciation, patternx} =
     Choice
       { position,
         index = Shift.map category index,
-        instanciation = Shift.map category instanciation,
-        levity = Shift.map category levity,
+        indexInstanciation = Shift.map category indexInstanciation,
         bound,
+        instanciation = Shift.map category instanciation,
         patternx = Shift.map category patternx
       }

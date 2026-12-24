@@ -11,21 +11,29 @@ import qualified Semantic.Index.Term2 as Term2
 import Semantic.Stage (Resolve)
 import Semantic.Tree.CallHead (CallHead (..))
 import Semantic.Tree.Combinators.Inferred (Inferred (Inferred))
+import Semantic.Tree.Expression (Expression)
 import Syntax.Position (Position)
 
-resolveVariable :: Position -> Term2.Index scope -> CallHead layout Resolve scope
-resolveVariable variablePosition@selectorPosition@methodPosition = \case
+resolveVariable ::
+  Position ->
+  Term2.Index scope ->
+  arguments
+    (Expression layout Resolve scope) ->
+  CallHead arguments layout Resolve scope
+resolveVariable variablePosition@selectorPosition@methodPosition index arguments = case index of
   Term2.Index variable ->
     Variable
       { variablePosition,
         variable,
-        instanciation = Inferred
+        instanciation = Inferred,
+        arguments
       }
   Term2.Select selector ->
     Selector
       { selectorPosition,
         selector,
-        selectorInfo = Inferred
+        selectorInfo = Inferred,
+        arguments
       }
   Term2.Method method ->
     Method
@@ -33,14 +41,21 @@ resolveVariable variablePosition@selectorPosition@methodPosition = \case
         method,
         evidence = Inferred,
         instanciation = Inferred,
-        methodInfo = Inferred
+        methodInfo = Inferred,
+        arguments
       }
   Term2.RunST -> badRunSTCall variablePosition
 
-resolveConstructor :: Position -> Constructor.Index scope -> CallHead layout Resolve scope
-resolveConstructor constructorPosition constructor =
+resolveConstructor ::
+  Position ->
+  Constructor.Index scope ->
+  arguments
+    (Expression layout Resolve scope) ->
+  CallHead arguments layout Resolve scope
+resolveConstructor constructorPosition constructor arguments =
   Constructor
     { constructorPosition,
       constructor,
-      constructorInfo = Inferred
+      constructorInfo = Inferred,
+      arguments
     }

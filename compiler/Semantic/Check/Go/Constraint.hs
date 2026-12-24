@@ -1,10 +1,9 @@
 {-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- A class constraint in a context, a class applied to a type variable and
--- then to other types, checked against the class's kind into a tree of its
--- own that is solved afterwards. A constraint that two types are equal is
--- not supported here.
-module Semantic.Check.Temporary.Constraint where
+-- then to other types, checked against the class's kind into what solving it
+-- gives. A constraint that two types are equal is not supported here.
+module Semantic.Check.Go.Constraint where
 
 import Control.Monad.ST (ST)
 import Core.Tree.Type ((-#>))
@@ -13,40 +12,30 @@ import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (toList)
 import Data.List.Reverse (List (Nil, (:>)))
 import qualified Data.List.Reverse as Reverse
-import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
 import Error (unsupportedFeatureEqualityConstraints)
 import qualified Semantic.Check.Binding.Local as LocalBinding
 import Semantic.Check.Context (Context (..))
 import qualified Semantic.Check.Context as Context
-import Semantic.Check.Temporary.Type (Type)
-import qualified Semantic.Check.Temporary.Type as Type (check, solve)
+import qualified Semantic.Check.Go.Type as Type (check)
 import Semantic.Index.Local (Index (Local))
 import qualified Semantic.Index.Table.Local as Table.Local
-import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment (..), Local)
 import Semantic.Shift (shift)
 import Semantic.Stage (Check, Resolve)
-import qualified Semantic.Tree.Constraint as Semantic
+import Semantic.Tree.Constraint (Constraint (..))
 import qualified Semantic.Tree.Constraint as Solved
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
 import Prelude hiding (head)
 
-data Constraint s scope = Constraint
-  { startPosition :: !Position,
-    classx :: !(Type2.Index scope),
-    head :: !Int,
-    arguments :: !(Strict.Vector (Type s (Local ':+ scope)))
-  }
-
 check ::
   Context s (Local ':+ scope) ->
-  Semantic.Constraint Position Resolve scope ->
-  ST s (Constraint s scope)
+  Constraint Position Resolve scope ->
+  ST s (Unify.Solve s (Constraint Position Check scope))
 check
   context@Context {localEnvironment}
-  Semantic.Constraint
+  Constraint
     { startPosition,
       classx,
       head,
@@ -74,16 +63,13 @@ check
 
     arguments <- Strict.Vector.fromList . toList <$> check context target (Reverse.fromList $ toList arguments)
 
-    pure $ Constraint {startPosition, classx, head, arguments}
-check _ Semantic.Equality {startPosition} = unsupportedFeatureEqualityConstraints startPosition
-
-solve :: Context s (Local ':+ scope) -> Constraint s scope -> Unify.Solve s (Solved.Constraint Position Check scope)
-solve context Constraint {startPosition, classx, head, arguments} = do
-  arguments <- traverse (Type.solve context) arguments
-  pure
-    Solved.Constraint
-      { startPosition,
-        classx,
-        head,
-        arguments
-      }
+    pure $ do
+      arguments <- sequence arguments
+      pure
+        Solved.Constraint
+          { startPosition,
+            classx,
+            head,
+            arguments
+          }
+check _ Equality {startPosition} = unsupportedFeatureEqualityConstraints startPosition

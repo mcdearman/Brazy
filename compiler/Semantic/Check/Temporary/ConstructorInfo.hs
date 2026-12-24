@@ -6,31 +6,31 @@
 module Semantic.Check.Temporary.ConstructorInfo where
 
 import qualified Data.Vector.Strict as Strict
-import qualified Semantic.Tree.Info.Constructor as Solved
-import Semantic.Check.Temporary.EntryInfo (EntryInfo)
-import qualified Semantic.Check.Temporary.EntryInfo as EntryInfo
 import {-# SOURCE #-} Semantic.Check.Context (Context)
+import qualified Semantic.Tree.Info.Constructor as Solved
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
 
 data ConstructorInfo s scope
   = ConstructorInfo
-      { entries :: !(Strict.Vector (EntryInfo s scope))
+      { position :: !Position,
+        levities :: !(Strict.Vector (Unify.Type s scope))
       }
   | Newtype
   | -- | See 'Solved.Holding'. The evidence is kept with where it is asked.
     Holding
-      { entries :: !(Strict.Vector (EntryInfo s scope)),
+      { position :: !Position,
+        levities :: !(Strict.Vector (Unify.Type s scope)),
         held :: !(Strict.Vector (Position, Unify.Evidence s scope))
       }
 
 solve :: Context s scope -> ConstructorInfo s scope -> Unify.Solve s (Solved.ConstructorInfo scope)
 solve context = \case
-  ConstructorInfo {entries} -> do
-    entries <- traverse (EntryInfo.solve context) entries
-    pure Solved.ConstructorInfo {entries}
+  ConstructorInfo {position, levities} -> do
+    levities <- traverse (Unify.solve context position) levities
+    pure Solved.ConstructorInfo {levities}
   Newtype -> pure Solved.Newtype
-  Holding {entries, held} -> do
-    entries <- traverse (EntryInfo.solve context) entries
+  Holding {position, levities, held} -> do
+    levities <- traverse (Unify.solve context position) levities
     held <- traverse (uncurry (Unify.solveEvidence context)) held
-    pure Solved.Holding {entries, held}
+    pure Solved.Holding {levities, held}
