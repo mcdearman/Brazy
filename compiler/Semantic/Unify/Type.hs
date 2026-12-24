@@ -8,16 +8,24 @@
 -- of a scope.
 module Semantic.Unify.Type where
 
-import Control.Monad (foldM, when, zipWithM)
+import Control.Monad (foldM, when, zipWithM, zipWithM_)
 import Control.Monad.ST (ST)
+import qualified Core.Substitute as Substitute
+import qualified Core.Tree.Constraint as Required (ConstraintF (..))
+import Core.Tree.Constraints (ConstraintsF (..))
+import Core.Tree.Forall (ForallOver (..))
+import qualified Core.Tree.Forall as Forall (logicals, mono)
 import Core.Tree.Type (TypeF (..))
 import qualified Core.Tree.Type as Simple (Type)
+import qualified Core.Tree.Type as Levity (lazy, strict)
 import qualified Core.Type.Substitute as Type.Substitute
-import Data.Foldable (for_)
+import Data.Foldable (for_, toList, traverse_)
 import Data.Map (Map)
 import qualified Data.Map as Map
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Traversable (for)
+import qualified Data.Vector.Strict as Strict (Vector)
+import qualified Data.Vector.Strict as Strict.Vector (empty)
 import Data.Void (Void)
 import Error (unsupportedFeatureConstraintedTypeDefaulting)
 import qualified Semantic.Check.Binding.Local as Local (LocalBinding (..))
@@ -29,7 +37,8 @@ import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Index.Local as Local (partialUnshift)
 import qualified Semantic.Index.Table.Local as Local.Table
 import qualified Semantic.Index.Type2 as Type2
-import Semantic.Scope (Environment (..))
+import Semantic.Scope (Environment (..), Local, Singleton (..))
+import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import {-# SOURCE #-} Semantic.Unify.Error (Error (..), abort)
 import Semantic.Unify.Evidence (Evidence)
@@ -254,6 +263,32 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
           typeCheck context position (Type Small) type2'
           unify function (Call (Constructor Type2.Arrow) type1')
           unify type2 type2'
+        plain (SchemeFunction scheme result) (SchemeFunction scheme' result') = do
+          schemes scheme scheme'
+          unify result result'
+        -- A scheme that is only a type at a levity is the same as a plain
+        -- function's parameter if the levity is lazy, and the same as that of
+        -- one given its argument evaluated if it is strict.
+        plain (SchemeFunction scheme result) (Function parameter' result')
+          | Just (levity, parameter) <- valued scheme = do
+              unify levity Levity.lazy
+              unify parameter parameter'
+              unify result result'
+        plain (Function parameter result) (SchemeFunction scheme' result')
+          | Just (levity', parameter') <- valued scheme' = do
+              unify Levity.lazy levity'
+              unify parameter parameter'
+              unify result result'
+        plain (SchemeFunction scheme result) (Call (Call (Constructor Type2.StrictArrow) parameter') result')
+          | Just (levity, parameter) <- valued scheme = do
+              unify levity Levity.strict
+              unify parameter parameter'
+              unify result result'
+        plain (Call (Call (Constructor Type2.StrictArrow) parameter) result) (SchemeFunction scheme' result')
+          | Just (levity', parameter') <- valued scheme' = do
+              unify Levity.strict levity'
+              unify parameter parameter'
+              unify result result'
         plain (Type universe) (Type universe') = do
           unify universe universe'
         plain Constraint Constraint = pure ()
@@ -262,9 +297,56 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
         plain Universe Universe = pure ()
         plain Levity Levity = pure ()
         plain _ _ = mismatch
+        -- Two schemes are the same if they are the same whatever their
+        -- variables are: each is taken at the same new types, which stand for
+        -- themselves alone, and nothing from outside may be made one of those.
+        schemes ::
+          ForallOver TypeF (Logical s scope) scope ->
+          ForallOver TypeF (Logical s scope) scope ->
+          ST s ()
+        schemes
+          scheme@ForallOver {parameters, constraints, result}
+          scheme'@ForallOver {parameters = parameters', constraints = constraints', result = result'}
+            | length parameters /= length parameters' = mismatch
+            | otherwise = do
+                zipWithM_ unify (toList parameters) (toList parameters')
+                own <- traverse skolem parameters
+                let at = instanced own
+                case (constraints, constraints') of
+                  (Value {levity}, Value {levity = levity'}) -> unify levity levity'
+                  (Constraints required, Constraints required')
+                    | length required == length required' ->
+                        zipWithM_ (requires at) (toList required) (toList required')
+                  _ -> mismatch
+                unify (at result) (at result')
+                traverse_
+                  (sealed context position (toList own) . Logical)
+                  (Forall.logicals scheme ++ Forall.logicals scheme')
+        requires at Required.Constraint {classx, head, arguments} Required.Constraint {classx = classx', head = head', arguments = arguments'}
+          | classx == classx', head == head', length arguments == length arguments' =
+              zipWithM_ unify (at <$> toList arguments) (at <$> toList arguments')
+          | otherwise = mismatch
 
     mismatch :: ST s ()
     mismatch = abort position (Unify context_ term1_ term2_)
+
+-- |
+-- A type under the variables of a scheme, with those variables given.
+instanced :: Strict.Vector (Type s scope) -> TypeF (Logical s scope) (Local ':+ scope) -> Type s scope
+instanced types =
+  Type.Substitute.map
+    Type.Substitute.Category
+      { mapType = id,
+        category = Substitute.SubstituteLocal Shift.Id (Substitute.Types types) Singleton
+      }
+
+-- |
+-- What a scheme is if it has no variables of its own and requires nothing:
+-- its levity, and its type.
+valued :: ForallOver TypeF (Logical s scope) scope -> Maybe (Type s scope, Type s scope)
+valued ForallOver {parameters, constraints = Value {levity}, result}
+  | null parameters = Just (levity, instanced Strict.Vector.empty result)
+valued _ = Nothing
 
 -- |
 -- What a type variable is known to be where this is: see 'Local.Equality'.
@@ -351,6 +433,7 @@ sealed context position own typex = do
           Nothing -> pure (any (is logical) own)
       Call function argument -> either (part function) (part argument)
       Function argument result -> either (part argument) (part result)
+      SchemeFunction scheme result -> foldr (either . part . Logical) (part result) (Forall.logicals scheme)
       Type universe -> part universe
       _ -> pure False
     is logical = \case
@@ -384,6 +467,9 @@ lowerEquality = \case
       Constructor index -> Constructor <$> Type2.partialUnshift Nothing index
       Call function argument -> Call <$> lower function <*> lower argument
       Function argument result -> Function <$> lower argument <*> lower result
+      -- What is known of a function whose parameter has a scheme is not kept
+      -- further out.
+      SchemeFunction {} -> Nothing
       Type universe -> Type <$> lower universe
       Constraint -> Just Constraint
       Small -> Just Small
@@ -444,6 +530,8 @@ refine context position = go []
           go found result result'
         (Function {}, Call {}) -> plain
         (Call {}, Function {}) -> plain
+        (SchemeFunction {}, _) -> plain
+        (_, SchemeFunction {}) -> plain
         (Type universe, Type universe') -> go found universe universe'
         -- Anything else is either the same on both sides or cannot be.
         _ -> pure found
@@ -484,6 +572,7 @@ within context equality typex = part typex
         _ -> pure False
       Call function argument -> either (part function) (part argument)
       Function argument result -> either (part argument) (part result)
+      SchemeFunction scheme result -> foldr (either . part . Logical) (part result) (Forall.logicals scheme)
       Type universe -> part universe
       _ -> pure False
     either left right = do
@@ -491,19 +580,21 @@ within context equality typex = part typex
       if left then pure True else right
 
 -- |
--- What a type is known to be so far, if that is a function: whether it is
--- given its argument evaluated, @!a -> b@, what its parameter is, and what
--- it gives.
-function :: Type s scope -> ST s (Maybe (Bool, Type s scope, Type s scope))
+-- What a type is known to be so far, if that is a function: the scheme of
+-- its parameter, and what it gives. The parameter of a plain function is a
+-- lazy type, and that of one given its argument evaluated, @!a -> b@, is a
+-- strict one.
+function :: Type s scope -> ST s (Maybe (ForallOver TypeF (Logical s scope) scope, Type s scope))
 function typex =
   known typex >>= \case
-    Function parameter result -> pure (Just (False, parameter, result))
+    Function parameter result -> pure (Just (Forall.mono Levity.lazy parameter, result))
+    SchemeFunction scheme result -> pure (Just (scheme, result))
     Call head result ->
       known head >>= \case
         Call head parameter ->
           known head >>= \case
-            Constructor Type2.StrictArrow -> pure (Just (True, parameter, result))
-            Constructor Type2.Arrow -> pure (Just (False, parameter, result))
+            Constructor Type2.StrictArrow -> pure (Just (Forall.mono Levity.strict parameter, result))
+            Constructor Type2.Arrow -> pure (Just (Forall.mono Levity.lazy parameter, result))
             _ -> pure Nothing
         _ -> pure Nothing
     _ -> pure Nothing
@@ -568,6 +659,11 @@ typeCheck context_ position = typeCheckWith context_
             unify context position (Type level') kind
             typeCheck (Type level) argument
             typeCheck (Type level') result
+          -- The scheme was checked where it was written.
+          SchemeFunction _ result -> do
+            level <- fresh Universe
+            unify context position (Type level) kind
+            typeCheck (Type level) result
           Type universe -> do
             unify context position Small universe
             unify context position (Type Large) kind
@@ -604,6 +700,7 @@ mark context position erasure term_ = mark context term_
       Constructor _ -> pure ()
       Call term1 _ -> mark context term1
       Function {} -> pure ()
+      SchemeFunction {} -> pure ()
       Type {} -> pure ()
       Constraint -> pure ()
       Small -> pure ()
@@ -639,6 +736,9 @@ occurs context position erasure reference term_ = do
         occurs term2
       Function argument result -> do
         occurs argument
+        occurs result
+      SchemeFunction scheme result -> do
+        traverse_ (occurs . Logical) (Forall.logicals scheme)
         occurs result
       Type universe -> do
         occurs universe
@@ -687,6 +787,12 @@ alikeAll = comparedAll True
 -- Whether two types could be the same, with nothing made to be anything.
 alike :: Type s scope -> Type s scope -> ST s Bool
 alike = compared True
+
+-- |
+-- Whether two types are already known to be the same, with nothing made to
+-- be anything.
+identical :: Type s scope -> Type s scope -> ST s Bool
+identical = compared False
 
 comparedAll :: Bool -> [Type s scope] -> [Type s scope] -> ST s Bool
 comparedAll open left right
@@ -827,6 +933,10 @@ unshift context position typex = unshift typex
         argument <- unshift argument
         result <- unshift result
         pure (Function argument result)
+      SchemeFunction scheme result -> do
+        scheme <- movedScheme (Shift.Unshift escaped) Shift.Id scheme
+        result <- unshift result
+        pure (SchemeFunction scheme result)
       Type universe -> do
         universe <- unshift universe
         pure (Type universe)
@@ -837,6 +947,45 @@ unshift context position typex = unshift typex
       Levity -> pure Levity
     misshift = do
       abort position $ Unshift context typex
+    escaped = error "a type variable of a scope that is left, in a scheme"
+    -- A scheme is moved out a part at a time. What is under its variables is
+    -- moved under them: the indexes in it are moved as the category for
+    -- them says, and what an unknown in it is moved out to is put there by
+    -- the second.
+    movedScheme ::
+      Shift.Category inner outer ->
+      Shift.Category scopes outer ->
+      ForallOver TypeF (Logical s (scope ':+ scopes)) inner ->
+      ST s (ForallOver TypeF (Logical s scopes) outer)
+    movedScheme indexes placed ForallOver {parameters, constraints, result} = do
+      parameters <- traverse (movedType indexes placed) parameters
+      constraints <- case constraints of
+        Value {levity} -> do
+          levity <- movedType indexes placed levity
+          pure Value {levity}
+        Constraints required -> fmap Constraints $ for required $ \Required.Constraint {classx, head, arguments} -> do
+          arguments <- traverse (movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed)) arguments
+          pure Required.Constraint {classx = Shift.map indexes classx, head, arguments}
+      result <- movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed) result
+      pure ForallOver {parameters, constraints, result}
+    movedType ::
+      Shift.Category inner outer ->
+      Shift.Category scopes outer ->
+      TypeF (Logical s (scope ':+ scopes)) inner ->
+      ST s (TypeF (Logical s scopes) outer)
+    movedType indexes placed = \case
+      Logical logical -> Shift.map placed <$> unshift (Logical logical)
+      Variable index -> pure (Variable (Shift.map indexes index))
+      Constructor index -> pure (Constructor (Shift.map indexes index))
+      Call term1 term2 -> Call <$> movedType indexes placed term1 <*> movedType indexes placed term2
+      Function argument result -> Function <$> movedType indexes placed argument <*> movedType indexes placed result
+      SchemeFunction scheme result -> SchemeFunction <$> movedScheme indexes placed scheme <*> movedType indexes placed result
+      Type universe -> Type <$> movedType indexes placed universe
+      Constraint -> pure Constraint
+      Small -> pure Small
+      Large -> pure Large
+      Universe -> pure Universe
+      Levity -> pure Levity
 
 -- |
 -- What a type that nothing is asked of, and that was never worked out, is

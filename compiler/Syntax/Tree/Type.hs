@@ -30,6 +30,8 @@ import qualified Syntax.Printer as Printer
 import Syntax.Tree.Marked (Marked ((:@)))
 import qualified Syntax.Variable as Variable (parseTypeOperator)
 import qualified Syntax.Tree.Marked as Marked
+import {-# SOURCE #-} Syntax.Tree.Scheme (Scheme)
+import {-# SOURCE #-} qualified Syntax.Tree.Scheme as Scheme
 import {-# SOURCE #-} Syntax.Tree.TypeInfix (Infix)
 import {-# SOURCE #-} qualified Syntax.Tree.TypeInfix as TypeInfix
 import Prelude hiding (head, print, tail)
@@ -104,6 +106,19 @@ data Type position
         result :: !(Type position)
       }
   | -- |
+    -- > (forall a. t) -> t
+    -- > (forall a. C a => t) -> t
+    -- > ~!s t -> t
+    --
+    -- A function whose parameter has a scheme of its own, or a levity
+    -- written for it.
+    SchemeFunction
+      { startPosition :: !position,
+        parameterScheme :: !(Scheme position),
+        operatorPosition :: !position,
+        result :: !(Type position)
+      }
+  | -- |
     -- > 'C
     Lifted
       { startPosition :: !position,
@@ -171,6 +186,7 @@ instance FreeTypeVariables Type where
     Call {function, argument} -> freeTypeVariables function ++ freeTypeVariables argument
     Function {parameter, result} -> freeTypeVariables parameter ++ freeTypeVariables result
     StrictFunction {parameter, result} -> freeTypeVariables parameter ++ freeTypeVariables result
+    SchemeFunction {parameterScheme, result} -> Scheme.free parameterScheme ++ freeTypeVariables result
     Lifted {} -> mempty
     LiftedCons {} -> mempty
     LiftedList {items} -> foldMap freeTypeVariables items
@@ -185,11 +201,16 @@ parse :: Parser (Type Position)
 parse =
   asum
     [ position <**> try (strictFunction <$ bang <*> parse3 <*> position <* token "->") <*> parse,
+      position
+        <**> try (schemeFunction <$> (betweenParens Scheme.parseQuantified <|> Scheme.parseLevity) <*> position <* token "->")
+        <*> parse,
       arrow <$> parse1 <*> position <*> optional (token "->" *> parse)
     ]
   where
     strictFunction parameter operatorPosition startPosition result =
       StrictFunction {startPosition, parameter, operatorPosition, result}
+    schemeFunction parameterScheme operatorPosition startPosition result =
+      SchemeFunction {startPosition, parameterScheme, operatorPosition, result}
     arrow typex _ Nothing = typex
     arrow parameter operatorPosition (Just result) =
       Function
@@ -202,6 +223,7 @@ parse =
 print :: Type unit -> Printed
 print = \case
   StrictFunction {parameter, result} -> mconcat [Printer.token "!", print3 parameter, Printer.token "->", print result]
+  SchemeFunction {parameterScheme, result} -> mconcat [Scheme.printParameter parameterScheme, Printer.token "->", print result]
   Function {parameter, result} -> mconcat [print1 parameter, Printer.token "->", print result]
   typex -> print1 typex
 

@@ -5,10 +5,18 @@
 -- "Syntax.Tree.Constraints"); and its parser.
 module Syntax.Tree.Scheme where
 
+import Data.Foldable (toList)
+import Data.List (intersperse)
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
+import Syntax.FreeVariables (FreeTypeVariables (..))
 import Syntax.Parser (Parser, asum, bang, betweenParens, many, optional, position, sepByComma, token, try, (<**>))
 import Syntax.Position (Position)
+import Syntax.Printer (Printed)
+import qualified Syntax.Printer as Printer
+import Syntax.Tree.Marked (Marked ((:@)))
+import Syntax.Variable (VariableIdentifier)
+import qualified Syntax.Variable as Variable
 import qualified Syntax.Tree.Constraint as Constraint
 import Syntax.Tree.Constraints (Constraints (..))
 import qualified Syntax.Tree.Constraints as Constraints
@@ -46,21 +54,91 @@ mono result =
 parse :: Parser (Scheme Position)
 parse =
   parseWith scheme (optional forallx) Nothing Type.parse Type.parse3
+
+-- |
+-- A scheme that is more than a type, as the parameter of a function may
+-- have in brackets: one with a @forall@, or with a context.
+parseQuantified :: Parser (Scheme Position)
+parseQuantified =
+  asum
+    [ parseWith scheme (Just <$> forallx) Nothing Type.parse Type.parse3,
+      let constraints = Constraints <$> betweenParens elements <* token "=>"
+            where
+              elements = Strict.Vector.fromList <$> sepByComma Constraint.parse
+       in try (scheme <$> position <*> pure Nothing <*> constraints) <*> Type.parse,
+      let constraint = Constraints . Strict.Vector.singleton <$> Constraint.parse <* token "=>"
+       in try (scheme <$> position <*> pure Nothing <*> constraint) <*> Type.parse
+    ]
+
+-- |
+-- A type at a levity written for it, as the parameter of a function may be.
+--
+-- > ~!s t
+parseLevity :: Parser (Scheme Position)
+parseLevity = make <$> position <* token "~!" <*> Type.parse3 <*> Type.parse3
   where
-    scheme startPosition (Just parameters) constraints result =
-      Explicit
-        { startPosition,
-          parameters,
-          constraints,
-          result
-        }
-    scheme startPosition Nothing constraints result =
-      Implicit
-        { startPosition,
-          constraints,
-          result
-        }
-    forallx = token "forall" *> (Strict.Vector.fromList <$> many TypePattern.parse) <* token "."
+    make startPosition levity result = scheme startPosition Nothing Value {levity} result
+
+scheme :: Position -> Maybe (Strict.Vector (TypePattern Position)) -> Constraints Position -> Type Position -> Scheme Position
+scheme startPosition (Just parameters) constraints result =
+  Explicit
+    { startPosition,
+      parameters,
+      constraints,
+      result
+    }
+scheme startPosition Nothing constraints result =
+  Implicit
+    { startPosition,
+      constraints,
+      result
+    }
+
+forallx :: Parser (Strict.Vector (TypePattern Position))
+forallx = token "forall" *> (Strict.Vector.fromList <$> many TypePattern.parse) <* token "."
+
+-- |
+-- The type variables a scheme uses that it does not bind itself.
+free :: Scheme position -> [Marked VariableIdentifier position]
+free = \case
+  Explicit {parameters, constraints, result} ->
+    filter
+      (\(_ :@ name) -> name `notElem` fmap TypePattern.name parameters)
+      (freeTypeVariables constraints ++ freeTypeVariables result)
+  Implicit {constraints, result} -> freeTypeVariables constraints ++ freeTypeVariables result
+
+-- |
+-- A scheme as the parameter of a function is written.
+printParameter :: Scheme unit -> Printed
+printParameter = \case
+  Implicit {constraints = Value {levity}, result} ->
+    mconcat [Printer.token "~!", Type.print3 levity, Type.print3 result]
+  Implicit {constraints = Strict, result} -> mconcat [Printer.token "!", Type.print3 result]
+  Implicit {constraints = Lazy, result} -> Type.print3 result
+  Implicit {constraints = Constraints required, result} ->
+    Printer.token "(" <> context required <> Type.print result <> Printer.token ")"
+  Explicit {parameters, constraints, result} ->
+    mconcat
+      [ Printer.token "(",
+        Printer.token "forall",
+        foldMap (\TypePattern.TypePattern {name} -> Variable.print name) parameters,
+        Printer.token ".",
+        case constraints of
+          Constraints required -> context required
+          Value {levity} -> Printer.token "~!" <> Type.print3 levity
+          Strict -> Printer.token "!"
+          Lazy -> mempty,
+        Type.print result,
+        Printer.token ")"
+      ]
+  where
+    context required =
+      mconcat
+        [ Printer.token "(",
+          mconcat (intersperse (Printer.token ",") (Constraint.print <$> toList required)),
+          Printer.token ")",
+          Printer.token "=>"
+        ]
 
 parseWith ::
   (Position -> parameters -> Constraints Position -> typex -> scheme) ->

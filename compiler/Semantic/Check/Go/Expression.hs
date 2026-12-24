@@ -27,14 +27,14 @@ import qualified Core.Tree.TypeLambda as Simple
 import Data.Foldable (toList)
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict.Vector
-import Error (badRunSTCall, mismatchedConstructorArguments)
+import Error (badRunSTCall, mismatchedConstructorArguments, unsupportedFeatureStrictFunctions)
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import qualified Semantic.Check.Arrow as Arrow
 import Semantic.Check.Context (Context (..))
 import Semantic.Check.Instanciate.Data (DataInstance (DataInstance))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
-import qualified Semantic.Check.Instanciate.Entry as EntryInstance (entry)
+import qualified Semantic.Check.Instanciate.Entry as EntryInstance (entry, levity)
 import qualified Semantic.Check.Go.Alternative as Alternative
 import qualified Semantic.Check.Go.CallHead as CallHead
 import qualified Semantic.Check.Go.Comprehension as Comprehension
@@ -211,9 +211,12 @@ headPosition = \case
 
 -- |
 -- Check what a function is given, one argument at a time, against the type
--- of the function as far as it is known: an argument of a function that is
--- given it evaluated, @!a -> b@, is marked to be evaluated first. What is
--- left of the type once it has them all is given back.
+-- of the function as far as it is known, as the scheme of its parameter
+-- says: an argument with a @forall@ of its own is checked against it as
+-- what a constructor holds is, and an argument at a strict levity, as a
+-- function of type @!a -> b@ is given, is marked to be evaluated first.
+-- The levity has to be known where the function is called. What is left of
+-- the type once it has them all is given back.
 given ::
   Context s scope ->
   Unify.Type s scope ->
@@ -222,20 +225,17 @@ given ::
 given context function = \case
   [] -> pure (function, [])
   argument : rest -> do
-    known <- Unify.function function
-    (strict, parameter, result) <- case known of
-      Just (Prelude.True, parameter, result) -> pure (Prelude.True, parameter, result)
-      _ -> do
-        parameter <- Unify.fresh Core.typex
-        result <- Unify.fresh Core.typex
-        Unify.unify context (expressionPosition argument) function (parameter -#> result)
-        pure (Prelude.False, parameter, result)
-    argument <- check context parameter argument
-    let marked
-          | strict = do
-              argument <- argument
-              pure Solved.Evaluated {evaluated = argument}
-          | otherwise = argument
+    let position = expressionPosition argument
+    (parameter, result) <- Arrow.parameter context position function
+    Unify.mark context position Mask.Known (EntryInstance.levity parameter)
+    argument <- fill context parameter argument
+    let marked = do
+          argument <- argument
+          levity <- Unify.solve context position (EntryInstance.levity parameter)
+          pure $ case levity of
+            Core.Constructor Type2.Strict -> Solved.Evaluated {evaluated = argument}
+            Core.Constructor Type2.Lazy -> argument
+            _ -> unsupportedFeatureStrictFunctions position
     (remaining, rest) <- given context result rest
     pure (remaining, marked : rest)
 
@@ -467,10 +467,9 @@ check context typex Semantic.Lambda {startPosition, parameter, body} = do
   -- What the function is to be is said before its parameter is looked at:
   -- matching on a constructor that says what type it makes tells nothing
   -- of a type that is not known yet.
-  (levity, parameterType, resultType) <- Arrow.parameter context startPosition typex
-  parameter <- Pattern.check context levity parameterType parameter
+  (parameter, resultType) <- Arrow.bound context startPosition typex parameter
   body <- Lambda.check (Pattern.augment parameter context) (Type.Substitute.shift resultType) body
-  Pattern.sealed context parameter [parameterType, resultType]
+  Pattern.sealed context parameter [typex]
   pure $ do
     parameter <- Pattern.solve context parameter
     body <- body

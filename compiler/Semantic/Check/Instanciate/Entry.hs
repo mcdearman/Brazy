@@ -16,10 +16,13 @@ import qualified Core.Tree.Instanciation as Instanciation (strategy)
 import qualified Core.Tree.Forall as Forall (mono)
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Vector.Strict as Strict
+import qualified Data.Vector.Strict as Strict.Vector (empty)
+import qualified Core.Substitute as Substitute
+import qualified Core.Tree.Type as Type (strict)
 import Error (unsupportedFeaturePolymorphicComponents)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import qualified Semantic.Check.Mask as Mask
-import Semantic.Scope (Environment (..), Local)
+import Semantic.Scope (Environment (..), Local, Singleton (..))
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
@@ -64,6 +67,47 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
   where
     types = fresh
     levity = Entry.levity held
+
+-- |
+-- What a function is given, as the scheme of its parameter says: it is
+-- checked, and bound by the function, as what a constructor holds is. A
+-- scheme with no variables of its own that requires nothing is a type at a
+-- levity.
+given :: Position -> Unify.Forall s scope -> EntryInstance s scope
+given position scheme@ForallOver {parameters, constraints, result} = case constraints of
+  Value {levity}
+    | null parameters ->
+        EntryInstance
+          { position,
+            entry = Type.Substitute.map unbound result,
+            scheme,
+            quantified = False,
+            levity
+          }
+    | otherwise ->
+        EntryInstance
+          { position,
+            entry = unsupportedFeaturePolymorphicComponents position,
+            scheme,
+            quantified = True,
+            levity
+          }
+  -- What requires something is given as a function of the evidence for it,
+  -- which is a value.
+  Constraints {} ->
+    EntryInstance
+      { position,
+        entry = unsupportedFeaturePolymorphicComponents position,
+        scheme,
+        quantified = True,
+        levity = Type.strict
+      }
+  where
+    unbound =
+      Type.Substitute.Category
+        { mapType = id,
+          category = Substitute.SubstituteLocal Shift.Id (Substitute.Types Strict.Vector.empty) Singleton
+        }
 
 -- |
 -- The type of what is held, where it is taken out with nothing said of what

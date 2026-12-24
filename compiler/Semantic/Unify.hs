@@ -19,6 +19,7 @@ module Semantic.Unify
     absorb,
     lowerEquality,
     alike,
+    identical,
     function,
     constrain,
     Zonk (..),
@@ -81,6 +82,7 @@ import {-# SOURCE #-} Semantic.Unify.Type
     absorb,
     lowerEquality,
     alike,
+    identical,
     function,
   )
 import {-# SOURCE #-} Semantic.Unify.Type1

@@ -13,6 +13,7 @@ import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Index.Type3 as Type3
 import Semantic.Resolve.Context ((!$), (!=*~))
 import qualified Semantic.Resolve.Context as Resolved (Context, (!=.*))
+import {-# SOURCE #-} qualified Semantic.Resolve.Go.Scheme as Scheme (resolve)
 import {-# SOURCE #-} qualified Semantic.Resolve.Temporary.TypeInfix as Infix (fix, resolve)
 import Semantic.Stage (Equal (..), Resolve)
 import Semantic.Tree.Type (Synonym (..), Type (..))
@@ -99,6 +100,13 @@ resolve context = \case
     StrictFunction
       { startPosition,
         parameter = resolve context parameter,
+        operatorPosition,
+        result = resolve context result
+      }
+  Syntax.SchemeFunction {startPosition, parameterScheme, operatorPosition, result} ->
+    SchemeFunction
+      { startPosition,
+        parameterScheme = Scheme.resolve context parameterScheme,
         operatorPosition,
         result = resolve context result
       }

@@ -15,7 +15,7 @@ type Type = TypeF Void
 
 type TypeF :: Data.Kind.Type -> Environment -> Data.Kind.Type
 
-type role TypeF representational nominal
+type role TypeF nominal nominal
 
 data TypeF logical scope
 

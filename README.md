@@ -290,6 +290,40 @@ newtype Result s a = Result ~!s a
 ```
 In a data type, `~` is what a field with nothing written already is.
 
+### Arguments With Schemes
+* Toggleable: False
+
+A function's parameter may have a scheme of its own, as a constructor's
+field may, and each parameter is given as its scheme says. A signature says
+where a scheme is; there is no inference of one. What a function is given
+there is checked against the scheme, as GHC's practical type inference for
+arbitrary-rank types checks it, and inside the function the parameter has
+the whole scheme, so it can be used at more than one type:
+```haskell
+pair :: (forall a. a -> a) -> (Int, Bool)
+pair g = (g 1, g True)
+```
+A scheme with a context is given by name: what the function is given is a
+function of the evidence for the context, and it is run each time the
+parameter is used, where a plain argument is given by need and evaluated at
+most once:
+```haskell
+twice :: (forall a. Num a => a) -> (Int, Double)
+twice n = (n + n, n)
+```
+A parameter written `!t` is given evaluated, and one written `~!s t` is given
+at the levity `s`, which has to be known where the function is called, as a
+levity polymorphic field's has to be where its constructor is called. Inside
+the function such a parameter may have been evaluated or not:
+```haskell
+constant :: ~!s Int -> Int
+constant _ = 1
+```
+Only a function's parameter has a scheme. A type variable is never one, so a
+function such as `pair` cannot be put in a list or given to `map`, and
+`pair $ id` is refused: only a constructor that holds something with a scheme
+may be given it through `$`, as before.
+
 ### Extended Local Declarations
 * Pragma: `ExtendedLocalDeclarations`
 * Toggleable: False

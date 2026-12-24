@@ -23,6 +23,7 @@ import Error
 import qualified Semantic.Check.Binding.Local as LocalBinding (Equality (Expanding), LocalBinding (..), shiftEquality)
 import Semantic.Check.Context (Context (..), shiftDefaulting)
 import qualified Semantic.Check.Context as Context
+import {-# SOURCE #-} qualified Semantic.Check.Temporary.Scheme as Scheme (check, solve)
 import qualified Semantic.Check.Temporary.TypePattern as Unsolved (TypePattern (..))
 import qualified Semantic.Index.Table.Local as Local.Table
 import qualified Semantic.Index.Table.Term as Term.Table (Table (..))
@@ -178,6 +179,14 @@ check context@Context {localEnvironment} kind = \case
       parameter <- parameter
       result <- result
       pure Solved.StrictFunction {startPosition, operatorPosition, parameter, result}
+  SchemeFunction {startPosition, parameterScheme, operatorPosition, result} -> do
+    parameterScheme <- Scheme.check context parameterScheme
+    result <- check context Core.typex result
+    Unify.unify context operatorPosition Core.typex kind
+    pure $ do
+      parameterScheme <- Scheme.solve context parameterScheme
+      result <- result
+      pure Solved.SchemeFunction {startPosition, operatorPosition, parameterScheme, result}
   LiftedList {startPosition, items} -> do
     inner <- Unify.fresh Core.typex
     Unify.unify context startPosition kind (Core.list inner)

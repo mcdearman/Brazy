@@ -28,10 +28,9 @@ check context typex = \case
       rightHandSide <- rightHandSide
       pure Solved.Plain {rightHandSide}
   Semantic.Bound {functionPosition, patternx, function} -> do
-    (levity, argument, result) <- Arrow.parameter context functionPosition typex
-    patternx <- Pattern.check context levity argument patternx
+    (patternx, result) <- Arrow.bound context functionPosition typex patternx
     function <- check (Pattern.augment patternx context) (Type.Substitute.shift result) function
-    Pattern.sealed context patternx [argument, result]
+    Pattern.sealed context patternx [typex]
     pure $ do
       patternx <- Pattern.solve context patternx
       function <- function

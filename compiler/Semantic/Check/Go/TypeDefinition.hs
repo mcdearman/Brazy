@@ -19,8 +19,6 @@ import qualified Semantic.Check.Go.Constructor as Constructor
 import qualified Semantic.Check.Go.Entry as Entry
 import qualified Semantic.Check.Go.Type as Type
 import qualified Semantic.Check.Temporary.Method as Method
-import Semantic.Check.Temporary.StrictnessAnnotation (StrictnessAnnotation (..))
-import qualified Semantic.Check.Temporary.StrictnessAnnotation as StrictnessAnnotation
 import qualified Semantic.Check.Temporary.TypePattern as Temporary
 import qualified Semantic.Check.Temporary.TypePattern as TypePattern
 import qualified Semantic.Index.Local as Local
@@ -31,7 +29,8 @@ import Semantic.Stage (Check, Resolve)
 import qualified Semantic.Tree.Constraint as Asking (Constraint (..))
 import qualified Semantic.Tree.Constraints as Semantic (Constraints (..))
 import qualified Semantic.Tree.Constructor as Made (Asked (..), Constructor (..), Shape (..))
-import qualified Semantic.Tree.Entry as Solved (Entry (..))
+import qualified Semantic.Tree.Entry as Written (Entry (..))
+import qualified Semantic.Tree.StrictnessAnnotation as Held (StrictnessAnnotation (..))
 import qualified Semantic.Tree.GADTConstructor as Semantic (GADTConstructor (..))
 import qualified Semantic.Tree.Scheme as Semantic (Scheme (..))
 import qualified Semantic.Tree.Type as Semantic (Type (..))
@@ -148,12 +147,7 @@ own context Semantic.GADTConstructor {position, name, syntax, typex} = do
       left <- left
       right <- right
       pure (left, right)
-  entries <- for held $ \(strict, startPosition, typex) -> do
-    entry <- Type.check inner Core.typex typex
-    pure $ do
-      entry <- entry
-      strict <- StrictnessAnnotation.solve inner strict
-      pure Solved.Entry {startPosition, entry = Entry.plainScheme startPosition entry, strict}
+  entries <- traverse (Entry.check inner) held
   made <- Type.check inner Core.typex made
   pure $ do
     required <- required
@@ -177,15 +171,39 @@ own context Semantic.GADTConstructor {position, name, syntax, typex} = do
                 }
           }
   where
-    -- What a constructor's type says it holds, and what is left.
+    -- What a constructor's type says it holds, and what is left. What a
+    -- function with a scheme for its parameter is given is held as that
+    -- scheme says, as a field written with it would be.
     taken = \case
       Semantic.Function {startPosition, parameter, result} ->
         let (held, made) = taken result
-         in ((Lazy, startPosition, parameter) : held, made)
+         in (plain startPosition Semantic.Lazy parameter : held, made)
       Semantic.StrictFunction {startPosition, parameter, result} ->
         let (held, made) = taken result
-         in ((Strict, startPosition, parameter) : held, made)
+         in (plain startPosition Semantic.Strict parameter : held, made)
+      Semantic.SchemeFunction {startPosition, parameterScheme, result} ->
+        let (held, made) = taken result
+            strict = case Semantic.constraints parameterScheme of
+              Semantic.Value {levity} -> Held.Polymorphic {levity}
+              Semantic.Strict -> Held.Strict
+              _ -> Held.Lazy
+         in (Written.Entry {startPosition, entry = parameterScheme, strict} : held, made)
       made -> ([], made)
+    plain startPosition strictness parameter =
+      Written.Entry
+        { startPosition,
+          entry =
+            Semantic.Scheme
+              { startPosition,
+                implicit = True,
+                parameters = Strict.Vector.empty,
+                constraints = Semantic.Lazy,
+                result = shift parameter
+              },
+          strict = case strictness of
+            Semantic.Strict -> Held.Strict
+            _ -> Held.Lazy
+        }
     -- What a type is applied to.
     applied typex arguments = case typex of
       Semantic.Call {function, argument} -> applied function (argument : arguments)

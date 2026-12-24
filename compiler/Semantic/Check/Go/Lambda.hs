@@ -30,10 +30,9 @@ check context typex = \case
   Semantic.Bound {boundPosition, parameter, body} -> do
     -- What the function is to be is said before its parameter is looked
     -- at, as for the first parameter of a lambda.
-    (levity, parameterType, resultType) <- Arrow.parameter context boundPosition typex
-    parameter <- Pattern.check context levity parameterType parameter
+    (parameter, resultType) <- Arrow.bound context boundPosition typex parameter
     body <- check (Pattern.augment parameter context) (Type.Substitute.shift resultType) body
-    Pattern.sealed context parameter [parameterType, resultType]
+    Pattern.sealed context parameter [typex]
     pure $ do
       parameter <- Pattern.solve context parameter
       body <- body

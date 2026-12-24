@@ -12,7 +12,7 @@ import qualified Semantic.Tree.Constraint as Solved
 
 type Constraint = ConstraintF Void
 
-type role ConstraintF representational nominal
+type role ConstraintF nominal nominal
 
 type ConstraintF :: Type -> Environment -> Type
 data ConstraintF logical scope

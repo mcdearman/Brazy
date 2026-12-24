@@ -25,7 +25,7 @@ data ConstraintF logical scope = Constraint
     head :: !Int,
     arguments :: !(Strict.Vector (TypeF logical (Local ':+ scope)))
   }
-  deriving (Show)
+  deriving (Show, Eq)
 
 instance Shift0.Functor (ConstraintF logical) where
   map = Shift.mapDefault
