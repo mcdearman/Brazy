@@ -67,7 +67,6 @@ import Semantic.Tree.Expression (Explicit (Known))
 import qualified Semantic.Tree.Expression as Semantic (Expression (..), Field (..))
 import qualified Semantic.Tree.Info.Constructor as Semantic (ConstructorInfo (..))
 import qualified Semantic.Tree.Info.Constructor as Semantic.ConstructorInfo
-import Semantic.Tree.Info.Entry (EntryInfo (..))
 import Semantic.Tree.Info.Method (MethodInfo (..))
 import qualified Semantic.Tree.Info.Selector as Semantic (Select (..), SelectorInfo (Disjoint, Uniform))
 import qualified Semantic.Tree.Info.Selector as Semantic.Selector
@@ -792,24 +791,21 @@ simplifyConstructorExact ::
   Semantic.ConstructorInfo scope ->
   Strict.Vector (Expression scope) ->
   Expression scope
-simplifyConstructorExact constructor Semantic.ConstructorInfo {entries} arguments =
+simplifyConstructorExact constructor Semantic.ConstructorInfo {levities} arguments =
   Constructor
     { constructor,
-      arguments = Strict.Vector.zipWith argument entries arguments
+      arguments = Strict.Vector.zipWith TypeLambda.mono levities arguments
     }
-  where
-    argument EntryInfo {levity} field = TypeLambda.mono levity field
 
 -- What the constructor requires of its types is held after everything
 -- else, as evidence.
-simplifyConstructorExact constructor Semantic.ConstructorInfo.Holding {entries, held} arguments =
+simplifyConstructorExact constructor Semantic.ConstructorInfo.Holding {levities, held} arguments =
   Constructor
     { constructor,
-      arguments = Strict.Vector.zipWith argument entries (arguments <> fmap dictionary held)
+      arguments = Strict.Vector.zipWith TypeLambda.mono levities (arguments <> fmap dictionary held)
     }
   where
     dictionary evidence = Dictionary {evidence}
-    argument EntryInfo {levity} field = TypeLambda.mono levity field
 simplifyConstructorExact Constructor.Index {typeIndex} Semantic.ConstructorInfo.Newtype arguments =
   Wrap
     { newtypex = typeIndex,

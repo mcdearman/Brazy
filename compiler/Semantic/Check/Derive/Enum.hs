@@ -59,11 +59,11 @@ fromEnum' context typeIndex constructors = do
                     constructorIndex
                   }
           case info of
-            ConstructorInfo {entries} ->
+            ConstructorInfo {levities} ->
               pure
                 Statements.Bind
                   { constructor = shift index,
-                    entryCount = length entries,
+                    entryCount = length levities,
                     check = lambdaVariable,
                     thenx =
                       Statements.Done

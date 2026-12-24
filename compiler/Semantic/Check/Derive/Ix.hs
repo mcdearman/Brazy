@@ -26,7 +26,6 @@ import qualified Data.Map as Map
 import Core.Temporary.RightHandSide (RightHandSide (..))
 import qualified Core.Tree.Class as Class
 import Core.Tree.Data (Data)
-import Semantic.Tree.Info.Entry (EntryInfo (..))
 import Core.Tree.Evidence (Evidence, EvidenceF (Variable, instanciation, variable))
 import Core.Tree.Expression (Expression)
 import qualified Core.Tree.Expression as Expression
@@ -75,7 +74,7 @@ data Through scope = Through
 tupleInfo :: Int -> ConstructorInfo scope
 tupleInfo count =
   ConstructorInfo
-    { entries = Strict.Vector.replicate count EntryInfo {levity = Core.Constructor Type2.Lazy}
+    { levities = Strict.Vector.replicate count (Core.Constructor Type2.Lazy)
     }
 
 -- |

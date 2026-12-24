@@ -196,7 +196,6 @@ executable hazy
     Semantic.Check.Go.TypeDeclarationExtra
     Semantic.Check.Go.TypeDefinition2
     Semantic.Tree.Info.Constructor
-    Semantic.Tree.Info.Entry
     Semantic.Tree.Info.Method
     Semantic.Tree.Info.Selector
     Semantic.Tree.Info.Update
@@ -218,7 +217,6 @@ executable hazy
     Semantic.Check.Go.Definition3
     Semantic.Check.Go.Do
     Semantic.Check.Temporary.Entry
-    Semantic.Check.Temporary.EntryInfo
     Semantic.Check.Go.Expression
     Semantic.Check.Go.Function
     Semantic.Check.Go.Lambda

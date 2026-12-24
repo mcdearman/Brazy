@@ -35,7 +35,6 @@ import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import qualified Semantic.Tree.Declarations as Semantic.Declarations
 import qualified Semantic.Tree.Info.Constructor as Semantic (ConstructorInfo (..))
 import qualified Semantic.Tree.Info.Constructor as Semantic.ConstructorInfo
-import Semantic.Tree.Info.Entry (EntryInfo (..))
 import Semantic.Tree.Pattern (Bounded (..), Failable (Unused), Pattern (..))
 import qualified Semantic.Tree.Pattern as Pattern
 import qualified Semantic.Tree.Statements as Semantic (Guard, Statements (..))
@@ -251,7 +250,7 @@ bind Pattern.Match {levity = Solved levity, match} check thenx = case match of
             { constructorPosition = (),
               constructor = Constructor.nil,
               patterns = Strict.Vector.empty,
-              constructorInfo = Solved Semantic.ConstructorInfo {entries = Strict.Vector.empty},
+              constructorInfo = Solved Semantic.ConstructorInfo {levities = Strict.Vector.empty},
               failable = Unused
             },
       tail <-
@@ -271,11 +270,7 @@ bind Pattern.Match {levity = Solved levity, match} check thenx = case match of
             constructorInfo =
               Solved
                 Semantic.ConstructorInfo
-                  { entries =
-                      Strict.Vector.fromList
-                        [ EntryInfo {levity = Type.lazy},
-                          EntryInfo {levity = Type.lazy}
-                        ]
+                  { levities = Strict.Vector.fromList [Type.lazy, Type.lazy]
                   },
             failable = Unused
           },
@@ -309,7 +304,7 @@ bind Pattern.Match {levity = Solved levity, match} check thenx = case match of
             { constructorPosition = (),
               constructor = Constructor.nil,
               patterns = Strict.Vector.empty,
-              constructorInfo = Solved Semantic.ConstructorInfo {entries = Strict.Vector.empty},
+              constructorInfo = Solved Semantic.ConstructorInfo {levities = Strict.Vector.empty},
               failable = Unused
             },
       patternx <-
@@ -427,10 +422,10 @@ finish constructor constructorInfo check thenx =
         }
       where
         Constructor.Index {typeIndex = newtypex} = constructor
-    Semantic.ConstructorInfo {entries} ->
+    Semantic.ConstructorInfo {levities} ->
       Bind
         { constructor,
-          entryCount = length entries,
+          entryCount = length levities,
           check,
           thenx = Shift.map Shift.FinishPattern thenx
         }
@@ -447,7 +442,7 @@ true =
             { constructorPosition = (),
               constructor = Constructor2.true,
               patterns = Strict.Vector.empty,
-              constructorInfo = Solved Semantic.ConstructorInfo {entries = Strict.Vector.empty},
+              constructorInfo = Solved Semantic.ConstructorInfo {levities = Strict.Vector.empty},
               failable = Unused
             },
         irrefutable = False
