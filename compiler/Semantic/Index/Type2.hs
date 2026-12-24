@@ -19,6 +19,8 @@ data Index scope
   | IO
   | RealWorld
   | Arrow
+  | -- | The type of a function given its argument evaluated, @!a -> b@.
+    StrictArrow
   | List
   | NonEmpty
   | Tuple !Int
@@ -81,6 +83,7 @@ split = \case
   IO -> Builtin IO
   RealWorld -> Builtin RealWorld
   Arrow -> Builtin Arrow
+  StrictArrow -> Builtin StrictArrow
   List -> Builtin List
   NonEmpty -> Builtin NonEmpty
   Tuple count -> Builtin (Tuple count)

@@ -19,7 +19,6 @@ import Error
     partialSynonym,
     uncheckable,
     universeMustBeSmall,
-    unsupportedFeatureStrictFunctions,
   )
 import qualified Semantic.Check.Binding.Local as LocalBinding (Equality (Expanding), LocalBinding (..), shiftEquality)
 import Semantic.Check.Context (Context (..), shiftDefaulting)
@@ -171,8 +170,14 @@ check context@Context {localEnvironment} kind = \case
   SmallType {startPosition} -> do
     Unify.unify context startPosition kind Core.kind
     pure $ pure SmallType {startPosition}
-  StrictFunction {operatorPosition} ->
-    unsupportedFeatureStrictFunctions operatorPosition
+  StrictFunction {startPosition, parameter, operatorPosition, result} -> do
+    parameter <- check context Core.typex parameter
+    result <- check context Core.typex result
+    Unify.unify context operatorPosition Core.typex kind
+    pure $ do
+      parameter <- parameter
+      result <- result
+      pure Solved.StrictFunction {startPosition, operatorPosition, parameter, result}
   LiftedList {startPosition, items} -> do
     inner <- Unify.fresh Core.typex
     Unify.unify context startPosition kind (Core.list inner)

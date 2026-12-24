@@ -5,9 +5,7 @@
 module Semantic.Check.Go.Lambda where
 
 import Control.Monad.ST (ST)
-import Core.Tree.Type ((-#>))
-import qualified Core.Tree.Type as Core
-import qualified Core.Tree.Type as Type
+import qualified Semantic.Check.Arrow as Arrow
 import Semantic.Check.Context (Context)
 import {-# SOURCE #-} qualified Semantic.Check.Go.Expression as Expression
 import qualified Semantic.Check.Temporary.Pattern as Pattern
@@ -30,12 +28,10 @@ check context typex = \case
       plain <- plain
       pure Solved.Plain {plain}
   Semantic.Bound {boundPosition, parameter, body} -> do
-    parameterType <- Unify.fresh Core.typex
-    resultType <- Unify.fresh Core.typex
     -- What the function is to be is said before its parameter is looked
     -- at, as for the first parameter of a lambda.
-    Unify.unify context boundPosition typex (parameterType -#> resultType)
-    parameter <- Pattern.check context Type.lazy parameterType parameter
+    (levity, parameterType, resultType) <- Arrow.parameter context boundPosition typex
+    parameter <- Pattern.check context levity parameterType parameter
     body <- check (Pattern.augment parameter context) (Type.Substitute.shift resultType) body
     Pattern.sealed context parameter [parameterType, resultType]
     pure $ do

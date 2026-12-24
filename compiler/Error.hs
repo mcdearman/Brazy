@@ -101,6 +101,7 @@ module Error
     partialSynonym,
     derivingNonEnum,
     strictDeclaration,
+    nestedStrictness,
     unsupportedFeatureRunST,
     unsupportedFeatureConstraintedTypeDefaulting,
     unsupportedFeatureStrictFunctions,
@@ -318,6 +319,7 @@ data Type
   | PartialSynonym
   | DerivingNonEnum
   | StrictDeclaration
+  | NestedStrictness
   deriving (Show, Eq, Enum, Bounded)
 
 types :: Map String Type
@@ -612,6 +614,11 @@ derivingNonEnum position = errorAt DerivingNonEnum position $ fromString "data t
 
 strictDeclaration :: Position -> a
 strictDeclaration position = errorAt StrictDeclaration position $ fromString "declarations cannot be strict"
+
+nestedStrictness :: Position -> a
+nestedStrictness position =
+  errorAt NestedStrictness position $
+    fromString "a strictness cannot be inside another, as in !(!t): give it once"
 
 strictFunctions = fromString "strict functions"
 

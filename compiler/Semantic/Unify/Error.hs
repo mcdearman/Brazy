@@ -172,6 +172,16 @@ abort position = \case
                 constructor,
                 synonym = NoSynonym
               }
+      Call (Call (Constructor Type2.StrictArrow) parameter) result -> do
+        parameter <- fabricate category names parameter
+        result <- fabricate category names result
+        pure $
+          Semantic.StrictFunction
+            { startPosition = (),
+              parameter,
+              operatorPosition = (),
+              result
+            }
       Call function argument -> do
         function <- fabricate category names function
         argument <- fabricate category names argument

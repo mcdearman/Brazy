@@ -491,6 +491,31 @@ within context equality typex = part typex
       if left then pure True else right
 
 -- |
+-- What a type is known to be so far, if that is a function: whether it is
+-- given its argument evaluated, @!a -> b@, what its parameter is, and what
+-- it gives.
+function :: Type s scope -> ST s (Maybe (Bool, Type s scope, Type s scope))
+function typex =
+  known typex >>= \case
+    Function parameter result -> pure (Just (False, parameter, result))
+    Call head result ->
+      known head >>= \case
+        Call head parameter ->
+          known head >>= \case
+            Constructor Type2.StrictArrow -> pure (Just (True, parameter, result))
+            Constructor Type2.Arrow -> pure (Just (False, parameter, result))
+            _ -> pure Nothing
+        _ -> pure Nothing
+    _ -> pure Nothing
+  where
+    known = \case
+      Logical logical ->
+        solution logical >>= \case
+          Just typex -> known typex
+          Nothing -> pure (Logical logical)
+      typex -> pure typex
+
+-- |
 -- What an unknown was found to be, if it has been.
 solution :: Logical s scope -> ST s (Maybe (Type s scope))
 solution = \case

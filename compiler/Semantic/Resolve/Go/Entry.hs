@@ -12,11 +12,19 @@ import qualified Semantic.Resolve.Go.Type as Type
 import Semantic.Stage (Resolve)
 import Semantic.Tree.Entry (Entry (..))
 import Semantic.Tree.StrictnessAnnotation (StrictnessAnnotation (..))
+import Error (nestedStrictness)
 import Syntax.Position (Position)
+import qualified Syntax.Tree.Constraints as Constraints (Constraints (..))
+import qualified Syntax.Tree.Scheme as Written (Scheme (..))
 import qualified Syntax.Tree.Entry as Syntax (Entry (..))
 
 resolve :: Context scope -> Syntax.Entry -> Entry Position Resolve scope
 resolve context = \case
+  -- @!(!t)@ and @~!s (!t)@ say twice how a field is held.
+  Syntax.Strict {startPosition, entry}
+    | strictness entry -> nestedStrictness startPosition
+  Syntax.Polymorphic {startPosition, entry}
+    | strictness entry -> nestedStrictness startPosition
   Syntax.Lazy {startPosition, entry} ->
     Entry
       { startPosition,
@@ -38,3 +46,11 @@ resolve context = \case
             { levity = Type.resolve context levity
             }
       }
+
+-- |
+-- Whether a scheme says how it is held, as @!t@ or @~!s t@ do.
+strictness :: Written.Scheme position -> Bool
+strictness scheme = case Written.constraints scheme of
+  Constraints.Strict -> True
+  Constraints.Value {} -> True
+  _ -> False

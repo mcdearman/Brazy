@@ -100,8 +100,7 @@ resolve context = \case
       { startPosition,
         parameter = resolve context parameter,
         operatorPosition,
-        result = resolve context result,
-        unsupported = Refl
+        result = resolve context result
       }
   Syntax.Lifted {startPosition = constructorPosition@startPosition, lifted} ->
     Constructor

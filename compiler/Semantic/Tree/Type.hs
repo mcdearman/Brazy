@@ -52,12 +52,12 @@ data Type position stage scope
         operatorPosition :: !position,
         result :: !(Type position stage scope)
       }
-  | StrictFunction
+  | -- | A function that is given its argument evaluated: @!a -> b@.
+    StrictFunction
       { startPosition :: !position,
         parameter :: !(Type position stage scope),
         operatorPosition :: !position,
-        result :: !(Type position stage scope),
-        unsupported :: !(Unsupported stage)
+        result :: !(Type position stage scope)
       }
   | LiftedList
       { startPosition :: !position,
@@ -129,13 +129,12 @@ instance Shift.Functor (Type stage position) where
           operatorPosition,
           result = Shift.map category result
         }
-    StrictFunction {startPosition, parameter, operatorPosition, result, unsupported} ->
+    StrictFunction {startPosition, parameter, operatorPosition, result} ->
       StrictFunction
         { startPosition,
           parameter = Shift.map category parameter,
           operatorPosition,
-          result = Shift.map category result,
-          unsupported
+          result = Shift.map category result
         }
     LiftedList {startPosition, items} ->
       LiftedList
@@ -251,13 +250,12 @@ anonymize = \case
         operatorPosition = (),
         result = anonymize result
       }
-  StrictFunction {parameter, result, unsupported} ->
+  StrictFunction {parameter, result} ->
     StrictFunction
       { startPosition = (),
         parameter = anonymize parameter,
         operatorPosition = (),
-        result = anonymize result,
-        unsupported
+        result = anonymize result
       }
   LiftedList {items} ->
     LiftedList

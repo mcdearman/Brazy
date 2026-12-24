@@ -556,26 +556,49 @@ call function argument = Call {function, argument}
 class Simplify source where
   simplify :: source Normal Check scope -> Expression scope
 
+-- |
+-- A function called with what it is given. What it is given evaluated, as
+-- a function of type @!a -> b@ is, is evaluated first, and the function is
+-- given the value.
+apply :: Expression scope -> Semantic.Expression Normal Check scope -> Expression scope
+apply function = \case
+  Semantic.Evaluated {evaluated} ->
+    Join
+      { statements =
+          Statements.LetStrict
+            { forced = simplify evaluated,
+              body =
+                Statements.Done
+                  { done =
+                      Call
+                        { function = shift function,
+                          argument = monoVariable Type.strict Term.SimpleDeclaration
+                        }
+                  }
+            }
+      }
+  argument -> Call {function, argument = simplify argument}
+
 instance (Functor arguments, Foldable arguments) => Simplify (Semantic.CallHead arguments) where
   simplify = \case
     Semantic.Variable {variable, instanciation = Solved instanciation, arguments} ->
       foldl
-        (\function argument -> Call {function, argument})
+        apply
         Variable
           { variable,
             instanciation
           }
-        (fmap simplify arguments)
+        arguments
     Semantic.Selector {selector, selectorInfo = Solved selectorInfo, arguments} ->
-      case toList (fmap simplify arguments) of
+      case toList arguments of
         [] ->
           Lambda
             { body = simplifySelector (shift selector) (shift selectorInfo) lambdaVariable
             }
         (argument : arguments) ->
           foldl
-            (\function argument -> Call {function, argument})
-            (simplifySelector selector selectorInfo argument)
+            apply
+            (simplifySelector selector selectorInfo (simplify argument))
             arguments
     Semantic.Method
       { method,
@@ -585,14 +608,14 @@ instance (Functor arguments, Foldable arguments) => Simplify (Semantic.CallHead 
         arguments
       } ->
         foldl
-          (\function argument -> Call {function, argument})
+          apply
           Method
             { method,
               evidence,
               instanciation,
               constraintCount
             }
-          (fmap simplify arguments)
+          arguments
     Semantic.Constructor {constructor, constructorInfo = Solved constructorInfo, arguments}
       | Semantic.ConstructorInfo.entryCount constructorInfo == length arguments ->
           simplifyConstructorExact
@@ -871,11 +894,7 @@ simplifySelector Selector.Index {typeIndex} Semantic.Disjoint {select} argument 
 instance Simplify Semantic.Expression where
   simplify = \case
     Semantic.CallHead {callHead} -> simplify callHead
-    Semantic.Call {function, argument} ->
-      Call
-        { function = simplify function,
-          argument = simplify argument
-        }
+    Semantic.Call {function, argument} -> apply (simplify function) argument
     Semantic.Record {constructor, constructorInfo = Solved constructorInfo, fields} ->
       simplifyConstructorExact constructor constructorInfo arguments
       where
@@ -1010,6 +1029,8 @@ instance Simplify Semantic.Expression where
     Semantic.Do {dox} -> simplify dox
     Semantic.RunST {imperative} -> Run {imperative = simplify imperative}
     Semantic.RunSTAlone {} -> error "runST with no action is checked away"
+    -- Away from a call, what is to be evaluated first is only what it is.
+    Semantic.Evaluated {evaluated} -> simplify evaluated
     Semantic.Generalized {expression = Known TypeLambdaOver {parameters, constraints, result}} ->
       Generalized
         { definition =

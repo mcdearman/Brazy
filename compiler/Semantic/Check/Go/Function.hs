@@ -5,9 +5,7 @@
 module Semantic.Check.Go.Function where
 
 import Control.Monad.ST (ST)
-import Core.Tree.Type ((-#>))
-import qualified Core.Tree.Type as Core
-import qualified Core.Tree.Type as Type
+import qualified Semantic.Check.Arrow as Arrow
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.RightHandSide as RightHandSide
 import qualified Semantic.Check.Temporary.Pattern as Pattern
@@ -30,10 +28,8 @@ check context typex = \case
       rightHandSide <- rightHandSide
       pure Solved.Plain {rightHandSide}
   Semantic.Bound {functionPosition, patternx, function} -> do
-    argument <- Unify.fresh Core.typex
-    result <- Unify.fresh Core.typex
-    Unify.unify context functionPosition typex (argument -#> result)
-    patternx <- Pattern.check context Type.lazy argument patternx
+    (levity, argument, result) <- Arrow.parameter context functionPosition typex
+    patternx <- Pattern.check context levity argument patternx
     function <- check (Pattern.augment patternx context) (Type.Substitute.shift result) function
     Pattern.sealed context patternx [argument, result]
     pure $ do

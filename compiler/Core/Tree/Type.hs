@@ -212,6 +212,8 @@ simplifyWith typex [] = case typex of
     foldl Call (Constructor $ Type2.Tuple (length elements)) (fmap simplify elements)
   Solved.Function {parameter, result} ->
     Function (simplify parameter) (simplify result)
+  Solved.StrictFunction {parameter, result} ->
+    Constructor Type2.StrictArrow `Call` simplify parameter `Call` simplify result
   Solved.List {element} -> Constructor Type2.List `Call` simplify element
   Solved.LiftedList {items} ->
     let nil = Constructor (Type2.Lifted Constructor.nil)

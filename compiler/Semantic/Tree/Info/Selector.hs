@@ -9,7 +9,7 @@
 module Semantic.Tree.Info.Selector where
 
 import qualified Core.Tree.Instanciation as Simple (Instanciation)
-import qualified Core.Tree.Type as Simple
+import qualified Core.Tree.Type as Simple (Type)
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
