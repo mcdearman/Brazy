@@ -440,6 +440,63 @@ What this leaves:
   one test that is compiled whole. What a package's function gets wrong
   is still found, at the start of the next function that is checked.
 
+Ruling cycles out before the program runs, the second half of Freddy's
+plan (2026-12-24, on the `no-cycles` branch):
+
+- [x] A check of AxCut that nothing a program makes can come to hold
+      itself (`compiler/AxCut/Cycles.hs`). A block only ever refers to
+      blocks made before it, but for three things: objects of a `Rec` that
+      capture each other, a thunk that is replaced by its value, and a
+      place that is written. So it looks for objects of a `Rec` that
+      capture each other in a circle, and for a function or a thunk that
+      captures a consumer: forcing a thunk gives it a consumer that
+      remembers the thunk, and such a function is the only way its value
+      could lead back there. A write to a reference or an array is told of,
+      and is not a fault, since AxCut has no types to say what the place
+      may hold
+- [x] Run it. `--check-cycles` checks every definition of the modules that
+      are not a package's, as `--native-object` would compile them, prints
+      a note for each write and says where a cycle could arise. A program
+      compiled with `--checked` is checked first, and is not compiled if
+      one could. `tools/test.sh` checks the two packages, and every native
+      test, which it compiles that way
+- [x] What it found. In the test programs and in `base`, nothing but
+      writes to arrays. In the
+      runtime's package, one thing, in 41 places it is put by inlining: the
+      function a catch goes on from holds the consumer where the catch was
+      begun. That is what a catch is. The runtime keeps it beside what is
+      running, where no value holds it, and gives it back when the catch
+      ends, to be called or given up at once, so the check lets a function
+      that is only given to `catch_push` hold one
+- [x] And in the compiler's own source, three places where thunks held
+      themselves, in `Sequent.FromCore.tables`, `Semantic.Tree.Module.connect` and the
+      derived `Show`. Lambda lifting gave every function taken out of a
+      `where` all that any of them used. A thunk that called one of them
+      was then given itself, when another function used the thunk, though
+      it did not refer to itself and so was left where it was. Now a
+      function is given what it uses and what the functions it calls use,
+      and nothing more. `test/run/cycles` has such a `where`, and the
+      compiler's source now checks with nothing found
+- [x] Every local function is lifted. The functions that use a consumer of
+      where they are, which `Sequent.Hoist` leaves where they are, turn out
+      to be that one alone: it was the only one in the two packages and
+      every test. Lifting it would not help, since the function it would
+      become, given the consumer, is again a function that holds a
+      consumer. If another is ever made, the check says where
+- [x] No collector, which was taken out above. The check is what says it
+      is safe to have none
+
+What is still left, and is the program's own:
+
+- `fixIO` and `fixST` make a cycle when the value they are given refers to
+  itself: the place they write leads to the value, and the value to the
+  thunk that reads the place. Under `HAZY_CHECK`, a native program that
+  does this is told that a block is reached by nothing. It is the same
+  bargain as a reference counted cell in Rust, and the check says where
+  each such write is.
+- A reference or an array that is written a value that leads back to it,
+  in the same way.
+
 What it left, all three dealt with in M5:
 
 - Counting was done by calls into the runtime, and for every value.

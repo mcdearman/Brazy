@@ -57,6 +57,17 @@ steps limit = go 0
     rest n = go (n + stride)
     stride = if limit > 100 then head (go 0) + 2 else 3
 
+-- A value that is not defined by itself, beside two functions: one it
+-- calls, which uses a variable of where it is, and one that uses it. Each
+-- function is given only what it and those it calls use, so the value is
+-- not given itself.
+shown :: Int -> [Int] -> [Int]
+shown n xs = sections xs
+  where
+    item = itemAt (n + 1)
+    itemAt level x = if x > 100 then itemAt level (x - 100) else level * x + n
+    sections ys = map (\y -> item y) ys
+
 total :: Int -> Int -> Int
 total 0 acc = acc
 total n acc = total (n - 1) (acc + sum (take 7 (ring n)))
@@ -76,3 +87,4 @@ main = do
   print (fibonacci 40, fibonacci 30)
   print (from 3 12, from 1 0)
   print (steps 10, length (steps 200))
+  print (shown 2 [1, 2, 3], shown 5 [4, 205])

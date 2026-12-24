@@ -10,8 +10,9 @@
 --
 -- A function that mentions no variable of the definition it is in goes as
 -- it is. One that does is given those variables as arguments, before its
--- own, and every use of it passes them: this is lambda lifting. Functions
--- that are defined together go together, and are given the same variables.
+-- own, and every use of it passes them: this is lambda lifting. A function
+-- is given what the functions it calls use as well, to pass on, so those
+-- that call each other are given the same variables.
 --
 -- What is taken out is called by the whole path to it: the name of the
 -- definition it was in, and then its own, with 'separator' between. So no
@@ -127,34 +128,39 @@ hoist' Global.Global {path, name} producer = do
                   then [local]
                   else []
               again = Set.intersection lifting circular
-              -- What they use of where they are: the same for all of them,
-              -- since they may call each other.
-              given =
+              -- What each uses of where it is, and what the others it
+              -- calls use, which it passes on to them. Those that call each
+              -- other are given the same. Giving all of them everything any
+              -- of them uses would give a thunk that calls one of them
+              -- itself, when another uses the thunk, and it would hold
+              -- itself.
+              given local =
                 Set.toList $
-                  mconcat [free value | (local, value) <- bindings, Set.member local lifting]
+                  foldMap free [value | (other, value) <- bindings, Set.member other (calls local)]
                     Set.\\ Set.union moved lifting
+              calls = called lifting bindings
               renamed = Map.fromList $ do
                 local <- Set.toList names
                 if Set.member local moved
                   then [(local, Top (global local))]
                   else
                     if Set.member local again
-                      then [(local, Again (global local) given)]
+                      then [(local, Again (global local) (given local))]
                       else
                         if Set.member local lifting
-                          then [(local, Lifted (global local) given)]
+                          then [(local, Lifted (global local) (given local))]
                           else []
               -- Outside what is taken out, a thunk that was made a function
               -- is still one thunk with its own name, so that it is worked
               -- out once for everything that is not itself.
               outside = Map.filter (not . isAgain) renamed
-              parameters = [Binder {name = variable, strategy = ByNeed} | variable <- given]
+              parameters local = [Binder {name = variable, strategy = ByNeed} | variable <- given local]
               (out', kept) = foldr part ([], []) bindings
               part (local, value) (out', kept) = case Map.lookup local renamed of
                 Just (Top name') -> ((name', rename renamed value) : out', kept)
                 Just (Lifted name' _) ->
                   let result = local <> Text.pack "%to"
-                      lifted = Function parameters result (Cut (rename renamed value) (Covariable result))
+                      lifted = Function (parameters local) result (Cut (rename renamed value) (Covariable result))
                    in ((name', lifted) : out', kept)
                 Just (Again name' _) ->
                   let result = local <> Text.pack "%to"
@@ -178,9 +184,9 @@ hoist' Global.Global {path, name} producer = do
                       self other body =
                         let again = other <> Text.pack "%again"
                          in Cut
-                              (Thunk again (Cut (Global (global other)) (Apply (map Variable given) (Covariable again))))
+                              (Thunk again (Cut (Global (global other)) (Apply (map Variable (given other)) (Covariable again))))
                               (MuTilde Binder {name = other <> Text.pack "%self", strategy = ByNeed} body)
-                      lifted = Function parameters result (foldr self worked selves)
+                      lifted = Function (parameters local) result (foldr self worked selves)
                    in ((name', lifted) : out', (local, rename renamed (Variable local)) : kept)
                 _ -> (out', (local, rename outside value) : kept)
           modifySTRef' out (Map.union (Map.fromList out'))
@@ -209,6 +215,19 @@ reached bindings start = go Set.empty (uses start)
         | otherwise -> go (Set.insert local seen) (uses local ++ rest)
 
 -- |
+-- The bindings of some that one reaches by way of those alone, itself
+-- among them.
+called :: Set.Set Text -> [(Text, Producer)] -> Text -> Set.Set Text
+called among bindings start = go Set.empty [start]
+  where
+    uses local = Set.toList (Set.intersection among (foldMap free (lookup local bindings)))
+    go seen = \case
+      [] -> seen
+      local : rest
+        | Set.member local seen -> go seen rest
+        | otherwise -> go (Set.insert local seen) (uses local ++ rest)
+
+-- |
 -- The bindings that use nothing but each other, of the functions and of
 -- the thunks that refer to themselves, which are given.
 closed :: Set.Set Text -> [(Text, Producer)] -> Set.Set Text
@@ -226,7 +245,12 @@ closed circular bindings = go (Set.fromList [local | (local, Function {}) <- bin
 
 -- |
 -- The consumers something uses and does not bind. A function that uses one
--- is left where it is: a consumer cannot be given as an argument.
+-- is left where it is: a consumer cannot be given as an argument. Given
+-- one as a function that takes a value to it, it would be a function that
+-- holds a consumer again. The only such function is the one a catch goes
+-- on from ("Sequent.Runtime"), which is what a catch is, and which
+-- "AxCut.Cycles" lets hold one. If another is ever made, that check says
+-- where.
 class Continuations a where
   continuations :: a -> Set.Set Text
 
