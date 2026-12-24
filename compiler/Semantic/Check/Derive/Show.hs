@@ -214,7 +214,7 @@ showsPrec context position typeIndex datax = do
             Semantic.ConstructorInfo {levities} ->
               Statements.Bind
                 { constructor = shift $ shift $ shift constructor,
-                  entryCount = length levities,
+                  levities = shift . shift <$> levities,
                   check = Expression.lambdaVariable,
                   thenx =
                     Statements.Done

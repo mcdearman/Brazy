@@ -9,17 +9,16 @@ module Semantic.Check.Instanciate.Entry where
 import Control.Monad.ST (ST)
 import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Entry (Entry, EntryF (..))
+import qualified Core.Tree.Entry as Entry (levity)
 import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Instanciation (StrategyF (..))
 import qualified Core.Tree.Instanciation as Instanciation (strategy)
 import qualified Core.Tree.Forall as Forall (mono)
-import Core.Tree.Type (TypeF (Constructor))
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Vector.Strict as Strict
 import Error (unsupportedFeaturePolymorphicComponents)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import qualified Semantic.Check.Mask as Mask
-import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment (..), Local)
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Unify as Unify
@@ -39,7 +38,7 @@ data EntryInstance s scope = EntryInstance
   }
 
 instanciate :: Position -> Strict.Vector (Unify.Type s scope) -> Entry (Local ':+ scope) -> EntryInstance s scope
-instanciate position fresh Entry {entry = scheme@ForallOver {parameters, constraints, result}, levity}
+instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, constraints, result}}
   | null parameters,
     Value {} <- constraints,
     entry <- Type.Substitute.substitute types (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result) =
@@ -60,12 +59,11 @@ instanciate position fresh Entry {entry = scheme@ForallOver {parameters, constra
           -- That function is what is held, and not something that is yet to
           -- be worked out to be it, so that it can be given the evidence
           -- wherever it is taken out.
-          levity = case constraints of
-            Value {} -> Type.Substitute.substitute types levity
-            Constraints {} -> Constructor Type2.Strict
+          levity = Type.Substitute.substitute types levity
         }
   where
     types = fresh
+    levity = Entry.levity held
 
 -- |
 -- The type of what is held, where it is taken out with nothing said of what
@@ -80,6 +78,19 @@ taken context position EntryInstance {entry, scheme, quantified}
       case Instanciation.strategy instanciation of
         Mono {} -> pure typex
         Instanciation {} -> unsupportedFeaturePolymorphicComponents position
+
+-- |
+-- The type of what is held, where it is taken out, and, if its scheme
+-- requires something, how it is taken: at which types and with what
+-- evidence, which whatever takes it out applies.
+takenWith :: Context s scope -> Position -> EntryInstance s scope -> ST s (Unify.Type s scope, Maybe (Unify.Instanciation s scope))
+takenWith context position EntryInstance {entry, scheme, quantified}
+  | not quantified = pure (entry, Nothing)
+  | otherwise = do
+      (typex, instanciation) <- Unify.instanciate context position scheme
+      pure $ case Instanciation.strategy instanciation of
+        Mono {} -> (typex, Nothing)
+        Instanciation {} -> (typex, Just instanciation)
 
 mark :: Context s scope -> EntryInstance s scope -> ST s ()
 mark context EntryInstance {position, levity} =

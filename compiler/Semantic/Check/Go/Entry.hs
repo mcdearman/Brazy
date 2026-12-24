@@ -17,7 +17,7 @@ import Semantic.Shift (shift)
 import qualified Semantic.Shift as Shift
 import Semantic.Stage (Check, Resolve)
 import qualified Semantic.Tree.Constraints as Semantic (Constraints (Lazy))
-import Semantic.Tree.Entry (Entry (..), Restricted (..))
+import Semantic.Tree.Entry (Entry (..))
 import qualified Semantic.Tree.Entry as Solved
 import qualified Semantic.Tree.Scheme as Semantic (Scheme (..))
 import Semantic.Tree.Type (Type)
@@ -27,7 +27,7 @@ check ::
   Context s scope ->
   Entry Position Resolve scope ->
   ST s (Unify.Solve s (Entry Position Check scope))
-check context Entry {startPosition, entry = Canonical scheme, strict} = do
+check context Entry {startPosition, entry = scheme, strict} = do
   -- The type of what is held: a type, or a type with a @forall@ of its own.
   entry <- case scheme of
     Semantic.Scheme {parameters, constraints = Semantic.Lazy, result}
@@ -45,7 +45,7 @@ check context Entry {startPosition, entry = Canonical scheme, strict} = do
     pure
       Solved.Entry
         { startPosition,
-          entry = Restricted entry,
+          entry,
           strict
         }
 

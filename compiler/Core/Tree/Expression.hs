@@ -68,7 +68,7 @@ import qualified Semantic.Tree.Expression as Semantic (Expression (..), Field (.
 import qualified Semantic.Tree.Info.Constructor as Semantic (ConstructorInfo (..))
 import qualified Semantic.Tree.Info.Constructor as Semantic.ConstructorInfo
 import Semantic.Tree.Info.Method (MethodInfo (..))
-import qualified Semantic.Tree.Info.Selector as Semantic (Select (..), SelectorInfo (Disjoint, Uniform))
+import qualified Semantic.Tree.Info.Selector as Semantic (Select (..), SelectorInfo (Constrained, ConstrainedNewtype, Disjoint, Uniform))
 import qualified Semantic.Tree.Info.Selector as Semantic.Selector
 import Semantic.Tree.Info.Update (Update (..))
 import qualified Semantic.Tree.Info.Update as Semantic (UpdateInfo (..))
@@ -828,6 +828,18 @@ simplifySelector Selector.Index {typeIndex} Semantic.Selector.Newtype argument =
       expression = argument,
       instanciation = Instanciation.monoStrict
     }
+simplifySelector Selector.Index {typeIndex} Semantic.ConstrainedNewtype {instanciation} argument =
+  Unwrap
+    { newtypex = typeIndex,
+      expression = argument,
+      instanciation
+    }
+simplifySelector selector Semantic.Constrained {instanciation} argument =
+  Selector
+    { selector,
+      argument,
+      instanciation
+    }
 simplifySelector selector Semantic.Uniform {levity} argument =
   Selector
     { selector,
@@ -840,7 +852,12 @@ simplifySelector Selector.Index {typeIndex} Semantic.Disjoint {select} argument 
     generate index select =
       Statements.Bind
         { constructor = Constructor.Index {typeIndex, constructorIndex = index},
-          entryCount = Semantic.entryCount select,
+          -- Only what is selected is used, and it is held as its use says.
+          levities = case select of
+            Semantic.Select {entryCount, specificLevity, selection} ->
+              Strict.Vector.generate entryCount $ \index ->
+                if index == selection then specificLevity else Type.lazy
+            Semantic.Bottom {entryCount} -> Strict.Vector.replicate entryCount Type.lazy,
           check = argument,
           thenx = case select of
             Semantic.Select {specificLevity, selection} ->
@@ -902,7 +919,7 @@ instance Simplify Semantic.Expression where
           update constructorIndex Update {levities, selectorIndexes} =
             Statements.Bind
               { constructor,
-                entryCount = length levities,
+                levities = shift <$> levities,
                 check = lambdaVariable,
                 thenx =
                   Statements.Done

@@ -20,7 +20,7 @@ import Semantic.Check.Scheme (instanciate)
 import qualified Semantic.Check.TypeAnnotation as Annotation
 import qualified Core.Tree.Type as Core (char, list, typex)
 import Core.Tree.TypeDeclaration (assumeClass, assumeData)
-import qualified Core.Tree.Type as Type (lazy)
+import qualified Core.Tree.Type as Type (lazy, strict)
 import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (for_, toList, traverse_)
 import Data.Map (Map)
@@ -40,6 +40,7 @@ import Semantic.Check.Context (Context (..), shiftDefaulting)
 import Semantic.Check.Instanciate.Data (DataInstance (DataInstance))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
+import qualified Semantic.Check.Instanciate.Entry as EntryInstance (taken)
 import qualified Semantic.Check.Simple.Data as Simple.Data
 import Semantic.Check.Mask (Erasure (Known))
 import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
@@ -232,6 +233,35 @@ patternx ! Bound.Select index bound = case patternx of
     String {} -> error "bad index"
 
 -- |
+-- What a pattern names at a place, as a definition that is a pattern binds
+-- it: its levity and its type, and, where it was bound to what a
+-- constructor holds with a @forall@ of its own, how that is taken: at types
+-- yet to be found, and with the evidence for what it requires, if it
+-- requires something. What requires something is a function of the
+-- evidence for it, which is a value.
+taking ::
+  Context s scope ->
+  Position ->
+  Pattern s scope ->
+  Bound ->
+  ST s (Unify.Type s scope, Unify.Type s scope, Maybe (Unify.Instanciation s scope))
+taking context position patternx bound = case located patternx bound of
+  Polymorphic {scheme} -> do
+    (typex, instanciation) <- Unify.instanciate context position scheme
+    pure $ case instanciation of
+      _ ::<> Mono {levity} -> (levity, typex, Nothing)
+      _ -> (Type.strict, typex, Just instanciation)
+  _ -> let (levity, typex) = patternx ! bound in pure (levity, typex, Nothing)
+  where
+    located patternx = \case
+      Bound.At -> patternx
+      Bound.Select index bound -> case patternx of
+        Match {match = Constructor {patterns}} -> located (patterns Strict.Vector.! index) bound
+        Match {match = Record {fields}} | Field {field} <- fields Strict.Vector.! index -> located field bound
+        Match {match = List {items}} -> located (items Strict.Vector.! index) bound
+        _ -> error "bad index"
+
+-- |
 -- The levity of what a pattern is matched against.
 levityOf :: Pattern s scope -> Unify.Type s scope
 levityOf = \case
@@ -397,7 +427,11 @@ knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equal
 held :: Context s scope -> EntryInstance s scope -> Semantic.Pattern Position Resolve scope -> ST s (Pattern s scope)
 held context EntryInstance {quantified = Prelude.False, entry, levity} patternx = check context levity entry patternx
 held _ EntryInstance {position, scheme} Semantic.Wildcard {names} = pure Polymorphic {position, scheme, names}
-held _ EntryInstance {position} _ = unsupportedFeaturePolymorphicComponents position
+-- A match inside what has a @forall@ of its own matches it taken at types
+-- yet to be found, as a use of it would be.
+held context instancex@EntryInstance {position, levity} patternx = do
+  typex <- EntryInstance.taken context position instancex
+  check context levity typex patternx
 
 -- |
 -- Check the patterns for the things a constructor holds, first to last.

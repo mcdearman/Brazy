@@ -754,10 +754,16 @@ evaluate context expression consumer = case expression of
       instanciation
     } -> do
       name <- fresh context
-      let field = case Instanciation.strategy instanciation of
-            Instanciation.Mono {levity}
-              | Info.strict levity -> consumer
-            _ -> Force consumer
+      field <- case Instanciation.strategy instanciation of
+        Instanciation.Mono {levity}
+          | Info.strict levity -> pure consumer
+          | otherwise -> pure (Force consumer)
+        -- A field whose scheme requires something holds a function of the
+        -- evidence for it, which is a value. It is given the evidence.
+        Instanciation {} -> do
+          function <- fresh context
+          body <- implicit context True (Variable function) instanciation consumer
+          pure (MuTilde (byValue function) body)
       evaluate context argument $
         MuTilde (byValue name) (Primitive (Field selectorIndex) [Variable name] field)
   Core.Constructor
@@ -810,7 +816,12 @@ evaluate context expression consumer = case expression of
     producer <- declaration context wrapped
     pure $ Cut producer consumer
   Core.Unwrap {expression, instanciation = _ ::<> Instanciation.Mono {}} -> evaluate context expression consumer
-  Core.Unwrap {} -> error "a newtype that holds something with a forall"
+  -- What a newtype holds that requires something is a function of the
+  -- evidence for it. It is given the evidence.
+  Core.Unwrap {expression, instanciation} -> do
+    function <- fresh context
+    body <- implicit context True (Variable function) instanciation consumer
+    evaluate context expression (MuTilde (byValue function) body)
   Core.Dictionary {evidence} -> generateEvidence context evidence $ \dictionary ->
     pure $ Cut dictionary consumer
   Core.Helper {helperName} -> pure $ Cut (Global (Runtime.helperGlobal (unpack helperName))) (Force consumer)
@@ -950,13 +961,13 @@ peel context = \case
       | (Variable name, _) <- variable (Context.evidenceBindings Vector.empty context) index ->
           peel (singleBinding name context) body
   Statements.Bind
-    { constructor = constructor@Constructor.Index {constructorIndex},
-      entryCount,
+    { constructor = Constructor.Index {constructorIndex},
+      levities,
       check = Core.Variable {variable = index, instanciation = _ ::<> Instanciation.Mono {}},
       thenx
     }
       | (Variable name, strict) <- variable context index ->
-          Just (Head name strict constructorIndex (Context.held context constructor entryCount) context thenx)
+          Just (Head name strict constructorIndex (Info.strict <$> toList levities) context thenx)
   _ -> Nothing
 
 -- |
@@ -976,13 +987,13 @@ attemptOne :: Context s scope -> Statements scope -> Consumer -> Statement -> ST
 attemptOne context statements success failure = case statements of
   Statements.Done {done} -> evaluate context done success
   Statements.Bind
-    { constructor = constructor@Constructor.Index {constructorIndex},
-      entryCount,
+    { constructor = Constructor.Index {constructorIndex},
+      levities,
       check,
       thenx
     } -> do
-      names <- replicateM entryCount (fresh context)
-      let stricts = Context.held context constructor entryCount
+      names <- replicateM (length levities) (fresh context)
+      let stricts = Info.strict <$> toList levities
           binders = zipWith binder names stricts
           binder name strict
             | strict = byValue name

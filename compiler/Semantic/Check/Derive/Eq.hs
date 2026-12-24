@@ -62,12 +62,12 @@ equal context position typeIndex datax = do
             ConstructorInfo {levities} ->
               Statements.Bind
                 { constructor = shift $ shift $ shift index,
-                  entryCount = length levities,
+                  levities = shift . shift <$> levities,
                   check = shift $ lambdaVariable,
                   thenx =
                     Statements.Bind
                       { constructor = shift $ shift $ shift $ shift index,
-                        entryCount = length levities,
+                        levities = shift . shift . shift <$> levities,
                         check = shift $ lambdaVariable,
                         thenx =
                           Statements.Done

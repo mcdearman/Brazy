@@ -31,7 +31,7 @@ import Semantic.Stage (Check, Resolve)
 import qualified Semantic.Tree.Constraint as Asking (Constraint (..))
 import qualified Semantic.Tree.Constraints as Semantic (Constraints (..))
 import qualified Semantic.Tree.Constructor as Made (Asked (..), Constructor (..), Shape (..))
-import qualified Semantic.Tree.Entry as Solved (Entry (..), Restricted (..))
+import qualified Semantic.Tree.Entry as Solved (Entry (..))
 import qualified Semantic.Tree.GADTConstructor as Semantic (GADTConstructor (..))
 import qualified Semantic.Tree.Scheme as Semantic (Scheme (..))
 import qualified Semantic.Tree.Type as Semantic (Type (..))
@@ -153,7 +153,7 @@ own context Semantic.GADTConstructor {position, name, syntax, typex} = do
     pure $ do
       entry <- entry
       strict <- StrictnessAnnotation.solve inner strict
-      pure Solved.Entry {startPosition, entry = Solved.Restricted (Entry.plainScheme startPosition entry), strict}
+      pure Solved.Entry {startPosition, entry = Entry.plainScheme startPosition entry, strict}
   made <- Type.check inner Core.typex made
   pure $ do
     required <- required

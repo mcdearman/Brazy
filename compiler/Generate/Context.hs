@@ -10,8 +10,6 @@ import Control.Monad.ST (ST)
 import qualified Core.Index.Table.Term as Term (Table (..), (!))
 import qualified Data.Map as Map
 import qualified Data.Vector as Vector
-import qualified Semantic.Index.Constructor as Constructor (Index (..))
-import qualified Semantic.Index.Type2 as Type2
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Text (Text)
 import Data.Vector (Vector)
@@ -47,11 +45,10 @@ data Context s scope = Context
 start :: Precontext -> ST s (Context s Scope.Global)
 start Precontext {terms, types} = do
   unique <- newSTRef Mangle.unique
-  let globalType GlobalType {classInstances, dataInstances, strictness} =
+  let globalType GlobalType {classInstances, dataInstances} =
         Type.Binding
           { classInstances = Global <$> classInstances,
-            dataInstances = Global <$> dataInstances,
-            strictness
+            dataInstances = Global <$> dataInstances
           }
   pure
     Context
@@ -83,9 +80,7 @@ localBindings names instances Context {terms, evidence, types, unique} =
     go LocalType {classInstances, dataInstances} =
       Type.Binding
         { classInstances = Map.map Local classInstances,
-          dataInstances = Map.map Local dataInstances,
-          -- A type of a local scope is a variable, and no data type.
-          strictness = Vector.empty
+          dataInstances = Map.map Local dataInstances
         }
 
 singleBinding :: Text -> Context s scope -> Context s (Scope.SimpleDeclaration ':+ scope)
@@ -128,21 +123,6 @@ patternBindings names stricts Context {terms, evidence, types, unique} =
           strict,
           delayed = False
         }
-
--- |
--- Which of so many things a constructor holds it holds strictly, as its
--- data type says. What it does not say is held lazily: what a type of the
--- language's own holds, and the evidence a GADT constructor holds after the
--- rest.
-held :: Context s scope -> Constructor.Index scope -> Int -> [Bool]
-held Context {types} Constructor.Index {typeIndex, constructorIndex} count = take count (fields ++ repeat False)
-  where
-    fields = case typeIndex of
-      Type2.Index index
-        | Type.Binding {strictness} <- types Type.! index,
-          Just constructor <- strictness Vector.!? constructorIndex ->
-            constructor
-      _ -> []
 
 evidenceBindings ::
   Vector Text ->

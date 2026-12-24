@@ -63,7 +63,7 @@ fromEnum' context typeIndex constructors = do
               pure
                 Statements.Bind
                   { constructor = shift index,
-                    entryCount = length levities,
+                    levities = shift <$> levities,
                     check = lambdaVariable,
                     thenx =
                       Statements.Done

@@ -5,6 +5,7 @@
 -- type signature, and 'checkAuto' for one whose type is worked out.
 module Semantic.Check.Go.Definition2 where
 
+import Data.Maybe (fromMaybe)
 import Control.Monad.ST (ST)
 import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono, levity))
 import qualified Data.Vector.Strict as Strict.Vector (empty)
@@ -58,9 +59,9 @@ checkManual outer context@Context {termEnvironment} typex declaration = case dec
         Rigid scheme -> instanciate context position scheme
     patternx <- Pattern.check context Type.lazy full (shift patternx)
     Pattern.bindable position patternx
-    (levity, typex') <- pure $ patternx Pattern.! bound
+    (levity, typex', taken) <- Pattern.taking context position patternx bound
     Unify.unify context position typex typex'
-    pure $ piece context outer (shift index) instanciation levity patternx bound
+    pure $ piece context outer (shift index) instanciation levity taken patternx bound
 
 -- |
 -- Check a definition whose type is worked out. The position is the
@@ -86,9 +87,9 @@ checkAuto outer context@Context {termEnvironment} typex declaration = case decla
         Rigid scheme -> instanciate context position scheme
     patternx <- Pattern.check context Type.lazy full patternx
     Pattern.bindable position patternx
-    (levity, typex') <- pure $ patternx Pattern.! bound
+    (levity, typex', taken) <- Pattern.taking context position patternx bound
     Unify.unify context position typex typex'
-    pure $ piece context outer index instanciation levity patternx bound
+    pure $ piece context outer index instanciation levity taken patternx bound
 
 -- |
 -- One of the things a pattern that is defined names.
@@ -98,13 +99,15 @@ piece ::
   Term.Index scope ->
   Unify.Instanciation s scope ->
   Unify.Type s scope ->
+  Maybe (Unify.Instanciation s scope) ->
   Pattern s scope ->
   Bound ->
   Unify.Solve s (Solved.Definition2 Single mark Group Check scope)
-piece context position index instanciation levity patternx bound = do
+piece context position index instanciation levity taken patternx bound = do
   instanciation <- Unify.solveEvidence context position instanciation
   patternx <- Pattern.solve context patternx
   levity <- Unify.solve context position levity
+  taken <- traverse (Unify.solveEvidence context position) taken
   pure $
     Solved.Piece
       Solved.Choice
@@ -113,6 +116,8 @@ piece context position index instanciation levity patternx bound = do
           indexInstanciation = Inferred.Solved instanciation,
           patternx,
           bound,
-          -- What is bound has one type, and is taken at its levity.
-          instanciation = Inferred.Solved (Strict.Vector.empty ::<> Mono {levity})
+          -- What is bound has one type, and is taken at its levity, or,
+          -- if it has a @forall@ of its own that requires something, with
+          -- the evidence for it.
+          instanciation = Inferred.Solved (fromMaybe (Strict.Vector.empty ::<> Mono {levity}) taken)
         }
