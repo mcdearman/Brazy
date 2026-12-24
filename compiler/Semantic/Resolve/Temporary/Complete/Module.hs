@@ -13,9 +13,10 @@ import Data.Functor.Identity (Identity)
 import Data.Map (Map)
 import qualified Data.Map as Map
 import Data.Maybe (mapMaybe)
+import qualified Data.Set as Set
 import Data.Vector (Vector)
 import qualified Data.Vector as Vector
-import Error (Position, duplicateModuleEntries, unsupportedFeatureConstraintedTypeDefaulting)
+import Error (Position, duplicateModuleEntries, inlineUnknown, unsupportedFeatureConstraintedTypeDefaulting)
 import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Index.Type3 as Type3
 import qualified Semantic.Index.Term as Term
@@ -38,10 +39,12 @@ import Semantic.Scope (Global)
 import Semantic.Stage (Resolve)
 import qualified Semantic.Tree.Module as Real
 import Syntax.Extensions (Extensions (..))
+import Syntax.FreeVariables (termBindingVariables)
 import qualified Syntax.Tree.Declaration as Syntax (Declaration (..), toImport)
 import qualified Syntax.Tree.Declarations as Syntax (Declarations (..))
 import qualified Syntax.Tree.Module as Syntax (Module (..), declarations, name)
 import Syntax.Variable (FullQualifiers)
+import Syntax.Tree.Marked (Marked ((:@)))
 import qualified Syntax.Variable as Variable
 import Verbose (Debug (creatingIndexes))
 
@@ -49,7 +52,8 @@ data Module = Module
   { name :: !FullQualifiers,
     declarations :: Declarations Global,
     defaulting :: Maybe (Position, [Type2.Index Global]),
-    generalisesConstraints :: !Bool
+    generalisesConstraints :: !Bool,
+    inlineFunctions :: [(Position, Variable.Variable)]
   }
 
 resolve :: forall verbose. (Debug verbose) => Vector (Syntax.Module Position) -> verbose (Vector Module)
@@ -90,7 +94,30 @@ resolve modules = mfix $ \main ->
           } = make <$> resolved
           where
             imports = mapMaybe Syntax.toImport (toList declarations)
-            make declarations = Module {name, declarations, defaulting, generalisesConstraints = constrainedGeneralisation extensions}
+            make declarations =
+              Module
+                { name,
+                  declarations = foldr (seq . defined) () inlineFunctions `seq` declarations,
+                  defaulting,
+                  generalisesConstraints = constrainedGeneralisation extensions,
+                  inlineFunctions
+                }
+            -- The functions the module declares inline, which have to be
+            -- defined at the top of the module.
+            inlineFunctions =
+              [ (position, function)
+              | Syntax.Inline {inlineNames} <- toList declarations,
+                position :@ function <- toList inlineNames
+              ]
+            definitions =
+              Set.fromList
+                [ function
+                | Syntax.Definition {leftHandSide} <- toList declarations,
+                  _ :@ function <- termBindingVariables leftHandSide
+                ]
+            defined (position, function)
+              | Set.member function definitions = ()
+              | otherwise = inlineUnknown position
             -- What the module's default declaration lists, by the types
             -- that are in scope there. A module has one at most.
             defaulting = case [declaration | declaration@Syntax.Default {} <- toList declarations] of
@@ -137,10 +164,11 @@ resolve modules = mfix $ \main ->
 -- |
 -- A type a default declaration can list: a builtin type of numbers.
 shrink :: Module -> Real.Module Identity Normal Resolve Global
-shrink Module {name, declarations, defaulting, generalisesConstraints} =
+shrink Module {name, declarations, defaulting, generalisesConstraints, inlineFunctions} =
   Real.Module
     { name,
       generalisesConstraints,
+      inlineFunctions,
       declarations = Declarations.shrink declarations,
       defaultDeclaration = defaulting
     }

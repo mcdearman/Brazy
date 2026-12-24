@@ -25,7 +25,9 @@ data Extensions = Extensions
     -- bang pattern, @f !x = x@.
     bangPatterns :: !Bool,
     -- | Linear arrows, @a %1 -> b@, which are checked.
-    linearTypes :: !Bool
+    linearTypes :: !Bool,
+    -- | Functions written @inline f@, which are put where they are used.
+    inlineFunctions :: !Bool
   }
   deriving (Show)
 
@@ -44,7 +46,8 @@ haskell2010 =
       magicHash = False,
       structDeclarations = False,
       bangPatterns = False,
-      linearTypes = False
+      linearTypes = False,
+      inlineFunctions = False
     }
 
 hazy :: Extensions
@@ -62,5 +65,6 @@ hazy =
       magicHash = False,
       structDeclarations = False,
       bangPatterns = True,
-      linearTypes = False
+      linearTypes = False,
+      inlineFunctions = False
     }

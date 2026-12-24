@@ -108,6 +108,7 @@ executable hazy
     Core.Arity
     Core.Builtin
     Core.Eta
+    Core.Inline
     Core.Foreign
     Core.Marshal
     Core.Evidence.Substitute

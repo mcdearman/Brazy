@@ -50,6 +50,14 @@ for bad in $(sources test/bad/check); do
     $HAZY --debug-fail "$fail" --check "$bad"
 done
 
+# Run the bad tests whose error is found where Core is made, after checking
+echo "=== Bad Core ==="
+for bad in $(sources test/bad/core); do
+    base="${bad%.hs}"
+    fail=$(cat "$base.test")
+    $HAZY -q --debug-fail "$fail" "$bad" --run-axcut
+done
+
 # Run the good tests
 echo "=== Good ==="
 for good in $(sources test/good); do

@@ -14,7 +14,7 @@ import qualified Data.Strict.Vector1 as Strict (Vector1, fromNonEmpty)
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
 import Syntax.FreeVariables (TermBindingVariables (..))
-import qualified Syntax.Lexer as Lexer (Lexeme (Struct), variableIdentifier)
+import qualified Syntax.Lexer as Lexer (Lexeme (Inline, Struct), variableIdentifier)
 import Syntax.Parser
   ( Parser,
     asum,
@@ -184,6 +184,16 @@ data Declaration position
     Default
       { startPosition :: !position,
         defaultTypes :: !(Strict.Vector (Marked.QualifiedConstructorIdentifier position))
+      }
+  | -- |
+    -- > inline f, g
+    --
+    -- Where the @InlineFunctions@ extension is on: functions at the top of
+    -- the module that are put where they are used, and are not in the
+    -- program that runs.
+    Inline
+      { startPosition :: !position,
+        inlineNames :: !(Strict.Vector1 (Marked Variable position))
       }
   | -- |
     -- > {-# UNORDEREDRECORDS A #-}
@@ -397,11 +407,13 @@ parse =
       fromClass <$> ClassDeclaration.parse,
       fromImport <$> Import.parse,
       defaultx <$> position <*> (token "default" *> betweenParens (Strict.Vector.fromList <$> sepByComma Marked.parse)),
+      inlinex <$> position <*> (token' Lexer.Inline *> (Strict.fromNonEmpty <$> sepBy1Comma Marked.parseLiteral)),
       unordered <$> betweenUnorderedPragma (Strict.fromNonEmpty <$> sepBy1Comma Marked.parseLiteral),
       fields <$> betweenFieldPragma (Strict.fromNonEmpty <$> sepBy1Comma Marked.parseLiteral)
     ]
   where
     defaultx startPosition defaultTypes = Default {startPosition, defaultTypes}
+    inlinex startPosition inlineNames = Inline {startPosition, inlineNames}
     unordered constructorNames =
       Unordered
         { constructorNames

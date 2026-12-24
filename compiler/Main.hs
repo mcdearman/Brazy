@@ -16,6 +16,7 @@ import qualified AxCut.Printer as AxCut (print)
 import Control.Exception (catch)
 import Control.Monad (zipWithM_)
 import qualified Core.Eta as Eta (expand)
+import qualified Core.Inline as Inline (expand)
 import qualified Core.Tree.Module as Core (Module, name)
 import qualified Core.Tree.Module as Module (simplify)
 import Data.Char (toLower, toUpper)
@@ -224,7 +225,7 @@ stage4 ::
   Debug ->
   Vector (Semantic.Module Identity Layout.Normal Stage.Check Scope.Global) ->
   IO (Vector Core.Module)
-stage4 _ = pure . Eta.expand . Vector.map Module.simplify
+stage4 _ = pure . Inline.expand . Eta.expand . Vector.map Module.simplify
 
 -- |
 -- What a directory is called: its own name, without what it is in.

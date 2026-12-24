@@ -111,6 +111,8 @@ module Error
     linearUsedMore,
     linearBranches,
     linearPattern,
+    inlineUnknown,
+    inlineRecursive,
     unsupportedFeatureRunST,
     unsupportedFeatureConstraintedTypeDefaulting,
     unsupportedFeatureStrictFunctions,
@@ -334,6 +336,7 @@ data Type
   | LazyUnboxed
   | NonLinear
   | LinearPattern
+  | InvalidInline
   deriving (Show, Eq, Enum, Bounded)
 
 types :: Map String Type
@@ -684,6 +687,18 @@ linearPattern :: Position -> a
 linearPattern position =
   errorAt LinearPattern position $
     fromString "what is linear has to be used whole: its pattern may take it apart with constructors and name what it holds, but not leave any of it with _, be lazy with ~, or name it twice with @"
+
+-- | An inline declaration of something that is not a function of the module.
+inlineUnknown :: Position -> a
+inlineUnknown position =
+  errorAt InvalidInline position $
+    fromString "only a definition at the top of this module can be declared inline"
+
+-- | An inline function that would be put inside itself.
+inlineRecursive :: Position -> a
+inlineRecursive position =
+  errorAt InvalidInline position $
+    fromString "an inline function is put where it is used, so it cannot use itself, or another inline function that uses it"
 
 nestedStrictness :: Position -> a
 nestedStrictness position =

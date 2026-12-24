@@ -164,6 +164,9 @@ data Lexeme
   | -- | The @%1 ->@ of a linear function, @a %1 -> b@, where the
     -- @LinearTypes@ extension is on.
     LinearArrow
+  | -- | The @inline@ that starts the declaration of inline functions, where
+    -- the @InlineFunctions@ extension is on.
+    Inline
   | ThickArrow
   | Unordered
   | Fields
@@ -215,6 +218,7 @@ data Extension
   | MagicHash
   | StructDeclarations
   | LinearTypes
+  | InlineFunctions
   deriving (Show, Bounded, Enum)
 
 data Toggle
@@ -241,6 +245,7 @@ extend extension = \case
     StructDeclarations -> extension {structDeclarations = True}
     BangPatterns -> extension {bangPatterns = True}
     LinearTypes -> extension {linearTypes = True}
+    InlineFunctions -> extension {inlineFunctions = True}
     _ -> extension
   NoExtension position removal -> case removal of
     ImplicitPrelude -> extension {implicitPrelude = False}
@@ -256,6 +261,7 @@ extend extension = \case
     StructDeclarations -> extension {structDeclarations = False}
     BangPatterns -> extension {bangPatterns = False}
     LinearTypes -> extension {linearTypes = False}
+    InlineFunctions -> extension {inlineFunctions = False}
     extension -> cannotTurnoff extension
     where
       cannotTurnoff = cannotTurnoffExtension position . formatExtension
@@ -350,6 +356,7 @@ instance Format Lexeme where
     CloseRegionArrow -> pack "]>"
     Struct -> pack "struct"
     LinearArrow -> pack "%1 ->"
+    Inline -> pack "inline"
     ThickArrow -> pack "=>"
     value -> toStrict $ Builder.toLazyText $ format value
 
@@ -1231,9 +1238,23 @@ lexer baseline = do
       strict = if bangPatterns extended then bangs else id
       structs = if structDeclarations extended then structKeywords else id
       linear = if linearTypes extended then linearArrows else id
-      marked = mark (strict (structs (linear (arrows premark))))
+      inlines = if inlineFunctions extended then inlineKeywords else id
+      marked = mark (strict (inlines (structs (linear (arrows premark)))))
       rendered = layout [] marked
   pure (rendered, extended)
+
+-- |
+-- Where the @InlineFunctions@ extension is on, an @inline@ written before a
+-- variable's name is the keyword that declares inline functions, as in
+-- @inline square, cube@. Anything else written @inline@ is a name.
+inlineKeywords :: Premarked -> Premarked
+inlineKeywords = \case
+  Premark start lexeme end rest@(Premark _ (Local :-. _) _ _)
+    | lexeme == inline -> Premark start Inline end (inlineKeywords rest)
+  Premark start lexeme end rest -> Premark start lexeme end (inlineKeywords rest)
+  Predone position -> Predone position
+  where
+    inline = Local :-. VariableIdentifier' (pack "inline")
 
 -- |
 -- Where the @LinearTypes@ extension is on, a @%@ written straight before a

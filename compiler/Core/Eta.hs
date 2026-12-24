@@ -82,11 +82,12 @@ expand modules = Vector.map rewrite modules
     -- as that is followed, and it is a number so that definitions that are
     -- each other come to an end.
     known = further (further (further written))
-    rewrite modulex@Core.Module {name, declarations}
+    rewrite modulex@Core.Module {name, declarations, inlinedTerms}
       | name == primitives = modulex
       | Declarations {terms, types, typeExtras, classInstances, dataInstances} <- declarations =
           Core.Module
             { name,
+              inlinedTerms,
               declarations =
                 Declarations
                   { terms = Vector.map (declaration known) terms,

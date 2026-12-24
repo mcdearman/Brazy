@@ -10,7 +10,7 @@
 -- the one it starts at can reach are kept.
 module Sequent.FromCore (generate, complete, definitionOf, Unit (..), Unshared (..), unit, reached, start) where
 
-import Control.Monad (replicateM)
+import Control.Monad (guard, replicateM)
 import Control.Monad.ST (ST, runST)
 import qualified Core.Foreign as Foreign
 import Core.Tree.Constraints (ConstraintsF (..))
@@ -418,7 +418,8 @@ moduleDefinitions
   moduleIndex
   Core.Module
     { name,
-      declarations = Declarations {terms, classInstances, dataInstances}
+      declarations = Declarations {terms, classInstances, dataInstances},
+      inlinedTerms
     }
     | name == Runtime.hazy = Map.empty
     | otherwise = Map.fromList $ concat [termDefinitions, classDefinitions, dataDefinitions]
@@ -431,8 +432,11 @@ moduleDefinitions
             (index, method) <- zip [0 ..] (toList members)
             pure (Runtime.member global index, runST (globalMember pre method))
         Constraints {} -> [(global, runST (globalInstance pre Nothing instancex))]
+      -- An inline function is put where it is used (see "Core.Inline"),
+      -- and is no definition of its own.
       termDefinitions = do
         (termIndex, Declaration {definition}) <- zip [0 ..] (toList terms)
+        guard (Map.notMember termIndex inlinedTerms)
         let global = termNames Vector.! moduleIndex Vector.! termIndex
         pure (global, runST (globalDeclaration pre global definition))
       classDefinitions = do

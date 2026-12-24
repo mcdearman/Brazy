@@ -2461,7 +2461,41 @@ is one that nothing else holds. Reuse wants the second.
   decides its runtime representation, which lets unboxed values be typed
   without monomorphization.
 - **First-class inline functions (staging).** An inline level in the kind
-  system, erased before runtime.
+  system, erased before runtime. Begun as a declaration (I1, Dec 24):
+
+  - [x] I1. `inline f, g`, under the `InlineFunctions` pragma (README,
+        "Inline Functions"). The resolver keeps the names with the module,
+        and refuses one that is not defined at the top of it; Core keeps
+        their places among its terms. `Core.Inline` then puts each where
+        it is used, in every module, by a substitution of its own,
+        `Core.Substitute.Inline`: a variable that names an inline function
+        is replaced with its definition, given the types and evidence the
+        variable is instanciated with, as a `let` of one name is. An inline
+        function's own inline functions are put in it first, and one that
+        would come to be inside itself is refused (`InvalidInline`). The
+        definitions themselves are left out of what `Sequent.FromCore`
+        compiles. A use with fewer arguments than the function takes is
+        not refused: what is put there is the function, a lambda, which is
+        a value where it is used and no definition of the program's (tests
+        `inline-functions`, `test/bad/resolve/InlineUnknown.hs`, and
+        `test/bad/core`, which is checked as far as the AxCut machine)
+
+  How it would become a level of the kind system, as Aith had it. An
+  inline function is then a value of a kind of its own, say `Inline`
+  beside `Type`, whose values exist only while the program is compiled:
+  an arrow `a -> b` at kind `Inline` is a function that is always applied
+  where it is written. The checker would refuse such a value where a value
+  that runs is wanted (in a data type, given to a function of `Type`, or
+  bound lazily), which is the unsaturated use that the declaration lets
+  through now; and the substitution above would be what checking turns
+  every application at that level into, so nothing of it is left by the
+  time Core is made. The rule that a class's defaults are always put where
+  they are used, which lets a class's variable be levity polymorphic
+  (README, "Levity Polymorphic Fields"), is the case of a method of kind
+  `Inline`: a default is an inline function of the class's evidence, so
+  that the levity is known where it is used. Recursion stays refused, as
+  it is now, unless the level is given a fuel or the recursion is on
+  something known while compiling, which is staging proper.
 - **Effectful regions.** Begun (A1 to A3, Dec 24, README "Regions"): the
   state of `ST` is a region, `r \/ s` and `r /\ s` are builtin, and
   `Control.Monad.ST.Region` has `region`, `Pointer` and `new`, `read`,

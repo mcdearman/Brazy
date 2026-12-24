@@ -83,11 +83,12 @@ checkModule ::
   Int ->
   Module Identity Group Resolve Global ->
   Module (Topological.Formula (Proper ModuleSet Group Check Global) s) Group Check Global
-checkModule written global Module {name, declarations, defaultDeclaration, generalisesConstraints} =
+checkModule written global Module {name, declarations, defaultDeclaration, generalisesConstraints, inlineFunctions} =
   Module
     { name,
       defaultDeclaration,
       generalisesConstraints,
+      inlineFunctions,
       declarations =
         Declarations.checkImpl
           Link.Type.unglobal

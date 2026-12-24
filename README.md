@@ -254,6 +254,8 @@ is not obvious. Brazy's own extensions were looked over for this on Dec 24:
   on, since `%` is an operator that a program may define.
 * Constrained generalisation: toggleable, `ConstrainedGeneralisation`, on
   unless turned off.
+* Inline functions, `inline f`: toggleable, `InlineFunctions`, off unless
+  turned on, since `inline` is a name a program may use.
 
 ## Major Extensions
 
@@ -476,6 +478,38 @@ it, so `x -[1] !! 0` is still an expression where the pragma is on.
 
 A place is reference counted for now, as everything else is: a region is not
 yet a block of memory that is given back whole where it ends.
+
+### Inline Functions
+* Pragma: `InlineFunctions`
+* Toggleable: True, off unless turned on
+
+A function at the top of a module may be declared inline, on a line of its
+own as a fixity is declared. It is then put where it is used, in every
+module, before the program is compiled any further, and is not in the
+program that runs: the LLVM of a program has no definition of it. A use
+that gives it every argument is a call of the function written where it
+is called; one that gives it fewer is that function, written where it is
+used. One that requires something is given its evidence where it is used.
+
+```haskell
+{-# LANGUAGE InlineFunctions #-}
+
+inline square, sumSquares
+
+square :: Int -> Int
+square x = x * x
+
+sumSquares :: Int -> Int -> Int
+sumSquares a b = square a + square b
+```
+
+An inline function may use other inline functions. One that would be put
+inside itself, by using itself or another inline function that uses it, is
+refused, even where it is not used, and so is an inline declaration of
+anything that is not defined at the top of the module. Where the extension
+is on, `inline` is a keyword only before a variable's name. This is a step
+towards inline functions as a level of the kind system, as Aith had them:
+see the roadmap.
 
 ### Extended Local Declarations
 * Pragma: `ExtendedLocalDeclarations`

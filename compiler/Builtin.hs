@@ -59,7 +59,8 @@ extensions =
       magicHash = True,
       structDeclarations = False,
       bangPatterns = True,
-      linearTypes = False
+      linearTypes = False,
+      inlineFunctions = False
     }
 
 abort :: a
