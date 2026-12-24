@@ -127,9 +127,12 @@ data ForeignCall = ForeignCall
 data Choice stage scope = Choice
   { position :: !Position,
     index :: !(Term.Index scope),
+    -- | What the whole is taken at, where the pattern is matched. Brazy's
+    -- checker matches a pattern against one type, so a whole with a
+    -- @forall@ is taken at one type first.
     indexInstanciation :: !(Inferred.Inferred Simple.Instanciation stage scope),
     bound :: !Term.Bound,
-    boundInstanciation :: !(Inferred.Inferred Simple.Instanciation stage scope),
+    instanciation :: !(Inferred.Inferred Simple.Instanciation stage scope),
     patternx :: Pattern Position stage scope
   }
   deriving (Show)
@@ -138,12 +141,12 @@ instance Shift0.Functor (Choice stage) where
   map = Shift.mapDefault
 
 instance Shift.Functor (Choice stage) where
-  map category Choice {position, index, indexInstanciation, bound, boundInstanciation, patternx} =
+  map category Choice {position, index, indexInstanciation, bound, instanciation, patternx} =
     Choice
       { position,
         index = Shift.map category index,
         indexInstanciation = Shift.map category indexInstanciation,
         bound,
-        boundInstanciation = Shift.map category boundInstanciation,
+        instanciation = Shift.map category instanciation,
         patternx = Shift.map category patternx
       }

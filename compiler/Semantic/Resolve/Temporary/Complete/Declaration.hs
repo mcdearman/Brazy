@@ -135,7 +135,7 @@ merge entries@(entry :| _) =
                                           index,
                                           indexInstanciation = Inferred,
                                           bound,
-                                          boundInstanciation = Inferred,
+                                          instanciation = Inferred,
                                           patternx
                                         }
                                 )
@@ -156,7 +156,7 @@ merge entries@(entry :| _) =
                                           index,
                                           indexInstanciation = Inferred,
                                           bound,
-                                          boundInstanciation = Inferred,
+                                          instanciation = Inferred,
                                           patternx
                                         }
                                 )

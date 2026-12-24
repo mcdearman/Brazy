@@ -114,5 +114,5 @@ piece context position index instanciation levity patternx bound = do
           patternx,
           bound,
           -- What is bound has one type, and is taken at its levity.
-          boundInstanciation = Inferred.Solved (Strict.Vector.empty ::<> Mono {levity})
+          instanciation = Inferred.Solved (Strict.Vector.empty ::<> Mono {levity})
         }

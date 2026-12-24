@@ -130,39 +130,37 @@ solvedType = \case
   Pattern.Match {typex = Solved typex} -> typex
   Pattern.Signature {} -> error "a pattern the checker does not leave"
 
--- |
--- What a bang pattern on a name evaluates: what it is matched against, at
--- the one type it has. A bang on something with a @forall@ of its own is
--- not made by the checker.
-forcedOf :: TypeLambda scope -> Expression scope
-forcedOf TypeLambdaOver {parameters, constraints = Value {}, result}
-  | null parameters = Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result
-forcedOf _ = error "a bang pattern on something with a forall"
+letBind :: Pattern () Check scope -> TypeLambda scope -> Statements (Scope.Pattern ':+ scope) -> Statements scope
+letBind patternx check thenx =
+  LetOne
+    { declaration = check,
+      body = bind (shift patternx) Term.SimpleDeclaration (Shift.map (Shift.Over Shift.Shift) thenx)
+    }
 
-bind :: Pattern () Check scope -> TypeLambda scope -> Statements (Scope.Pattern ':+ scope) -> Statements scope
+bind :: Pattern () Check scope -> Term.Index scope -> Statements (Scope.Pattern ':+ scope) -> Statements scope
 -- The checker reads what a pattern says of its type and leaves the pattern.
 bind Pattern.Signature {} _ _ = error "a pattern the checker does not leave"
 bind Pattern.Wildcard {forced = False} check thenx =
-  LetOne
-    { declaration = check,
-      body = Shift.map Shift.ReplaceWildcard thenx
-    }
-bind Pattern.Wildcard {forced = True} check thenx =
-  LetStrict
-    { forced = forcedOf check,
-      body = Shift.map Shift.ReplaceWildcard thenx
-    }
-bind patternx@Pattern.Match {typex = Solved typex, match, irrefutable} check thenx
-  | irrefutable =
-      LetOne
-        { declaration = check,
-          body =
-            replace
-              (Pattern.children False $ shift match)
-              (shift patternx {irrefutable = False})
-              (TypeLambda.eta (shift typex) Term.SimpleDeclaration)
-              (Shift.map Shift.LetPattern thenx)
+  Shift.map (Shift.Rename check Shift.:. Shift.ReplaceWildcard) thenx
+-- A bang pattern on a name: what is matched is evaluated, and the name is
+-- for what it is then. A bang on something with a @forall@ of its own is
+-- not made by the checker.
+bind Pattern.Wildcard {forced = True, typex = Solved ForallOver {parameters, constraints}} check thenx
+  | null parameters,
+    Value {levity} <- constraints =
+      LetStrict
+        { forced = Expression.monoVariable levity check,
+          body = Shift.map Shift.ReplaceWildcard thenx
         }
+bind Pattern.Wildcard {forced = True} _ _ = error "a bang pattern on something with a forall"
+bind patternx@Pattern.Match {match, irrefutable} check thenx
+  | irrefutable =
+      Shift.map (Shift.Rename check) $
+        replace
+          (Pattern.children False $ shift match)
+          (shift patternx {irrefutable = False})
+          (shift check)
+          (Shift.map Shift.LetPattern thenx)
 bind Pattern.Match {typex, match, instanciation} check thenx =
   case match of
     Pattern.Constructor {constructor, patterns, constructorInfo = Solved constructorInfo} ->
@@ -206,9 +204,8 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
                   },
               target <- shift target,
               variable <- Term.Pattern $ Term.Select index Term.At,
-              check' <- TypeLambda.eta (shift innerType) variable,
               thenx <- Shift.map (Shift.SimplifyPattern index) thenx ->
-                bind patternx check (bind target check' thenx)
+                bind patternx check (bind target variable thenx)
     Pattern.Record {constructor, fields, constructorInfo = Solved constructorInfo} ->
       go (length fields - 1)
       where
@@ -256,9 +253,8 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
                     },
                 target <- shift target,
                 variable <- Term.Pattern $ Term.Select index Term.At,
-                check' <- TypeLambda.eta (shift innerType) variable,
                 thenx <- Shift.map (Shift.SimplifyPattern index) thenx ->
-                  bind patternx check (bind target check' thenx)
+                  bind patternx check (bind target variable thenx)
     Pattern.List {items}
       | (head, items) <- Strict.Vector1.uncons items,
         match <- case Strict.Vector.uncons items of
@@ -351,7 +347,7 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
                     forced = False
           }
         check
-        $ bind true equal (shift thenx)
+        $ letBind true equal (shift thenx)
       where
         equal
           | Solved instanciation <- instanciation =
@@ -368,7 +364,7 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
                     forced = False
           }
         check
-        $ bind true equal' (shift thenx)
+        $ letBind true equal' (shift thenx)
       where
         equal'
           | Solved instanciation <- instanciation =
@@ -386,7 +382,7 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
                     forced = False
           }
         check
-        $ bind true equal' (shift thenx)
+        $ letBind true equal' (shift thenx)
       where
         equal'
           | Solved instanciation <- instanciation =
@@ -399,7 +395,7 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
 replace ::
   [Bounded scope] ->
   Pattern () Check scope ->
-  TypeLambda scope ->
+  Term.Index scope ->
   Statements (Scope.Pattern ':+ scope) ->
   Statements scope
 replace bounded patternx check thenx = case bounded of
@@ -427,28 +423,27 @@ replace bounded patternx check thenx = case bounded of
 finalize ::
   Constructor.Index scope ->
   Semantic.ConstructorInfo scope ->
-  TypeLambda scope ->
+  Term.Index scope ->
   Instanciation scope ->
   Statements (Scope.Pattern ':+ scope) ->
   Statements scope
 finalize constructor constructorInfo check instanciation thenx =
-  LetOne
-    { declaration = check,
-      body =
-        finish
-          (shift constructor)
-          (shift constructorInfo)
-          (Expression1.variable_ Term.SimpleDeclaration (shift instanciation))
-          (Shift.map Shift.LetPattern thenx)
-    }
+  Shift.map (Shift.Rename check) $
+    finish
+      (shift constructor)
+      (shift constructorInfo)
+      (shift check)
+      (shift instanciation)
+      (Shift.map Shift.LetPattern thenx)
 
 finish ::
   Constructor.Index scope ->
   Semantic.ConstructorInfo scope ->
-  Expression scope ->
+  Term.Index scope ->
+  Instanciation scope ->
   Statements (Scope.Pattern ':+ scope) ->
   Statements scope
-finish constructor constructorInfo check thenx =
+finish constructor constructorInfo check instanciation thenx =
   case constructorInfo of
     -- What the newtype holds is named, and not put where the name is used:
     -- what it holds may have a @forall@ of its own that requires something,
@@ -456,7 +451,7 @@ finish constructor constructorInfo check thenx =
     -- would lose.
     Semantic.Newtype ->
       LetOne
-        { declaration = TypeLambda.monoLazy $ Expression.unwrap newtypex check,
+        { declaration = TypeLambda.monoLazy $ Expression.unwrap newtypex $ Expression1.variable_ check instanciation,
           body = Shift.map (Shift.FinishNewtype Shift.:. Shift.FinishPattern) thenx
         }
       where
@@ -465,7 +460,7 @@ finish constructor constructorInfo check thenx =
       Bind
         { constructor,
           entryCount = length levities,
-          check,
+          check = Expression1.variable_ check instanciation,
           thenx = Shift.map Shift.FinishPattern thenx
         }
     Semantic.Holding {} -> error "a pattern holds nothing"
@@ -490,7 +485,7 @@ true =
   )
 
 ifx :: Expression scope -> Expression scope -> Statements scope
-ifx condition thenx = bind true (TypeLambda.monoStrict condition) Done {done = shift thenx}
+ifx condition thenx = letBind true (TypeLambda.monoStrict condition) Done {done = shift thenx}
 
 class Simplify statements where
   simplify :: statements Normal Check scope -> Statements scope
@@ -499,12 +494,12 @@ instance (guard ~ Semantic.Guard) => Simplify (Semantic.Statements guard) where
   simplify = \case
     Semantic.Done {done} -> Done {done = Expression.simplify done}
     Semantic.Run {effect, after} ->
-      bind
+      letBind
         true
         (TypeLambda.monoStrict $ Expression.simplify effect)
         (shift $ simplify after)
     Semantic.Bind {patternx, effect, thenx} ->
-      bind
+      letBind
         (Pattern.anonymize patternx)
         (TypeLambda.monoLazy $ Expression.simplify effect)
         (simplify thenx)
