@@ -2337,12 +2337,53 @@ which he is less sure of. He would like a C-like `struct`.
       complete. Until then a `Double#` given to another function goes in
       a block, as a `Double` does.
 
+### Linearity and uniqueness
+
+Freddy (review of Dec 24) is wary of linear types changing the code that is
+made, and notes that linear and uniqueness types are not the same thing: a
+linear function promises to use what it is given once, and a unique value
+is one that nothing else holds. Reuse wants the second.
+
+- [x] R1. Linear arrows, checked, changing nothing (README, "Linear
+      Types"). `a %1 -> b` under the `LinearTypes` pragma, lexed as GHC
+      has it: a `%` straight before a `1`, with an arrow after them. The
+      arrow is a `Function` with `linear` set in the syntax, and is resolved
+      as any other, so the LLVM of a program is the same with and without
+      its `%1`s (checked by hand on the `linear-types` test). The check,
+      `Syntax.Linear`, runs on each module's syntax where the pragma is on,
+      before names are resolved: each clause of a function whose signature
+      has a linear arrow, top level or local, uses each linear parameter
+      exactly once in each branch, and what a case takes apart of a linear
+      value is linear in turn (tests `linear-types`, bad tests `Linear*`).
+      Not done, and refused where it is met rather than let through:
+  - A linear name may only be given to a constructor or to a function whose
+    signature, in the same module, is linear in it. A function of another
+    module is not known to be, so the check would have to run after names
+    are resolved, with the signatures of every module, to know it.
+  - A lambda, a local definition, a guard, a do block or a comprehension
+    that uses a linear name is refused. GHC allows a lambda whose own arrow
+    is linear, and a `let` used once; both want the multiplicity of the
+    arrow in the types, so that the checker works it out.
+  - An operator chain of more than two operands, unless every operator is a
+    constructor, since fixities are not known before names are resolved.
+  - Multiplicity polymorphism, `a %m -> b`, and `%Many`.
+  - Classes and instances: a method's signature is not looked at.
+  - A constructor is taken as linear in all its fields, as GHC takes one
+    declared without a signature of its own; one declared with `->` in a
+    GADT is taken as linear too.
+
+  Doing it properly is putting the multiplicity in Core's arrow, a type of
+  kind `Multiplicity` that unifies as `One`, `Many` or a variable, and
+  counting uses as the checker goes. Since that would change the type of
+  every function, it is left until it is wanted.
+
 ### Other experiments
 
 - **Linearity in the type system.** Aith has linear types at the inline level
   (multiplicity on the arrow, as in Linear Haskell) and unique types at the
   runtime level. The linear IR already tracks last use dynamically; types
-  would let the compiler guarantee reuse and drop the count checks.
+  would let the compiler guarantee reuse and drop the count checks. Begun:
+  see "Linearity and uniqueness" above.
 - **Boolean unification.** Aith's mechanism for checking linearity and
   regions while keeping principal types. A prerequisite for the item above
   and for regions. Done for regions (B1, B2, Dec 24): `Semantic.Unify.Boolean`

@@ -250,6 +250,8 @@ is not obvious. Brazy's own extensions were looked over for this on Dec 24:
   `Control.Monad.ST.Region` exports, so they are in scope only where it is
   imported, and an operator of terms written the same is a program's own.
 * ST arrows, `a -[s]> b`: toggleable, `Regions`, off unless turned on.
+* Linear arrows, `a %1 -> b`: toggleable, `LinearTypes`, off unless turned
+  on, since `%` is an operator that a program may define.
 * Constrained generalisation: toggleable, `ConstrainedGeneralisation`, on
   unless turned off.
 
@@ -796,6 +798,46 @@ straight after what comes before it. This is on unless turned off; with
 `xs !n = xs !! n` defines `!`, as the report has it. In an expression, a `!`
 is the operator however it is written, whether bang patterns are on or not.
 A `!` before a type, as in a strict field, is read the same either way.
+
+### Linear Types
+* Pragma: `LinearTypes`
+* Toggleable: True, off unless turned on
+
+A function whose signature has an arrow written `a %1 -> b`, as in GHC, is
+linear in that parameter: each of its clauses has to use the parameter
+exactly once, in each branch. This is checked and is all there is to it:
+the arrow is any other arrow to the rest of the compiler, so the code that
+is made is what it would be without the `%1`. Linear types are not
+uniqueness types: a linear function promises how it uses what it is given,
+and says nothing of whether anything else holds it, so nothing is reused
+on the strength of it.
+
+```haskell
+{-# LANGUAGE LinearTypes #-}
+
+data Pair a b = Pair a b
+
+swap :: Pair a b %1 -> Pair b a
+swap (Pair x y) = Pair y x
+
+dup :: a %1 -> (a, a)
+dup x = (x, x) -- refused: x is used twice
+```
+
+The check is a focused one, made of the syntax of each module. A linear
+parameter is used once where it is what a branch gives, what a constructor
+is given, what a case takes apart (and what its pattern names is linear in
+turn), or what a function is given whose signature in the same module is
+linear in that parameter, or a parameter of the function whose type is such
+a function. A pattern of a linear parameter may take it apart, but has to
+name all it holds: `_`, `~p` and `x@p` are refused. Anything else is taken
+as a use that may be more than once, and refused: a lambda, a local
+definition, a guard, a do block, a comprehension, a record update, a
+function imported from another module or not known to be linear (such as
+`+`), and a chain of more than two operands with an operator that is not a
+constructor. Multiplicity polymorphism, `%m ->`, linear fields of
+constructors written with `%1`, and the methods of classes and instances
+are not checked; see the roadmap for what is left.
 
 ### Lambda Case
 * Pragma: `LambdaCase`

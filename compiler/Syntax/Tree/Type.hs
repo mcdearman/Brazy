@@ -25,7 +25,7 @@ import Syntax.Parser
     (<**>),
     (<|>),
   )
-import qualified Syntax.Lexer as Lexer (Lexeme (CloseRegionArrow, OpenRegionArrow))
+import qualified Syntax.Lexer as Lexer (Lexeme (CloseRegionArrow, LinearArrow, OpenRegionArrow))
 import Syntax.Position (Position)
 import Syntax.Printer (Printed)
 import qualified Syntax.Printer as Printer
@@ -93,11 +93,18 @@ data Type position
       }
   | -- |
     -- > t -> t
+    -- > t %1 -> t
+    --
+    -- A function. One written @%1 ->@, where the @LinearTypes@ extension
+    -- is on, is linear: it uses its parameter exactly once. That is checked
+    -- (see "Syntax.Linear") and is nothing to what comes after, which takes
+    -- it for any other function.
     Function
       { startPosition :: !position,
         parameter :: !(Type position),
         operatorPosition :: !position,
-        result :: !(Type position)
+        result :: !(Type position),
+        linear :: !Bool
       }
   | -- |
     -- > !t -> t
@@ -221,7 +228,7 @@ parse =
       position
         <**> try (schemeFunction <$> (betweenParens Scheme.parseQuantified <|> Scheme.parseLevity) <*> position <* token "->")
         <*> parse,
-      arrow <$> parse1 <*> position <*> optional (Left <$> (token "->" *> parse) <|> Right <$> regionArrow)
+      arrow <$> parse1 <*> position <*> optional (asum [plainArrow <$> (token "->" *> parse), linearArrow <$> (token' Lexer.LinearArrow *> parse), Right <$> regionArrow])
     ]
   where
     strictFunction parameter operatorPosition startPosition result =
@@ -229,13 +236,16 @@ parse =
     schemeFunction parameterScheme operatorPosition startPosition result =
       SchemeFunction {startPosition, parameterScheme, operatorPosition, result}
     regionArrow = (,) <$> (token' Lexer.OpenRegionArrow *> parse <* token' Lexer.CloseRegionArrow) <*> parse
+    plainArrow result = Left (False, result)
+    linearArrow result = Left (True, result)
     arrow typex _ Nothing = typex
-    arrow parameter operatorPosition (Just (Left result)) =
+    arrow parameter operatorPosition (Just (Left (linear, result))) =
       Function
         { startPosition = startPosition parameter,
           parameter,
           operatorPosition,
-          result
+          result,
+          linear
         }
     arrow parameter operatorPosition (Just (Right (region, result))) =
       RegionFunction
@@ -252,7 +262,9 @@ print = \case
   SchemeFunction {parameterScheme, result} -> mconcat [Scheme.printParameter parameterScheme, Printer.token "->", print result]
   RegionFunction {parameter, region, result} ->
     mconcat [print1 parameter, Printer.token' Lexer.OpenRegionArrow, print region, Printer.token' Lexer.CloseRegionArrow, print result]
-  Function {parameter, result} -> mconcat [print1 parameter, Printer.token "->", print result]
+  Function {parameter, result, linear}
+    | linear -> mconcat [print1 parameter, Printer.token' Lexer.LinearArrow, print result]
+    | otherwise -> mconcat [print1 parameter, Printer.token "->", print result]
   typex -> print1 typex
 
 -- infixed

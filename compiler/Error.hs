@@ -107,6 +107,10 @@ module Error
     strictValueForm,
     lazyUnboxed,
     lazyUnboxedField,
+    linearUnused,
+    linearUsedMore,
+    linearBranches,
+    linearPattern,
     unsupportedFeatureRunST,
     unsupportedFeatureConstraintedTypeDefaulting,
     unsupportedFeatureStrictFunctions,
@@ -328,6 +332,8 @@ data Type
   | NestedStrictness
   | StrictValueForm
   | LazyUnboxed
+  | NonLinear
+  | LinearPattern
   deriving (Show, Eq, Enum, Bounded)
 
 types :: Map String Type
@@ -652,6 +658,32 @@ lazyUnboxedField :: Position -> a
 lazyUnboxedField position =
   errorAt LazyUnboxed position $
     fromString "a field of an unboxed type, such as Int# or Double#, holds a value, so it cannot be lazy: write ! before its type"
+
+-- | A linear name that is not used.
+linearUnused :: Position -> Builder -> a
+linearUnused position name =
+  errorAt NonLinear position $
+    name <> fromString " is linear, so it has to be used exactly once, but it is never used"
+
+-- | A linear name that is used more than once, or where it may be.
+linearUsedMore :: Position -> Builder -> a
+linearUsedMore position name =
+  errorAt NonLinear position $
+    name
+      <> fromString
+        " is linear, so it has to be used exactly once, but it is used more than once, or where it may be: in a lambda, a local definition, a guard, a do block or a comprehension, or given to a function or operator that is not known to be linear in it (only a signature in the same module says so)"
+
+-- | A linear name that one branch uses and another does not.
+linearBranches :: Position -> Builder -> a
+linearBranches position name =
+  errorAt NonLinear position $
+    name <> fromString " is linear, so each branch has to use it exactly once, but some branches here use it and others do not"
+
+-- | A pattern of something linear that does not keep all of it.
+linearPattern :: Position -> a
+linearPattern position =
+  errorAt LinearPattern position $
+    fromString "what is linear has to be used whole: its pattern may take it apart with constructors and name what it holds, but not leave any of it with _, be lazy with ~, or name it twice with @"
 
 nestedStrictness :: Position -> a
 nestedStrictness position =

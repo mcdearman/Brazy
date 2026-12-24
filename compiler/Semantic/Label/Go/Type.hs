@@ -38,6 +38,7 @@ import Syntax.Variable
     Qualifiers (..),
   )
 import Prelude hiding (Bool (False, True))
+import qualified Prelude (Bool (False))
 
 label :: Label.Context scope -> Type unit Resolve scope -> Syntax.Type ()
 label context = \case
@@ -201,7 +202,8 @@ label context = \case
       { startPosition = (),
         parameter = label context parameter,
         operatorPosition = (),
-        result = label context result
+        result = label context result,
+        linear = Prelude.False
       }
   StrictFunction {parameter, result} ->
     Syntax.StrictFunction

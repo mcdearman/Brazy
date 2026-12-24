@@ -23,7 +23,9 @@ data Extensions = Extensions
     structDeclarations :: !Bool,
     -- | A @!@ written straight before what follows it is a bang, as in a
     -- bang pattern, @f !x = x@.
-    bangPatterns :: !Bool
+    bangPatterns :: !Bool,
+    -- | Linear arrows, @a %1 -> b@, which are checked.
+    linearTypes :: !Bool
   }
   deriving (Show)
 
@@ -41,7 +43,8 @@ haskell2010 =
       constrainedGeneralisation = True,
       magicHash = False,
       structDeclarations = False,
-      bangPatterns = False
+      bangPatterns = False,
+      linearTypes = False
     }
 
 hazy :: Extensions
@@ -58,5 +61,6 @@ hazy =
       constrainedGeneralisation = True,
       magicHash = False,
       structDeclarations = False,
-      bangPatterns = True
+      bangPatterns = True,
+      linearTypes = False
     }

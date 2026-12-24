@@ -161,6 +161,9 @@ data Lexeme
   | -- | The @struct@ that starts the declaration of a struct, where the
     -- @StructDeclarations@ extension is on.
     Struct
+  | -- | The @%1 ->@ of a linear function, @a %1 -> b@, where the
+    -- @LinearTypes@ extension is on.
+    LinearArrow
   | ThickArrow
   | Unordered
   | Fields
@@ -211,6 +214,7 @@ data Extension
   | ConstrainedGeneralisation
   | MagicHash
   | StructDeclarations
+  | LinearTypes
   deriving (Show, Bounded, Enum)
 
 data Toggle
@@ -236,6 +240,7 @@ extend extension = \case
     MagicHash -> extension {magicHash = True}
     StructDeclarations -> extension {structDeclarations = True}
     BangPatterns -> extension {bangPatterns = True}
+    LinearTypes -> extension {linearTypes = True}
     _ -> extension
   NoExtension position removal -> case removal of
     ImplicitPrelude -> extension {implicitPrelude = False}
@@ -250,6 +255,7 @@ extend extension = \case
     MagicHash -> extension {magicHash = False}
     StructDeclarations -> extension {structDeclarations = False}
     BangPatterns -> extension {bangPatterns = False}
+    LinearTypes -> extension {linearTypes = False}
     extension -> cannotTurnoff extension
     where
       cannotTurnoff = cannotTurnoffExtension position . formatExtension
@@ -343,6 +349,7 @@ instance Format Lexeme where
     OpenRegionArrow -> pack "-["
     CloseRegionArrow -> pack "]>"
     Struct -> pack "struct"
+    LinearArrow -> pack "%1 ->"
     ThickArrow -> pack "=>"
     value -> toStrict $ Builder.toLazyText $ format value
 
@@ -1223,9 +1230,27 @@ lexer baseline = do
   let arrows = if regions extended then regionArrows else id
       strict = if bangPatterns extended then bangs else id
       structs = if structDeclarations extended then structKeywords else id
-      marked = mark (strict (structs (arrows premark)))
+      linear = if linearTypes extended then linearArrows else id
+      marked = mark (strict (structs (linear (arrows premark))))
       rendered = layout [] marked
   pure (rendered, extended)
+
+-- |
+-- Where the @LinearTypes@ extension is on, a @%@ written straight before a
+-- @1@, with an arrow after them, is the arrow of a linear function, as in
+-- GHC: @a %1 -> b@. Anything else is the operators and numbers it is
+-- written as.
+linearArrows :: Premarked -> Premarked
+linearArrows = \case
+  Premark start lexeme end (Premark start' (Integer 1) _ (Premark _ RightArrow end' rest))
+    | lexeme == percent,
+      line end == line start',
+      column end == column start' ->
+        Premark start LinearArrow end' (linearArrows rest)
+  Premark start lexeme end rest -> Premark start lexeme end (linearArrows rest)
+  Predone position -> Predone position
+  where
+    percent = Local :-: VariableSymbol' (pack "%")
 
 -- |
 -- Where the @StructDeclarations@ extension is on, a @struct@ written before

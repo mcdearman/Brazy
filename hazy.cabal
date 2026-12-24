@@ -408,6 +408,7 @@ executable hazy
     Syntax.Extensions
     Syntax.FreeVariables
     Syntax.Lexer
+    Syntax.Linear
     Syntax.Literate
     Syntax.Parser
     Syntax.ParserCombinator

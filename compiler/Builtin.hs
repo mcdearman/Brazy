@@ -58,7 +58,8 @@ extensions =
       constrainedGeneralisation = True,
       magicHash = True,
       structDeclarations = False,
-      bangPatterns = True
+      bangPatterns = True,
+      linearTypes = False
     }
 
 abort :: a
