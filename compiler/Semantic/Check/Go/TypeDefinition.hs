@@ -19,7 +19,6 @@ import qualified Semantic.Check.Go.Constructor as Constructor
 import qualified Semantic.Check.Go.Entry as Entry
 import qualified Semantic.Check.Go.Type as Type
 import qualified Semantic.Check.Temporary.Method as Method
-import qualified Semantic.Check.Temporary.Scheme as Scheme
 import Semantic.Check.Temporary.StrictnessAnnotation (StrictnessAnnotation (..))
 import qualified Semantic.Check.Temporary.StrictnessAnnotation as StrictnessAnnotation
 import qualified Semantic.Check.Temporary.TypePattern as Temporary
@@ -58,7 +57,7 @@ check context kind = \case
         parameters <- traverse fresh parameters
         let kind' = foldr ((-#>) . TypePattern.typex) Core.typex parameters
         Unify.unify context position kind' kind
-        inner <- pure $ Scheme.augment parameters context
+        inner <- pure $ TypePattern.augment parameters context
         constructors <- traverse (Constructor.check inner) constructors
         pure $ do
           parameters <- traverse (TypePattern.solve context) parameters
@@ -73,7 +72,7 @@ check context kind = \case
       parameter <- fresh parameter
       let kind' = TypePattern.typex parameter -#> Core.constraint
       Unify.unify context position kind' kind
-      inner <- pure $ Scheme.augment (Strict.Vector.singleton parameter) context
+      inner <- pure $ TypePattern.augment (Strict.Vector.singleton parameter) context
       constraints <- traverse (Constraint.check inner) constraints
       methods <- traverse (Method.check inner) methods
       pure $ do
@@ -124,7 +123,7 @@ own context Semantic.GADTConstructor {position, name, syntax, typex} = do
     level <- Unify.fresh Core.universe
     typex <- Unify.fresh (Core.typeWith level)
     pure Temporary.TypePattern {name, typex, position}
-  let inner = Scheme.augment variables context
+  let inner = TypePattern.augment variables context
       (held, made) = taken signature
   -- What it requires is of two kinds. That something holds of a type is
   -- required with evidence, which a value it makes holds. That two types

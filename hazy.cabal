@@ -195,7 +195,6 @@ executable hazy
     Semantic.Check.Go.InstanceDefinition2
     Semantic.Check.Go.MethodAbstract
     Semantic.Check.Go.Module
-    Semantic.Check.Go.Scheme
     Semantic.Check.Go.Synonym
     Semantic.Check.Go.Type
     Semantic.Check.Go.TypeDeclaration

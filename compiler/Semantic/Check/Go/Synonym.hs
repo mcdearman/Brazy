@@ -12,8 +12,7 @@ import qualified Data.Strict.Maybe as Strict
 import Error (Position)
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.Type as Type
-import qualified Semantic.Check.Temporary.Scheme as Unsolved (augment)
-import qualified Semantic.Check.Temporary.TypePattern as Unsolved (TypePattern (..), solve)
+import qualified Semantic.Check.Temporary.TypePattern as Unsolved (TypePattern (..), augment, solve)
 import Semantic.Stage (Check, Resolve)
 import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import Semantic.Tree.Synonym (Synonym (..), SynonymBody (..))

@@ -46,7 +46,7 @@ import qualified Semantic.Check.Go.Body as Body
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.Simple.Data as Simple.Data
 import Semantic.Check.Scheme (instanciate)
-import qualified Semantic.Check.Scheme as Rigid (augment)
+import qualified Semantic.Check.Scheme as Rigid (augmentAnonymous)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Check.Temporary.Pattern as Pattern
 import qualified Semantic.Check.Temporary.UpdateInfo as UpdateInfo
@@ -101,7 +101,7 @@ generalize ::
 generalize context position ForallOver {parameters, constraints, result} expression = do
   parameters <- Unify.runSolve $ traverse (Unify.solve context position) parameters
   constraints <- Unify.runSolve $ Unify.solve context position constraints
-  inner <- Rigid.augment position parameters constraints Mask.Runtime context
+  inner <- Rigid.augmentAnonymous position parameters constraints Mask.Runtime context
   -- What is not worked out yet is worked out outside, and is seen from
   -- inside as it is.
   let inside = Type.Substitute.Category {mapType = shift, category = Substitute.Lift Shift.Id}
