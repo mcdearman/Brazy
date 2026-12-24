@@ -2288,13 +2288,25 @@ which he is less sure of. He would like a C-like `struct`.
   would let the compiler guarantee reuse and drop the count checks.
 - **Boolean unification.** Aith's mechanism for checking linearity and
   regions while keeping principal types. A prerequisite for the item above
-  and for regions.
+  and for regions. Done for regions (B1, B2, Dec 24): `Semantic.Unify.Boolean`
+  is a port of Freddy's `Boolean_Unification` (commit 23366bf), stricter and
+  writing each answer into its unknown's box in `ST`, and
+  `Semantic.Unify.Region` uses it where a region is written with an
+  operator. Not done: linearity, and showing a worked out region more
+  simply than as a sum of products where or and and do not do.
 - **Representation through kinds.** Extending `Levity` so a type's kind
   decides its runtime representation, which lets unboxed values be typed
   without monomorphization.
 - **First-class inline functions (staging).** An inline level in the kind
   system, erased before runtime.
-- **Effectful regions.**
+- **Effectful regions.** Begun (A1 to A3, Dec 24, README "Regions"): the
+  state of `ST` is a region, `r \/ s` and `r /\ s` are builtin, and
+  `Control.Monad.ST.Region` has `region`, `Pointer` and `new`, `read`,
+  `write` and `modify`; `a -[s]> b` is `a -> ST s b` under the `Regions`
+  pragma. Not done: a region is not yet memory of its own that is given
+  back whole where `region` ends, so a pointer is reference counted as an
+  `STRef` is; arrays in a region; and Aith's direct ST arrows, which run
+  their effects when applied rather than giving an action.
 - **First-class polymorphism** beyond polymorphic components.
 
 ## Open questions
