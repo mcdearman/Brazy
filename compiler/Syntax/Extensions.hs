@@ -10,7 +10,9 @@ data Extensions = Extensions
     constructorFields :: !Bool,
     permissiveUpdates :: !Bool,
     postfixOperators :: !Bool,
-    hygienicHiding :: !Bool
+    hygienicHiding :: !Bool,
+    -- | ST arrows, @a -[s]> b@.
+    regions :: !Bool
   }
   deriving (Show)
 
@@ -23,7 +25,8 @@ haskell2010 =
       constructorFields = False,
       permissiveUpdates = False,
       postfixOperators = False,
-      hygienicHiding = False
+      hygienicHiding = False,
+      regions = False
     }
 
 hazy :: Extensions
@@ -35,5 +38,6 @@ hazy =
       constructorFields = True,
       permissiveUpdates = True,
       postfixOperators = True,
-      hygienicHiding = True
+      hygienicHiding = True,
+      regions = False
     }

@@ -41,6 +41,7 @@ import Semantic.Scope (Environment (..), Local, Singleton (..))
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import {-# SOURCE #-} Semantic.Unify.Error (Error (..), abort)
+import {-# SOURCE #-} Semantic.Unify.Region (regional, unifyRegion)
 import Semantic.Unify.Evidence (Evidence)
 import qualified Semantic.Unify.Evidence as Evidence (unify, unshift)
 import {-# SOURCE #-} Semantic.Unify.Type1 (constrainWith)
@@ -118,6 +119,14 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
           Type s scope ->
           ST s ()
         unify term term' = do
+          -- Regions made with the operators of regions are made the same
+          -- by Boolean unification.
+          region <- regional term
+          region' <- regional term'
+          if region || region'
+            then unifyRegion context position term term'
+            else types term term'
+        types term term' = do
           left <- hidden term
           right <- hidden term'
           case (left, right) of

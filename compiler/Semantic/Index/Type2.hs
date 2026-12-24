@@ -70,6 +70,22 @@ data Index scope
   | Lazy
   | Strict
   | Every
+  | -- | @r \\/ s@: what regions @r@ and @s@ have between them. A region is
+    -- a set of places that state is kept in, and the state @s@ of an
+    -- @ST s@ action is the region it may touch. A region is a type, as the
+    -- state is in GHC, and regions made with these operators are worked out
+    -- by Boolean unification (see "Semantic.Unify.Region").
+    RegionJoin
+  | -- | @r /\\ s@: what @r@ and @s@ have in common.
+    RegionMeet
+  | -- | What one of two regions has and the other does not. The unifier
+    -- writes regions it works out with this, 'RegionMeet' and the two
+    -- regions below, as a sum of products.
+    RegionXor
+  | -- | The region with nothing in it, of an action that touches no state.
+    RegionNone
+  | -- | The region with everything in it.
+    RegionAll
   deriving (Show, Eq, Ord)
 
 data Split scope
@@ -135,6 +151,11 @@ split = \case
   Lazy -> Builtin Lazy
   Strict -> Builtin Strict
   Every -> Builtin Every
+  RegionJoin -> Builtin RegionJoin
+  RegionMeet -> Builtin RegionMeet
+  RegionXor -> Builtin RegionXor
+  RegionNone -> Builtin RegionNone
+  RegionAll -> Builtin RegionAll
 
 unlocal :: Index (Local ':+ scope) -> Index scope
 unlocal index = case split index of

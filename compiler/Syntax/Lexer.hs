@@ -153,6 +153,11 @@ data Lexeme
   | Tilde
   | -- | A @!@ written before what it is of, as in a bang pattern.
     Bang
+  | -- | The @-[@ that opens the region of an ST arrow, @a -[s]> b@, where
+    -- the @Regions@ extension is on.
+    OpenRegionArrow
+  | -- | The @]>@ that closes it.
+    CloseRegionArrow
   | ThickArrow
   | Unordered
   | Fields
@@ -199,6 +204,7 @@ data Extension
   | PermissiveUpdates
   | PostfixOperators
   | HygienicHiding
+  | Regions
   deriving (Show, Bounded, Enum)
 
 data Toggle
@@ -219,6 +225,7 @@ extend extension = \case
     PermissiveUpdates -> extension {permissiveUpdates = True}
     PostfixOperators -> extension {postfixOperators = True}
     HygienicHiding -> extension {hygienicHiding = True}
+    Regions -> extension {regions = True}
     _ -> extension
   NoExtension position removal -> case removal of
     ImplicitPrelude -> extension {implicitPrelude = False}
@@ -228,6 +235,7 @@ extend extension = \case
     PermissiveUpdates -> extension {permissiveUpdates = False}
     PostfixOperators -> extension {postfixOperators = False}
     HygienicHiding -> extension {hygienicHiding = False}
+    Regions -> extension {regions = False}
     extension -> cannotTurnoff extension
     where
       cannotTurnoff = cannotTurnoffExtension position . formatExtension
@@ -318,6 +326,8 @@ instance Format Lexeme where
     At -> pack "@"
     Tilde -> pack "~"
     Bang -> pack "!"
+    OpenRegionArrow -> pack "-["
+    CloseRegionArrow -> pack "]>"
     ThickArrow -> pack "=>"
     value -> toStrict $ Builder.toLazyText $ format value
 
@@ -1175,6 +1185,51 @@ lexer :: Extensions -> Parser Stream (Lexer, Extensions)
 lexer baseline = do
   extensions <- header
   premark <- premarked
-  let marked = mark (bangs premark)
+  let extended = foldl extend baseline extensions
+      arrows = if regions extended then regionArrows else id
+      marked = mark (bangs (arrows premark))
       rendered = layout [] marked
-  pure (rendered, foldl extend baseline extensions)
+  pure (rendered, extended)
+
+-- |
+-- The brackets of ST arrows, @a -[s]> b@, where the @Regions@ extension is
+-- on: a @-@ written straight before a @[@ opens one if the @]@ that closes
+-- that @[@ has a @>@ written straight after it, and that @]@ and @>@ close
+-- it. Anything else is the operators and brackets it is written as, so
+-- @x -[1] !! 0@ is still an expression.
+regionArrows :: Premarked -> Premarked
+regionArrows premarked = rebuild (go tokens)
+  where
+    (tokens, done) = flatten premarked
+    flatten = \case
+      Predone position -> ([], position)
+      Premark start lexeme end rest ->
+        let (rest', position) = flatten rest
+         in ((start, lexeme, end) : rest', position)
+    rebuild = foldr (\(start, lexeme, end) rest -> Premark start lexeme end rest) (Predone done)
+    go = \case
+      (start, lexeme, end) : (start', OpenBracket, end') : rest
+        | lexeme == minus,
+          same end start',
+          Just (inside, close, after) <- closing (0 :: Int) [] rest ->
+            (start, OpenRegionArrow, end') : go inside ++ close : go after
+      token : rest -> token : go rest
+      [] -> []
+    -- The @]@ that closes the bracket that is open, if a @>@ is written
+    -- straight after it: what comes before it, the two as one, and what
+    -- comes after them.
+    closing depth before = \case
+      (start, CloseBracket, end) : (start', greater, end') : rest
+        | depth == 0,
+          greater == greaterThan,
+          same end start' ->
+            Just (reverse before, (start, CloseRegionArrow, end'), rest)
+      token@(_, CloseBracket, _) : rest
+        | depth == 0 -> Nothing
+        | otherwise -> closing (depth - 1) (token : before) rest
+      token@(_, OpenBracket, _) : rest -> closing (depth + 1) (token : before) rest
+      token : rest -> closing depth (token : before) rest
+      [] -> Nothing
+    minus = Local :-: VariableSymbol' (pack "-")
+    greaterThan = Local :-: VariableSymbol' (pack ">")
+    same one other = line one == line other && column one == column other

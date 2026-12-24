@@ -377,6 +377,7 @@ executable hazy
     Semantic.Tree.TypeGroup
     Semantic.Tree.TypePattern
     Semantic.Unify
+    Semantic.Unify.Boolean
     Semantic.Unify.Builtin
     Semantic.Unify.Constraint
     Semantic.Unify.Constraints
@@ -385,6 +386,7 @@ executable hazy
     Semantic.Unify.Forall
     Semantic.Unify.Generalizable
     Semantic.Unify.Instanciation
+    Semantic.Unify.Region
     Semantic.Unify.Solve
     Semantic.Unify.Type
     Semantic.Unify.Type1

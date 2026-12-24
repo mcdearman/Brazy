@@ -28,7 +28,7 @@ import qualified Syntax.Tree.Constraints as Syntax.Constraints (Constraints (..)
 import qualified Syntax.Tree.Scheme as Syntax (Scheme)
 import qualified Syntax.Tree.Scheme as Syntax.Scheme (Scheme (..))
 import qualified Syntax.Tree.TypePattern as Syntax.TypePattern (TypePattern (..))
-import Syntax.Lexer (constructorIdentifier)
+import Syntax.Lexer (constructorIdentifier, operatorType)
 import Syntax.Tree.Marked (Marked (..))
 import qualified Syntax.Tree.Type as Syntax (Type (..))
 import Syntax.Variable
@@ -164,11 +164,21 @@ label context = \case
     Type2.Lazy -> builtin "Lazy"
     Type2.Strict -> builtin "Strict"
     Type2.Every -> builtin "Every"
+    Type2.RegionJoin -> operator "\\/"
+    Type2.RegionMeet -> operator "/\\"
+    Type2.RegionXor -> builtin "Xor"
+    Type2.RegionNone -> builtin "None"
+    Type2.RegionAll -> builtin "All"
     where
       builtin name =
         Syntax.Constructor
           { startPosition = (),
             constructor = () :@ hazy :=. constructorIdentifier (pack name)
+          }
+      operator name =
+        Syntax.Constructor
+          { startPosition = (),
+            constructor = () :@ hazy :=. operatorType (pack name)
           }
   List {element} ->
     Syntax.List
