@@ -87,6 +87,7 @@ check
       let get index = assumeData <$> TypeBinding.content (typeEnvironment Type.! index)
       Builtin.index pure get typeIndex
     instancex <- Simple.Data.instanciateMark context selectorPosition datax
+    Simple.Data.agree context selectorPosition datax instancex selectorIndex
     let selectorInfo = DataInstance.selectorInfo instancex selectorIndex
     (selected, applied) <- EntryInstance.takenWith context selectorPosition (DataInstance.selectorEntry instancex selectorIndex)
     let typex' = DataInstance.selected instancex typeIndex selectorIndex -#> selected

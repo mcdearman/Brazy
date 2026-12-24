@@ -426,7 +426,9 @@ check
     let typex' = DataInstance.baseType instancex updateType
         updateInfo = DataInstance.updateInfo instancex
         checkSelect Semantic.Field {index, field} = do
-          -- What is put in has the type that the value holds there.
+          -- What is put in has the type that the value holds there, in
+          -- every constructor that holds it.
+          Simple.Data.agree context updatePosition datax instancex index
           Unify.unify context updatePosition typex (DataInstance.selected instancex updateType index)
           field <- fill context (DataInstance.selectorEntry instancex index) field
           pure $ do

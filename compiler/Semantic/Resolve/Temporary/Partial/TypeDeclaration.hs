@@ -11,10 +11,7 @@ import Data.Foldable (toList)
 import Data.List (find)
 import qualified Data.Strict.Maybe as Strict
 import qualified Data.Vector.Strict as Strict.Vector
-import Error
-  ( duplicateConstructorEntries,
-    mismatchSelectorTypes,
-  )
+import Error (duplicateConstructorEntries)
 import Order (orderList', orderNonEmpty', orderWith')
 import Semantic.Resolve.Context (Context (..), augmentLocalTypes)
 import qualified Semantic.Resolve.Go.Constraint as Constraint
@@ -158,13 +155,18 @@ resolve context entry = case entry of
                               stricts = fmap (strictness . snd) <$> fields
                               typex = Entry.anonymize $ field
                               types = fmap (Entry.anonymize . snd) <$> fields
-                              sane
-                                | all (== typex) [typex | Strict.Just typex <- toList types] = ()
-                                | otherwise = mismatchSelectorTypes position
+                              -- Constructors may hold a field of one name at
+                              -- different types. It is built and matched by
+                              -- that name as each constructor holds it, and
+                              -- it is taken out or updated by the name alone
+                              -- only where its types can be made the same,
+                              -- which is found where that is done.
+                              alike = all (== typex) [typex | Strict.Just typex <- toList types]
                               uniform
                                 | Boxed <- brand =
                                     all (== Strict.Just index) indexes
                                       && all (== Strict.Just strict) stricts
+                                      && alike
                                 | otherwise = False
                           let item =
                                 Complete.Selector
@@ -177,11 +179,11 @@ resolve context entry = case entry of
                                           first,
                                           index,
                                           uniform =
-                                            if seq sane uniform
+                                            if uniform
                                               then
                                                 Selector.Uniform {}
                                               else
-                                                Selector.Disjoint {indexes}
+                                                Selector.Disjoint {indexes, alike}
                                         }
                                   }
                           pure (name, item)
@@ -201,7 +203,8 @@ resolve context entry = case entry of
                     -- A name that constructors hold something under selects
                     -- it from each of them. Nothing is checked here of the
                     -- types of what is selected: each constructor says its
-                    -- own, in variables of its own.
+                    -- own, in variables of its own, and the field is taken
+                    -- as the first constructor that has it holds it.
                     selectors = orderWith' const $ foldMap entries (zip [0 ..] $ toList gadtConstructors)
                       where
                         entries (first, constructor) = do
@@ -230,7 +233,7 @@ resolve context entry = case entry of
                                           uniform =
                                             if uniform
                                               then Selector.Uniform {}
-                                              else Selector.Disjoint {indexes = fmap fst <$> places}
+                                              else Selector.Disjoint {indexes = fmap fst <$> places, alike = True}
                                         }
                                   }
                           pure (name, item)
