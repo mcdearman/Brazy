@@ -13,6 +13,7 @@ import qualified Semantic.FreeVariables as FreeVariables
 import Semantic.Scope (Environment ((:+)), Local)
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
+import Semantic.Stage (IsResolve)
 import Semantic.Tree.Constraints (Constraints)
 import qualified Semantic.Tree.Constraints as Constraints
 import Semantic.Tree.Type (Type)
@@ -27,7 +28,13 @@ data Scheme position stage scope = Scheme
     constraints :: !(Constraints position stage scope),
     result :: !(Type position stage (Local ':+ scope))
   }
-  deriving (Show, Eq)
+  deriving (Show)
+
+-- The context is written out because the @hs-boot@ file declares this instance
+-- too, and GHC only takes the two as the same when their contexts are in the
+-- same order. The order that a @deriving@ clause infers depends on the version
+-- of GHC: 9.14.1 puts these the other way round.
+deriving instance (Eq position, IsResolve stage) => Eq (Scheme position stage scope)
 
 instance Shift0.Functor (Scheme position stage) where
   map = Shift.mapDefault

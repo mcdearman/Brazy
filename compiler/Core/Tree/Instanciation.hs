@@ -70,7 +70,12 @@ data StrategyF logicalEvidence logicalType scope
   | Mono
       { levity :: !(TypeF logicalType scope)
       }
-  deriving (Show)
+
+-- The context is written out to be in the order of the one in the @hs-boot@
+-- file, as in "Semantic.Tree.Scheme".
+deriving instance
+  (Show logicalEvidence, Show logicalType) =>
+  Show (StrategyF logicalEvidence logicalType scope)
 
 instance
   (Show logicalEvidence, Show logicalType) =>

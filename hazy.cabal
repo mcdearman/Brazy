@@ -488,6 +488,7 @@ executable hazy
     PolymorphicComponents
     PostfixOperators
     ScopedTypeVariables
+    StandaloneDeriving
     StandaloneKindSignatures
     TypeOperators
 
