@@ -27,11 +27,9 @@ stop() {
 
 version() { sed -n 's/^version: *//p' | head -n 1 | tr -d '\r'; }
 
-released() { gh release view "$1" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; }
-
-# The Mac has shasum everywhere, and sha256sum only since lately.
-checksum() {
-    if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+# A release that was left half made is a draft, and is not out.
+released() {
+    [ "$(gh release view "$1" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null)" = false ]
 }
 
 plan() {
@@ -42,8 +40,8 @@ plan() {
     case "$event" in
         push)
             old=$(git show "$before:hazy.cabal" | version) || stop "The commit before this push, $before, cannot be read."
-            if [ "$old" = "$new" ]; then
-                echo "The version is still $new: nothing to release." >&2
+            if [ "$old" = "$new" ] || [ "$(printf '%s\n' "$old" "$new" | sort -V | tail -n 1)" != "$new" ]; then
+                echo "The version was $old and is $new, which is not raised: nothing to release." >&2
                 build=false
             elif released "$tag"; then
                 echo "$tag is out already: nothing to release." >&2
@@ -84,7 +82,7 @@ publish() {
     if released "$tag"; then
         echo "$tag is out already."
     else
-        (cd "$dir" && checksum *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+        (cd "$dir" && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS)
         notes=$(mktemp)
         cat > "$notes" << END
 Unpack the archive for your system and put its \`bin\` on your path. Compiling a program to native code also wants \`clang\`.
@@ -104,8 +102,14 @@ attach() {
     name=$(basename "$archive")
     work=$(mktemp -d)
     gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$work/before" || stop "There is no release $tag to add to."
-    gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$work"
-    { grep -vF "$name" "$work/SHA256SUMS" || true; (cd "$(dirname "$archive")" && checksum "$name"); } > "$work/new"
+    # Replacing the checksums below takes the old ones away first, so an
+    # attempt that stopped there left none. They are then made again.
+    gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$work" || {
+        mkdir "$work/archives"
+        gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.tar.gz' --dir "$work/archives"
+        (cd "$work/archives" && sha256sum *.tar.gz) > "$work/SHA256SUMS"
+    }
+    { grep -vF "$name" "$work/SHA256SUMS" || true; (cd "$(dirname "$archive")" && sha256sum "$name"); } > "$work/new"
     mv "$work/new" "$work/SHA256SUMS"
     # The archive goes first, so that what the checksums list is there.
     gh release upload "$tag" "$archive" --repo "$GITHUB_REPOSITORY" --clobber

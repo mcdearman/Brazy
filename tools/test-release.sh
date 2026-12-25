@@ -35,7 +35,7 @@ if [ "$command" = api ]; then
     exit 0
 fi
 action="$1"; shift
-words=() notes="" target="" pattern="" dir="" field=""
+words=() notes="" target="" pattern="" dir="" field="" json=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --repo | --title) shift ;;
@@ -44,7 +44,8 @@ while [ "$#" -gt 0 ]; do
         --pattern) pattern="$2"; shift ;;
         --dir) dir="$2"; shift ;;
         --field | -f) field="$2"; shift ;;
-        --json | --jq) shift ;;
+        --json) json="$2"; shift ;;
+        --jq) shift ;;
         --clobber | --generate-notes) ;;
         -*) echo "unknown: $1" >&2; exit 2 ;;
         *) words+=("$1") ;;
@@ -55,16 +56,24 @@ release="$GH_STATE/releases/${words[0]}"
 case "$command $action" in
     "workflow run") echo "run ${words[0]} $field" >> "$GH_STATE/log" ;;
     "release create")
-        [ ! -d "$release" ] || exit 1
+        [ ! -d "$release" ] || [ -e "$release/draft" ] || exit 1
+        rm -rf "$release"
         mkdir -p "$release/assets"
         cp "${words[@]:1}" "$release/assets"
         cp "$notes" "$release/notes"
         echo "$target" > "$release/target"
         ;;
-    "release view") [ -d "$release" ] || exit 1; cat "$release/notes" ;;
+    "release view")
+        [ -d "$release" ] || exit 1
+        case "$json" in
+            isDraft) if [ -e "$release/draft" ]; then echo true; else echo false; fi ;;
+            body) cat "$release/notes" ;;
+            *) echo "unknown: --json $json" >&2; exit 2 ;;
+        esac
+        ;;
     "release edit") [ -d "$release" ] || exit 1; cp "$notes" "$release/notes" ;;
     "release upload") [ -d "$release" ] || exit 1; cp "${words[@]:1}" "$release/assets" ;;
-    "release download") [ -d "$release" ] || exit 1; cp "$release/assets/$pattern" "$dir" ;;
+    "release download") [ -d "$release" ] || exit 1; cp "$release/assets/"$pattern "$dir" ;;
     *) echo "unknown: $command $action" >&2; exit 2 ;;
 esac
 GH
@@ -110,6 +119,14 @@ same plan "tag=v0.2.0.0 build=true publish=true " "$(planned push refs/heads/mas
 start "A push that leaves the version alone releases nothing"
 repository 0.1.0.0
 same plan "tag=v0.1.0.0 build=false publish=false " "$(planned push refs/heads/master "$(git rev-parse HEAD~1)")"
+
+start "A push that lowers the version releases nothing"
+repository 0.0.9.0
+same plan "tag=v0.0.9.0 build=false publish=false " "$(planned push refs/heads/master "$(git rev-parse HEAD~1)")"
+
+start "Versions are compared as numbers"
+repository 0.10.0.0
+same plan "tag=v0.10.0.0 build=true publish=true " "$(planned push refs/heads/master "$(git rev-parse HEAD~1)")"
 
 start "A push of a version that is out already releases nothing"
 repository 0.2.0.0
@@ -179,6 +196,13 @@ echo changed > "$R/notes"
 same notes changed "$(cat "$R/notes")"
 same asked 2 "$(grep -c "run mac.yml" "$GH_STATE/log")"
 
+start "A release left half made is made again"
+archives linux-x86_64
+mkdir -p "$R/assets" && touch "$R/draft" "$R/notes"
+"$TOOLS/release.sh" publish v0.2.0.0 abc123 out > /dev/null || fail "it stopped"
+[ ! -e "$R/draft" ] || fail "it is a draft still"
+[ -f "$R/assets/SHA256SUMS" ] || fail "it has no checksums"
+
 start "The Mac build joins the same release, its checksums and its notes"
 archives linux-x86_64 windows-x86_64
 "$TOOLS/release.sh" publish v0.2.0.0 abc123 out > /dev/null
@@ -202,6 +226,15 @@ echo again >> out/brazy-v0.2.0.0-macos-arm64.tar.gz
 same checksums 2 "$(wc -l < "$R/assets/SHA256SUMS" | tr -d ' ')"
 (cd "$R/assets" && sha256sum --quiet -c SHA256SUMS) || fail "the checksums are wrong"
 same notes 1 "$(grep -c "macos-arm64" "$R/notes")"
+
+start "Checksums lost halfway through adding the Mac build are made again"
+archives linux-x86_64 windows-x86_64
+"$TOOLS/release.sh" publish v0.2.0.0 abc123 out > /dev/null
+rm "$R/assets/SHA256SUMS"
+rm -r out && archives macos-arm64
+"$TOOLS/release.sh" attach v0.2.0.0 out/*.tar.gz > /dev/null 2>&1 || fail "it stopped"
+same checksums 3 "$(cat "$R/assets/SHA256SUMS" 2> /dev/null | wc -l | tr -d ' ')"
+(cd "$R/assets" && sha256sum --quiet -c SHA256SUMS) || fail "the checksums are wrong"
 
 start "A Mac build for a release that is not there stops"
 archives macos-arm64
@@ -292,6 +325,28 @@ runs mac.yml "$(run 1 workflow_dispatch master old completed failure 50 "Mac bui
 jobs 1 "$(job 11 "Mac" cancelled 0)"
 echo "$NONE" | answer "$API/check-runs/11/annotations"
 same started "run mac.yml tag=v0.1.0.0" "$(retried)"
+
+start "A test run GitHub will not run again is left, and is no failure"
+quiet
+runs ci.yml "$(run 1 push master aaa completed failure 50 x)"
+jobs 1 "$(job 11 Test cancelled 0)"
+echo "$NONE" | answer "$API/check-runs/11/annotations"
+same started "" "$(retried)"
+
+start "Of two jobs of one run, one is started again at a time"
+quiet
+runs ci.yml "$(run 1 push master aaa completed failure 1 x)"
+jobs 1 "$(job 11 Test cancelled 0)" "$(job 12 "Test (Linux)" cancelled 0)"
+for id in 11 12; do echo "$NONE" | answer "$API/check-runs/$id/annotations"; done
+same started "POST $API/actions/jobs/11/rerun" "$(retried)"
+
+start "When GitHub does not answer, it goes on to the others and then fails"
+quiet
+runs mac.yml "$(run 3 workflow_dispatch master old completed failure 1 "Mac build of v0.3.0.0")" "$(run 1 workflow_dispatch master oldest completed failure 9 "Mac build of v0.1.0.0")"
+jobs 1 "$(job 11 "Mac" cancelled 0)"
+echo "$NONE" | answer "$API/check-runs/11/annotations"
+if "$TOOLS/retry.sh" > out 2>&1; then fail "it passed"; fi
+same started "POST $API/actions/jobs/11/rerun" "$(cat "$GH_STATE/log")"
 
 start "When GitHub refuses, it goes on to the others and then fails"
 quiet

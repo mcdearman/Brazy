@@ -29,8 +29,10 @@ on:
 permissions:
   contents: read
 
+# Each push has a group of its own: of those that wait in one, GitHub keeps
+# only the last, and a release would be lost.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -52,6 +54,8 @@ jobs:
 
       - name: Plan
         id: plan
+        # Named, so that a plan that stops is not hidden by the pipe.
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}

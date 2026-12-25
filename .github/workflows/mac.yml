@@ -33,8 +33,6 @@ jobs:
     name: Package (macos-arm64)
     runs-on: macos-15
     timeout-minutes: 120
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,8 +43,29 @@ jobs:
           target: macos-arm64
           tag: ${{ inputs.tag || 'test' }}
 
-      - name: Add it to the release
-        if: inputs.tag
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: out/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  attach:
+    name: Add it to the release
+    needs: mac
+    if: inputs.tag
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Add it
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
