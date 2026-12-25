@@ -69,6 +69,19 @@ hazy test/run/hello/source --native .hello/hello
 .hello/hello
 ```
 
+# Releases
+
+Raising the version in `hazy.cabal` releases it once that is on master.
+Running the Release workflow by hand on master releases the version already
+there. The compiler is built, tested and packed for Linux and Windows, and the
+release goes out with those two.
+
+The Mac build does not hold a release up, because GitHub often has no arm64
+Mac free. A workflow of its own makes it from the release's tag and adds it to
+the same release. A Mac job that no machine took, there or in the tests of
+master and of pull requests, is started again every hour until one does. A
+Mac job that ran and failed is not: it stays failed.
+
 # Windows
 
 Everything here works on Windows 10 or later: the compiler, the interactive
