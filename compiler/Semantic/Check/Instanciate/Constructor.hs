@@ -67,7 +67,7 @@ info ConstructorInstance {position, entries, brand, asked} = case brand of
   Brand.Newtype -> Newtype
   -- After everything else, a value holds the evidence for what its
   -- constructor requires, unevaluated as anything else it holds may be.
-  -- A struct is laid out as data is, as far as checking goes.
+  -- A struct, boxed or not, is laid out as data is, as far as checking goes.
   _ -> ConstructorInfo {position, levities = fmap EntryInstance.kept entries <> evidence}
     where
       evidence = Strict.Vector.fromList [Constructor Type2.Lazy | _ <- asked]

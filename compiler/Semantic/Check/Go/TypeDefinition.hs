@@ -62,11 +62,12 @@ check context kind = \case
     } ->
       do
         parameters <- traverse fresh parameters
-        -- A value of a struct is its fields, side by side, and nothing
-        -- else, so how it is kept is how they are. That is said once they
-        -- are looked at. A value of any other type is boxed.
+        -- A value of an unboxed struct is its fields, side by side, and
+        -- nothing else, so how it is kept is how they are. That is said once
+        -- they are looked at. A value of any other type is boxed, a struct's
+        -- too: it is a block that holds its fields.
         representation <- case brand of
-          Brand.Struct -> Unify.fresh Core.representation
+          Brand.UnboxedStruct -> Unify.fresh Core.representation
           _ -> pure Core.boxed
         let kind' = foldr ((-#>) . TypePattern.typex) (Core.represented representation) parameters
         Unify.unify context position kind' kind
@@ -74,7 +75,7 @@ check context kind = \case
         checked <- traverse (Constructor.check inner) constructors
         let constructors = snd <$> checked
         case brand of
-          Brand.Struct ->
+          Brand.UnboxedStruct ->
             Unify.unify inner position (Type.Substitute.shift representation) $
               foldr beside (Core.constructor Type2.NoFields) (concatMap fst checked)
           _ -> pure ()

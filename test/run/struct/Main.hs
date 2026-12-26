@@ -1,8 +1,9 @@
 {-# LANGUAGE MagicHash, StructDeclarations #-}
 import GHC.Exts
 
--- A struct is a value made of its fields. It is always evaluated, so a
--- function is given one with a !, and a type variable is never one.
+-- A struct is one block that holds its fields, an Int# or a Double# as its
+-- bits. Its fields are always evaluated. It is boxed, so a function may be
+-- given one with a ! or without.
 struct Vec = Vec {vx :: Double#, vy :: Double#}
 
 struct Particle = Particle {mass :: Double#, steps :: Int#, place :: Double#}
@@ -43,7 +44,7 @@ walk :: Int -> !Particle -> Particle
 walk 0 particle = particle
 walk n particle = walk (n - 1) (step particle)
 
--- A list holds what is boxed: a Shape, and not a Vec.
+-- A list holds what is boxed: a Shape, and a Vec as well.
 total :: [Shape] -> Vec
 total [] = Vec 0.0## 0.0##
 total (Shape v _ : shapes) = v `plus` total shapes
@@ -67,7 +68,7 @@ main = do
   print (sum [size (Vec (int2Double# (unboxInt k)) 0.0##) | k <- [1 .. 10]])
   -- Built and updated as a record, and selected from by a selector given
   -- as a function.
-  let selected :: (!Vec -> Double#) -> [Double]
+  let selected :: (Vec -> Double#) -> [Double]
       selected field = [boxDouble (field Vec {vx = 1.0##, vy = 2.0##}), boxDouble (field Vec {vy = 4.0##, vx = 3.0##}), boxDouble (field unit)]
   print (selected vx)
   let w :: !Vec

@@ -160,6 +160,9 @@ data Lexeme
   | -- | The @struct@ that starts the declaration of a struct, where the
     -- @StructDeclarations@ extension is on.
     Struct
+  | -- | The @struct#@ that starts the declaration of an unboxed struct,
+    -- where the @StructDeclarations@ and @MagicHash@ extensions are on.
+    UnboxedStruct
   | -- | The @%1 ->@ of a linear function, @a %1 -> b@, or GHC's @⊸@ for
     -- it, where the @LinearTypes@ extension is on.
     LinearArrow
@@ -360,6 +363,7 @@ instance Format Lexeme where
     OpenRegionArrow -> pack "-["
     CloseRegionArrow -> pack "]>"
     Struct -> pack "struct"
+    UnboxedStruct -> pack "struct#"
     LinearArrow -> pack "%1 ->"
     Multiplying -> pack "%"
     Inline -> pack "inline"
@@ -1306,17 +1310,20 @@ linearArrows = \case
 -- |
 -- Where the @StructDeclarations@ extension is on, a @struct@ written before
 -- the name of a type, a constructor's name, is the keyword that starts the
--- declaration of a struct. Anything else written @struct@ is a name, as it
--- is everywhere where the extension is off, so @struct x = x@ still
--- defines a function.
+-- declaration of a struct, and a @struct#@ there, which is one name only
+-- where the @MagicHash@ extension is on, starts that of an unboxed struct.
+-- Anything else written @struct@ is a name, as it is everywhere where the
+-- extension is off, so @struct x = x@ still defines a function.
 structKeywords :: Premarked -> Premarked
 structKeywords = \case
   Premark start lexeme end rest@(Premark _ (Local :=. _) _ _)
     | lexeme == struct -> Premark start Struct end (structKeywords rest)
+    | lexeme == unboxed -> Premark start UnboxedStruct end (structKeywords rest)
   Premark start lexeme end rest -> Premark start lexeme end (structKeywords rest)
   Predone position -> Predone position
   where
     struct = Local :-. VariableIdentifier' (pack "struct")
+    unboxed = Local :-. VariableIdentifier' (pack "struct#")
 
 -- |
 -- The brackets of ST arrows, @a -[s]> b@, where the @Regions@ extension is

@@ -102,5 +102,5 @@ kind Data {parameters, definition = Definition {constructors, brand}} =
   foldr (-#>) (Type.represented (Representation.write representation)) parameters
   where
     representation = case (brand, toList constructors) of
-      (Struct, [Constructor {entries}]) -> Representation.Fields (Entry.representation <$> toList entries)
+      (UnboxedStruct, [Constructor {entries}]) -> Representation.Fields (Entry.representation <$> toList entries)
       _ -> Representation.Boxed

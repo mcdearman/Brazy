@@ -65,11 +65,12 @@ selectorFunction instancex Selector.Index {typeIndex, selectorIndex} =
   selecting instancex typeIndex selectorIndex (selectorType instancex selectorIndex)
 
 -- |
--- The type of a selector that gives something of a type. A struct is always
--- evaluated, so its selectors are given it that way.
+-- The type of a selector that gives something of a type. An unboxed struct
+-- is always evaluated, so its selectors are given it that way. A struct that
+-- is boxed is selected from as data is.
 selecting :: DataInstance s scope -> Type2.Index scope -> Int -> Unify.Type s scope -> Unify.Type s scope
 selecting instancex@DataInstance {constructors} typeIndex selectorIndex result = case brand of
-  Brand.Struct -> Forall.strictFunction Core.many (selected instancex typeIndex selectorIndex) result
+  Brand.UnboxedStruct -> Forall.strictFunction Core.many (selected instancex typeIndex selectorIndex) result
   _ -> selected instancex typeIndex selectorIndex -#> result
   where
     ConstructorInstance {brand} = Strict.Vector.head constructors
@@ -110,7 +111,7 @@ selectorInfo DataInstance {position, constructors, selectors} index = case brand
         { position,
           levity = EntryInstance.kept (entries Strict.Vector.! index),
           whole = case brand of
-            Brand.Struct -> Representation.Fields (EntryInstance.representation <$> toList entries)
+            Brand.UnboxedStruct -> Representation.Fields (EntryInstance.representation <$> toList entries)
             _ -> Representation.Boxed
         }
       where

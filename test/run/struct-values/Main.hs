@@ -1,24 +1,24 @@
 {-# LANGUAGE MagicHash, StructDeclarations #-}
--- A struct is its fields, side by side, wherever a value can be: given to a
--- function and given by one, held by a closure, by a thunk, by data and by
--- another struct. Some fields are boxed and some are not.
+-- An unboxed struct is its fields, side by side, wherever a value can be:
+-- given to a function and given by one, held by a closure, by a thunk, by
+-- data and by another struct. Some fields are boxed and some are not.
 import Data.Kind
 import GHC.Exts
 
-struct Vec = Vec {vx :: Double#, vy :: Double#}
+struct# Vec = Vec {vx :: Double#, vy :: Double#}
 
-struct Span = Span {from :: Int#, label :: String, to :: Int#}
+struct# Span = Span {from :: Int#, label :: String, to :: Int#}
 
 -- One inside another, twice, and beside what is boxed.
-struct Line = Line {start :: Vec, note :: String, end :: Vec, width :: Int#}
+struct# Line = Line {start :: Vec, note :: String, end :: Vec, width :: Int#}
 
 -- One with a variable, for what is boxed, one with a strict field, one with
 -- one field and one with none.
-struct Two a = Two a !Int
+struct# Two a = Two a !Int
 
-struct One = One Int#
+struct# One = One Int#
 
-struct None = None
+struct# None = None
 
 data Shape = Dot !Vec | Stroke String !Line Int | Empty
 

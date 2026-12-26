@@ -87,9 +87,9 @@ data Index scope
     RawInt
   | -- | A value is the 64 bits of a double, as a @Double#@ is.
     RawDouble
-  | -- | A value is that of a struct with no fields: nothing.
+  | -- | A value is that of an unboxed struct with no fields: nothing.
     NoFields
-  | -- | @Fields r s@: a value is that of a struct whose first field is kept
+  | -- | @Fields r s@: a value is that of an unboxed struct whose first field is kept
     -- as @r@ and the rest of whose fields as @s@, side by side.
     Fields
   | -- | @Kept r@: a levity, of something that is always evaluated because it

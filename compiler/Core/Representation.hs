@@ -25,7 +25,7 @@ data Representation
     RawInt
   | -- | The 64 bits of a double.
     RawDouble
-  | -- | The fields of a struct, side by side.
+  | -- | The fields of an unboxed struct, side by side.
     Fields [Representation]
   deriving (Show, Eq)
 

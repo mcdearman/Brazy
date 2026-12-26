@@ -19,7 +19,8 @@ data Extensions = Extensions
     -- | Names and numbers that end in @#@s, @Int#@ and @3#@, as GHC's
     -- @MagicHash@ has them.
     magicHash :: !Bool,
-    -- | A declaration that starts with @struct@ declares a struct.
+    -- | A declaration that starts with @struct@ declares a struct, and one
+    -- that starts with @struct#@ an unboxed struct.
     structDeclarations :: !Bool,
     -- | A @!@ written straight before what follows it is a bang, as in a
     -- bang pattern, @f !x = x@.
