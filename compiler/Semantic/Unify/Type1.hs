@@ -222,8 +222,8 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
     plainly context classx (Call function argument) arguments =
       constrainWith context classx function (argument : arguments)
     plainly context classx (Function argument result) arguments = do
-      typeCheck context position (Type Small) argument
-      typeCheck context position (Type Small) result
+      typeCheck context position Type.typex argument
+      typeCheck context position Type.typex result
       constrainWith context classx (Constructor Type2.Arrow `Call` argument `Call` result) arguments
     plainly context classx typex arguments = case typex of
       Constructor typex -> do

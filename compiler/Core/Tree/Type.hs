@@ -49,10 +49,15 @@ data TypeF logical scope
     Quantified !(ForallOver TypeF logical scope)
   | Type !(TypeF logical scope)
   | Constraint
-  | Small
+  | -- | The universe of the types whose values are kept the way the
+    -- representation says: @Type (Small r)@ is written @TYPE r@, and @Type@
+    -- is @TYPE Boxed@.
+    Small !(TypeF logical scope)
   | Large
   | Universe
   | Levity
+  | -- | The kind of representations: of @Boxed@, @RawInt@ and the rest.
+    Representation
 
 infixr 0 `Function`
 
@@ -87,10 +92,11 @@ instance (Show logical) => Show (TypeF logical scope) where
     Quantified scheme -> showParen (p > 10) $ showString "Quantified " . showsPrec 11 scheme
     Type universe -> showParen (p > 10) $ showString "Type " . showsPrec 11 universe
     Constraint -> showString "Constraint"
-    Small -> showString "Small"
+    Small representation -> showParen (p > 10) $ showString "Small " . showsPrec 11 representation
     Large -> showString "Large"
     Universe -> showString "Universe"
     Levity -> showString "Levity"
+    Representation -> showString "Representation"
 
 instance (Eq logical) => Eq (TypeF logical scope) where
   Logical logical1 == Logical logical2 = logical1 == logical2
@@ -105,10 +111,11 @@ instance (Eq logical) => Eq (TypeF logical scope) where
   Quantified scheme1 == Quantified scheme2 = Forall.equal scheme1 scheme2
   Type universe1 == Type universe2 = universe1 == universe2
   Constraint == Constraint = True
-  Small == Small = True
+  Small representation1 == Small representation2 = representation1 == representation2
   Large == Large = True
   Universe == Universe = True
   Levity == Levity = True
+  Representation == Representation = True
   _ == _ = False
 
 instance Shift0.Functor (TypeF logical) where
@@ -127,10 +134,11 @@ instance Shift.Functor (TypeF logical) where
     Quantified scheme -> Quantified (Shift.map category scheme)
     Type universe -> Type (Shift.map category universe)
     Constraint -> Constraint
-    Small -> Small
+    Small representation -> Small (Shift.map category representation)
     Large -> Large
     Universe -> Universe
     Levity -> Levity
+    Representation -> Representation
 
 instance (Show logical) => Scope.Show (TypeF logical) where
   showsPrec = showsPrec
@@ -156,10 +164,11 @@ instance Type.Substitute.Functor TypeF where
     Quantified scheme -> Quantified (Type.Substitute.map category scheme)
     Type universe -> Type (Type.Substitute.map category universe)
     Constraint -> Constraint
-    Small -> Small
+    Small representation -> Small (Type.Substitute.map category representation)
     Large -> Large
     Universe -> Universe
     Levity -> Levity
+    Representation -> Representation
 
 -- |
 -- The logical variables of a type, wherever they are in it, in what a
@@ -175,10 +184,11 @@ logicals = \case
   Quantified scheme -> Forall.logicals scheme
   Type universe -> logicals universe
   Constraint -> []
-  Small -> []
+  Small representation -> logicals representation
   Large -> []
   Universe -> []
   Levity -> []
+  Representation -> []
 
 infixl 9 #
 
@@ -215,7 +225,7 @@ char :: TypeF logical scope
 char = Constructor Type2.Char
 
 typex :: TypeF logical scope
-typex = Type Small
+typex = Type small
 
 kind :: TypeF logical scope
 kind = Type Large
@@ -224,13 +234,27 @@ typeWith :: TypeF logical scope -> TypeF logical scope
 typeWith = Type
 
 small :: TypeF logical scope
-small = Small
+small = Small boxed
+
+-- |
+-- The kind of the types whose values are kept as a representation says.
+represented :: TypeF logical scope -> TypeF logical scope
+represented = Type . Small
 
 large :: TypeF logical scope
 large = Large
 
 universe :: TypeF logical scope
 universe = Universe
+
+representation :: TypeF logical scope
+representation = Representation
+
+-- |
+-- How a value that a pointer is held to is kept: a value of any type an
+-- ordinary type variable may be.
+boxed :: TypeF logical scope
+boxed = Constructor Type2.Boxed
 
 constraint :: TypeF logical scope
 constraint = Constraint
@@ -279,6 +303,8 @@ simplifyWith typex [] = case typex of
         cons head tail =
           Constructor (Type2.Lifted Constructor.cons) `Call` head `Call` tail
      in foldr (cons . simplify) nil items
-  Solved.SmallType {} -> Type Small
+  Solved.SmallType {} -> Type small
+  Solved.Represented {representation} -> represented (simplify representation)
   Solved.Constraint {} -> Constraint
   Solved.Levity {} -> Levity
+  Solved.Representation {} -> Representation

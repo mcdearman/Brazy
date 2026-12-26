@@ -24,7 +24,9 @@ import qualified Semantic.Tree.TypePattern as TypePattern
 data Scheme position stage scope = Scheme
   { startPosition :: !position,
     implicit :: !Bool,
-    parameters :: !(Strict.Vector (TypePattern position stage scope)),
+    -- | The variables, in their own scope: the kind of one may name another,
+    -- as in @forall (r :: Representation) (a :: TYPE r)@.
+    parameters :: !(Strict.Vector (TypePattern position stage (Local ':+ scope))),
     constraints :: !(Constraints position stage scope),
     result :: !(Type position stage (Local ':+ scope))
   }
@@ -44,15 +46,16 @@ instance Shift.Functor (Scheme position stage) where
     Scheme
       { startPosition,
         implicit,
-        parameters = Shift.map category <$> parameters,
+        parameters = Shift.map (Shift.Over category) <$> parameters,
         constraints = Shift.map category constraints,
         result = Shift.map (Shift.Over category) result
       }
 
 instance FreeTypeVariables (Scheme position) where
-  freeTypeVariables target Scheme {constraints, result} =
+  freeTypeVariables target Scheme {parameters, constraints, result} =
     concat
-      [ freeTypeVariables target constraints,
+      [ foldMap (foldMap (freeTypeVariables (FreeVariables.Over target)) . TypePattern.kind) parameters,
+        freeTypeVariables target constraints,
         freeTypeVariables (FreeVariables.Over target) result
       ]
 

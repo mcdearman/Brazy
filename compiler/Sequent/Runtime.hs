@@ -47,6 +47,7 @@ import Sequent.Tree
     Strategy (..),
     intMaxBound,
     intMinBound,
+    raw,
     separator,
   )
 import Syntax.Lexer (FullQualifiers (..), Qualifiers (..), constructorIdentifier)
@@ -198,16 +199,9 @@ force name value body = Cut (variable name) (Force (MuTilde (byValue value) body
 -- A curried function that evaluates its arguments and gives them to a
 -- primitive.
 wrap :: Primitive -> Producer
-wrap primitive = given primitive []
-
--- |
--- A curried function that evaluates its arguments and gives them to a
--- primitive, after these literals: so @given (outside "float_binary")
--- [Int 64, Int 0]@ adds two @Double@s.
-given :: Primitive -> [Literal] -> Producer
-given primitive literals = go 0
+wrap primitive = go 0
   where
-    count = Primitive.arity primitive - length literals
+    count = Primitive.arity primitive
     argument, value, result :: Int -> String
     argument index = "x" ++ show index
     value index = "v" ++ show index
@@ -220,7 +214,7 @@ given primitive literals = go 0
     call =
       foldr
         (\index -> force (argument index) (value index))
-        (Primitive primitive (map Literal literals ++ (variable . value <$> indexes)) (covariable (result (count - 1))))
+        (Primitive primitive (variable . value <$> indexes) (covariable (result (count - 1))))
         indexes
     indexes = [0 .. count - 1]
 
@@ -363,53 +357,67 @@ definitions =
     ]
 
 -- |
--- The primitives of the unboxed types, @Int#@ and @Double#@. A value of one
--- is the value of an @Int@ or a @Double@, so boxing one is nothing and
--- unboxing is evaluating.
+-- The primitives of the unboxed types, @Int#@ and @Double#@. What each is
+-- given is a value already, kept as its bits, except for what 'unboxInt' and
+-- 'unboxDouble' take, which is evaluated.
 unboxed :: [(String, Producer)]
 unboxed =
-  [ ("boxInt", identity),
-    ("unboxInt", identity),
-    ("boxDouble", identity),
-    ("unboxDouble", identity),
-    ("+#", wrap IntAdd),
-    ("-#", wrap IntMinus),
-    ("*#", wrap IntMultiply),
-    ("quotInt#", wrap IntQuot),
-    ("remInt#", wrap IntRem),
-    ("negateInt#", wrap IntNegate),
-    ("==#", wrap IntEqual),
-    ("<=#", wrap IntLessThenEqual),
-    ("+##", floatBinary 0),
-    ("-##", floatBinary 1),
-    ("*##", floatBinary 2),
-    ("/##", floatBinary 3),
-    ("**##", floatBinary 4),
-    ("negateDouble#", floatUnary 0),
-    ("fabsDouble#", floatUnary 1),
-    ("expDouble#", floatUnary 3),
-    ("logDouble#", floatUnary 4),
-    ("sqrtDouble#", floatUnary 5),
-    ("sinDouble#", floatUnary 6),
-    ("cosDouble#", floatUnary 7),
-    ("tanDouble#", floatUnary 8),
-    ("asinDouble#", floatUnary 9),
-    ("acosDouble#", floatUnary 10),
-    ("atanDouble#", floatUnary 11),
-    ("sinhDouble#", floatUnary 12),
-    ("coshDouble#", floatUnary 13),
-    ("tanhDouble#", floatUnary 14),
-    ("asinhDouble#", floatUnary 15),
-    ("acoshDouble#", floatUnary 16),
-    ("atanhDouble#", floatUnary 17),
-    ("signumDouble#", floatUnary 2),
-    ("compareDouble#", wrap (outside "float_compare"))
-  ]
-  where
+  [ ("boxInt", bare BoxInt),
+    ("unboxInt", wrap UnboxInt),
+    ("boxDouble", bare BoxDouble),
+    ("unboxDouble", wrap UnboxDouble),
+    ("+#", bare RawAdd),
+    ("-#", bare RawMinus),
+    ("*#", bare RawMultiply),
+    ("quotInt#", bare RawQuot),
+    ("remInt#", bare RawRem),
+    ("negateInt#", bare RawNegate),
+    ("==#", bare RawEqual),
+    ("<=#", bare RawLessThenEqual),
     -- The operators and functions of floating point are known by number,
-    -- as "Hazy.Helper" has them, and a Double# has 64 bits.
-    floatBinary operation = given (outside "float_binary") [Int 64, Int operation]
-    floatUnary operation = given (outside "float_unary") [Int 64, Int operation]
+    -- as "Hazy.Helper" has them.
+    ("+##", bare (RawDoubleBinary 0)),
+    ("-##", bare (RawDoubleBinary 1)),
+    ("*##", bare (RawDoubleBinary 2)),
+    ("/##", bare (RawDoubleBinary 3)),
+    ("**##", bare (RawDoubleBinary 4)),
+    ("negateDouble#", bare (RawDoubleUnary 0)),
+    ("fabsDouble#", bare (RawDoubleUnary 1)),
+    ("signumDouble#", bare (RawDoubleUnary 2)),
+    ("expDouble#", bare (RawDoubleUnary 3)),
+    ("logDouble#", bare (RawDoubleUnary 4)),
+    ("sqrtDouble#", bare (RawDoubleUnary 5)),
+    ("sinDouble#", bare (RawDoubleUnary 6)),
+    ("cosDouble#", bare (RawDoubleUnary 7)),
+    ("tanDouble#", bare (RawDoubleUnary 8)),
+    ("asinDouble#", bare (RawDoubleUnary 9)),
+    ("acosDouble#", bare (RawDoubleUnary 10)),
+    ("atanDouble#", bare (RawDoubleUnary 11)),
+    ("sinhDouble#", bare (RawDoubleUnary 12)),
+    ("coshDouble#", bare (RawDoubleUnary 13)),
+    ("tanhDouble#", bare (RawDoubleUnary 14)),
+    ("asinhDouble#", bare (RawDoubleUnary 15)),
+    ("acoshDouble#", bare (RawDoubleUnary 16)),
+    ("atanhDouble#", bare (RawDoubleUnary 17)),
+    ("compareDouble#", bare RawDoubleCompare)
+  ]
+
+-- |
+-- A curried function that gives its arguments, which are kept as their
+-- bits, to a primitive.
+bare :: Primitive -> Producer
+bare primitive = go names
+  where
+    names = [raw (pack ("x" ++ show index)) | index <- [1 .. Primitive.arity primitive]]
+    result name = pack "k" <> name
+    go = \case
+      [] -> error "a primitive of nothing"
+      [name] ->
+        Function [Binder {name, strategy = ByValue}] (result name) $
+          Primitive primitive (map Variable names) (Covariable (result name))
+      name : rest ->
+        Function [Binder {name, strategy = ByValue}] (result name) $
+          Cut (go rest) (Covariable (result name))
 
 -- |
 -- An action is a function of no arguments. Running it gives its result,

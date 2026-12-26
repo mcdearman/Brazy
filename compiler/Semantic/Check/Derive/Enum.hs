@@ -14,6 +14,7 @@ import Core.Tree.Data (Data)
 import Core.Tree.Evidence (Evidence)
 import qualified Core.Tree.Evidence as Evidence
 import Core.Tree.Expression (Expression, lambdaVariable)
+import qualified Core.Representation as Representation (Representation (Boxed))
 import qualified Core.Tree.Expression as Expression
 import qualified Core.Tree.Instanciation as Instanciation
 import qualified Core.Tree.Statements as Statements
@@ -79,7 +80,7 @@ fromEnum' context typeIndex constructors = do
                   }
   declarations <- sequence $ zipWith toIntN [0 ..] (toList constructors)
   pure $
-    Expression.Lambda $
+    Expression.lambda $
       Expression.Join
         { statements =
             let branch left right = Statements.Branch {left, right}
@@ -117,7 +118,7 @@ toEnum' context position typeIndex datax constructors
                    in Statements.ifx check done
         declarations <- sequence $ zipWith fromInt [0 ..] (toList made)
         pure $
-          Expression.Lambda $
+          Expression.lambda $
             Expression.Join
               { statements =
                   let branch left right = Statements.Branch {left, right}
@@ -179,7 +180,8 @@ enumFrom context position evidence typeIndex datax = do
               Strict.Vector.empty
         body =
           Expression.Lambda
-            { body =
+            { representation = Representation.Boxed,
+              body =
                 Expression.Method
                   { method = Method.enumFromTo,
                     evidence = shift evidence,
@@ -234,9 +236,11 @@ enumFromThen context position evidence typeIndex datax = do
             (shift (shift fromEnum) `Expression.call` Expression.lambdaVariable)
         body =
           Expression.Lambda
-            { body =
+            { representation = Representation.Boxed,
+              body =
                 Expression.Lambda
-                  { body =
+                  { representation = Representation.Boxed,
+                    body =
                       Expression.Method
                         { method = Method.enumFromThenTo,
                           evidence = shift $ shift evidence,

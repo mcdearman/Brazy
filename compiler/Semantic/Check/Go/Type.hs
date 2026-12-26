@@ -12,6 +12,7 @@ import Core.Tree.Type ((-#>))
 import qualified Core.Tree.Type as Core
 import qualified Core.Type.Substitute as Type.Substitute
 import Data.Traversable (for)
+import qualified Data.Strict.Maybe as Strict (Maybe (..))
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector (toLazy)
 import Error
@@ -23,7 +24,7 @@ import Error
 import qualified Semantic.Check.Binding.Local as LocalBinding (Equality (Expanding), LocalBinding (..), shiftEquality)
 import Semantic.Check.Context (Context (..), shiftDefaulting)
 import qualified Semantic.Check.Context as Context
-import {-# SOURCE #-} qualified Semantic.Check.Temporary.Scheme as Scheme (check, solve)
+import {-# SOURCE #-} qualified Semantic.Check.Temporary.Scheme as Scheme (boxed, check, solve)
 import qualified Semantic.Check.Temporary.TypePattern as Unsolved (TypePattern (..))
 import qualified Semantic.Index.Table.Local as Local.Table
 import qualified Semantic.Index.Table.Term as Term.Table (Table (..))
@@ -82,7 +83,7 @@ checkCount context count kind = \case
         wobbly <- for parameters $ \Semantic.TypePattern.TypePattern {name, position} -> do
           level <- Unify.fresh Core.universe
           typex <- Unify.fresh (Core.typeWith level)
-          pure Unsolved.TypePattern {name, typex, position}
+          pure Unsolved.TypePattern {name, kind = Strict.Nothing, typex, position}
         target <- Unify.fresh (Core.typeWith universe)
         Unify.unify context constructorPosition kind (foldr ((-#>) . Unsolved.typex) target wobbly)
         let inner = inside constructor wobbly context
@@ -160,7 +161,7 @@ check context@Context {localEnvironment} kind = \case
     level' <- Unify.fresh Core.universe
     parameter <- check context (Core.typeWith level) parameter
     result <- check context (Core.typeWith level') result
-    Unify.unify context operatorPosition (Core.typeWith level') kind
+    Unify.arrow context startPosition level level' kind
     pure $ do
       parameter <- parameter
       result <- result
@@ -175,8 +176,8 @@ check context@Context {localEnvironment} kind = \case
     Unify.unify context startPosition kind Core.kind
     pure $ pure SmallType {startPosition}
   StrictFunction {startPosition, parameter, operatorPosition, result} -> do
-    parameter <- check context Core.typex parameter
-    result <- check context Core.typex result
+    parameter <- keptAnyhow context parameter
+    result <- keptAnyhow context result
     Unify.unify context operatorPosition Core.typex kind
     pure $ do
       parameter <- parameter
@@ -184,7 +185,8 @@ check context@Context {localEnvironment} kind = \case
       pure Solved.StrictFunction {startPosition, operatorPosition, parameter, result}
   SchemeFunction {startPosition, parameterScheme, operatorPosition, result} -> do
     parameterScheme <- Scheme.check context parameterScheme
-    result <- check context Core.typex result
+    Scheme.boxed context parameterScheme
+    result <- keptAnyhow context result
     Unify.unify context operatorPosition Core.typex kind
     pure $ do
       parameterScheme <- Scheme.solve context parameterScheme
@@ -214,6 +216,15 @@ check context@Context {localEnvironment} kind = \case
       Unify.unify context startPosition kind Core.kind
       pure $ pure SmallType {startPosition}
     _ -> universeMustBeSmall startPosition
+  Represented {startPosition, representation} -> do
+    Unify.unify context startPosition kind Core.kind
+    representation <- check context Core.representation representation
+    pure $ do
+      representation <- representation
+      pure Represented {startPosition, representation}
+  Representation {startPosition} -> do
+    Unify.unify context startPosition kind Core.kind
+    pure $ pure Representation {startPosition}
   Constraint {startPosition} -> do
     Unify.unify context startPosition kind Core.kind
     pure $ pure Constraint {startPosition}
@@ -223,3 +234,14 @@ check context@Context {localEnvironment} kind = \case
   Levity {startPosition} -> do
     Unify.unify context startPosition kind Core.kind
     pure $ pure Levity {startPosition}
+
+-- |
+-- Check a type of values that may be kept in any way: what a function is
+-- given evaluated, or what it gives.
+keptAnyhow ::
+  Context s scope ->
+  Type Position Resolve scope ->
+  ST s (Unify.Solve s (Type Position Check scope))
+keptAnyhow context typex = do
+  representation <- Unify.fresh Core.representation
+  check context (Core.represented representation) typex

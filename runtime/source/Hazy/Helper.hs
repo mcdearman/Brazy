@@ -1445,11 +1445,19 @@ instance Read HelperFloat where
 
 newtype HelperDouble = HelperDouble Double
 
+-- What a number in a pattern of an unboxed type is compared with. The compiler
+-- finds these two by name.
+equalInt# :: !Int# -> !Int# -> Bool
+equalInt# x y = x ==# y
+
+equalDouble# :: !Double# -> !Double# -> Bool
+equalDouble# x y = primEqualInt (compareDouble# x y) 1
+
 -- What the runtime has for a Double: see "Hazy". A Double is boxed, and
 -- what is worked out of one is worked out of the Double# it holds: its
 -- arithmetic takes out the Double#s, works them out and boxes the Double#
--- that gives (see "GHC.Exts"). Boxing costs nothing, and unboxing is
--- evaluating, so this is what was done with the Double itself.
+-- that gives (see "GHC.Exts"). A Double# is not in a block, so a number that
+-- is only on its way to the next piece of arithmetic is never put in one.
 -- Which of two comes first, as 'compareDouble#' says.
 compareUnboxed :: HelperDouble -> HelperDouble -> Int
 compareUnboxed (HelperDouble x) (HelperDouble y) = compareDouble# (unboxDouble x) (unboxDouble y)

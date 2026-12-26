@@ -87,7 +87,7 @@ resolve context entry = case entry of
       parameters,
       typeDefinition
     }
-      | parameters <- TypePattern.resolve <$> parameters ->
+      | parameters <- TypePattern.resolve context <$> parameters ->
           let item =
                 Synonym
                   { position = startPosition,
@@ -109,7 +109,7 @@ resolve context entry = case entry of
       parameters,
       dataDefinition
     }
-      | parameters <- TypePattern.resolve <$> parameters,
+      | parameters <- TypePattern.resolve context <$> parameters,
         -- A newtype's field is held as it is. One written to be held in a
         -- thunk, or with a levity of its own, makes the newtype a type of
         -- its own around what it holds: a data type of one constructor
@@ -176,11 +176,11 @@ resolve context entry = case entry of
                               -- which is found where that is done.
                               alike = all (== typex) [typex | Strict.Just typex <- toList types]
                               uniform
-                                | Boxed <- brand =
+                                | Newtype <- brand = False
+                                | otherwise =
                                     all (== Strict.Just index) indexes
                                       && all (== Strict.Just strict) stricts
                                       && alike
-                                | otherwise = False
                           let item =
                                 Complete.Selector
                                   { position,
@@ -231,8 +231,8 @@ resolve context entry = case entry of
                                   Nothing -> Strict.Nothing
                                   Just (index, GADTConstructor.Field {strict}) -> Strict.Just (index, strict)
                               uniform
-                                | Boxed <- brand = all (== Strict.Just (index, strict)) places
-                                | otherwise = False
+                                | Newtype <- brand = False
+                                | otherwise = all (== Strict.Just (index, strict)) places
                               item =
                                 Complete.Selector
                                   { position,
@@ -268,7 +268,7 @@ resolve context entry = case entry of
       superClasses,
       classDefinition
     }
-      | parameter <- TypePattern.resolve parameter ->
+      | parameter <- TypePattern.resolve context parameter ->
           let Syntax.ClassDeclarations {declarations} = classDefinition
               item =
                 Class

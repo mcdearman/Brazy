@@ -63,6 +63,8 @@ expression = \case
     builtin Type2.Num evidence && literal negative
   Semantic.Character {} -> True
   Semantic.String {} -> True
+  -- What a constructor holds evaluated is given to it that way.
+  Semantic.Evaluated {evaluated} -> expression evaluated
   Semantic.Tuple {} -> True
   Semantic.List {} -> True
   Semantic.Annotation {expression = Semantic.Known TypeLambda.TypeLambdaOver {result}} -> expression result

@@ -39,6 +39,7 @@ where
 import Control.Monad (when)
 import Control.Monad.ST (ST)
 import qualified Core.Substitute as Substitute
+import qualified Core.Representation as Representation (ofLevity)
 import Core.Tree.Constraints (Constraints, ConstraintsF (..))
 import Core.Tree.Forall (Forall, ForallOver (..))
 import qualified Core.Tree.Instanciation as Simple (Instanciation, InstanciationF ((::<>)), StrategyF (Mono, levity))
@@ -97,7 +98,9 @@ data Step scope
   | -- | A value made into one of a type with a @forall@ of its own: what is
     -- done inside is done whatever the variables are.
     Generalize
-      { kinds :: !(Strict.Vector (Core.Type scope)),
+      { -- | The kinds of the variables, in their own scope (see
+        -- 'ForallOver').
+        kinds :: !(Strict.Vector (Core.Type (Local ':+ scope))),
         required :: !(Constraints scope),
         inner :: !(Coercion (Local ':+ scope))
       }
@@ -127,7 +130,7 @@ instance Shift.Functor Step where
         }
     Generalize {kinds, required, inner} ->
       Generalize
-        { kinds = Shift.map category <$> kinds,
+        { kinds = Shift.map (Shift.Over category) <$> kinds,
           required = Shift.map category required,
           inner = Shift.map (Shift.Over category) inner
         }
@@ -344,7 +347,7 @@ step position = \case
         call =
           Solved.Call
             { function = shift function,
-              argument = if evaluate then Solved.Evaluated {evaluated = bound} else bound
+              argument = if evaluate then Solved.Evaluated {representation = Representation.ofLevity levity, evaluated = bound} else bound
             }
      in lambda position parameter (apply position (shift result) call)
   Instantiate {scheme, instanciation} -> \case

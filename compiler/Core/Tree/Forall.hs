@@ -36,7 +36,10 @@ type InstanceHeader = ForallOver Instance Void
 -- levity and you'd normally want that on a per variable basis
 
 data ForallOver typef logical scope = ForallOver
-  { parameters :: !(Strict.Vector (TypeF logical scope)),
+  { -- | The kinds of the variables. The kind of one may name another, as in
+    -- @forall (r :: Representation) (a :: TYPE r)@, so they are in the
+    -- scope of the variables themselves.
+    parameters :: !(Strict.Vector (TypeF logical (Local ':+ scope))),
     constraints :: !(ConstraintsF logical scope),
     -- | What the context says are the same type, @t ~ u@, in terms of
     -- the variables. Unlike a class, an equality needs no evidence: where
@@ -80,7 +83,7 @@ instance (Shift.Functor (typef logical)) => Shift0.Functor (ForallOver typef log
 instance (Shift.Functor (typef logical)) => Shift.Functor (ForallOver typef logical) where
   map category ForallOver {parameters, constraints, equations, result} =
     ForallOver
-      { parameters = Shift.map category <$> parameters,
+      { parameters = Shift.map (Shift.Over category) <$> parameters,
         constraints = Shift.map category constraints,
         equations = both (Shift.map (Shift.Over category)) <$> equations,
         result = Shift.map (Shift.Over category) result
@@ -95,7 +98,7 @@ instance
 instance (Type.Substitute.Functor typex) => Type.Substitute.Functor (ForallOver typex) where
   map category ForallOver {parameters, constraints, equations, result} =
     ForallOver
-      { parameters = Type.Substitute.map category <$> parameters,
+      { parameters = Type.Substitute.map (Type.Substitute.over category) <$> parameters,
         constraints = Type.Substitute.map category constraints,
         equations = both (Type.Substitute.map (Type.Substitute.over category)) <$> equations,
         result = Type.Substitute.map (Type.Substitute.over category) result

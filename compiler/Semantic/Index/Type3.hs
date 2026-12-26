@@ -1,7 +1,7 @@
 -- |
 -- What a type constructor name can be resolved to: an
 -- "Semantic.Index.Type2" index, or one of the builtin names for kinds and
--- universes (@Type@, @Constraint@, @Small@, @Large@, @Universe@,
+-- universes (@Type@, @TYPE@, @Representation@, @Constraint@, @Small@, @Large@, @Universe@,
 -- @Levity@).
 module Semantic.Index.Type3 where
 
@@ -14,6 +14,10 @@ data Index scope
   = Index !(Type2.Index scope)
   | Type
   | Constraint
+  | -- | @TYPE@, given a representation: the kind of the types whose values
+    -- are kept that way.
+    Represented
+  | Representation
   | Small
   | Large
   | Universe
@@ -28,6 +32,8 @@ instance Shift.Functor Index where
     Index index -> Index $ Shift.map category index
     Type -> Type
     Constraint -> Constraint
+    Represented -> Represented
+    Representation -> Representation
     Small -> Small
     Large -> Large
     Universe -> Universe

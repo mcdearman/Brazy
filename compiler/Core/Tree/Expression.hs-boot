@@ -42,6 +42,8 @@ join_ :: Statements scope -> Expression scope
 unwrap :: Type2.Index scope -> Expression scope -> Expression scope
 eq :: Evidence scope -> Expression scope -> Expression scope -> Expression scope
 eqChar :: Expression scope -> Expression scope -> Expression scope
+eqWhole :: Expression scope -> Integer -> Expression scope
+eqFraction :: Expression scope -> Rational -> Expression scope
 integer_ :: Integer -> Evidence scope -> Expression scope
 float_ :: Rational -> Evidence scope -> Expression scope
 call :: Expression scope -> Expression scope -> Expression scope

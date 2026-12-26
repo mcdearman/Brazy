@@ -64,6 +64,7 @@ literal = \case
   Integer integer -> fromString (show integer) <> fromString "n"
   Text text -> fromString (show text)
   Double double -> fromString (show double) <> fromString "d"
+  Bits bits -> fromString (show bits) <> fromString "#"
 
 commas :: [Builder] -> Builder
 commas = mconcat . intersperse (fromText $ pack ", ")

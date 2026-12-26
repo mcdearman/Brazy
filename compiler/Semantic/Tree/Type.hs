@@ -96,6 +96,12 @@ data Type position stage scope
   | SmallType
       { startPosition :: !position
       }
+  | -- | The kind of the types whose values are kept as a representation
+    -- says, @TYPE r@.
+    Represented
+      { startPosition :: !position,
+        representation :: !(Type position stage scope)
+      }
   | Constraint
       {startPosition :: !position}
   | Small
@@ -111,6 +117,8 @@ data Type position stage scope
         unsupported :: !(Unsupported stage)
       }
   | Levity
+      {startPosition :: !position}
+  | Representation
       {startPosition :: !position}
   deriving (Show, Eq)
 
@@ -187,11 +195,14 @@ instance Shift.Functor (Type stage position) where
           unsupported
         }
     SmallType {startPosition} -> SmallType {startPosition}
+    Represented {startPosition, representation} ->
+      Represented {startPosition, representation = Shift.map category representation}
     Constraint {startPosition} -> Constraint {startPosition}
     Small {startPosition, unsupported} -> Small {startPosition, unsupported}
     Large {startPosition, unsupported} -> Large {startPosition, unsupported}
     Universe {startPosition, unsupported} -> Universe {startPosition, unsupported}
     Levity {startPosition} -> Levity {startPosition}
+    Representation {startPosition} -> Representation {startPosition}
 
 instance FreeTypeVariables (Type position) where
   freeTypeVariables target = \case
@@ -229,6 +240,8 @@ instance FreeTypeVariables (Type position) where
     Large {} -> []
     Universe {} -> []
     Levity {} -> []
+    Representation {} -> []
+    Represented {representation} -> freeTypeVariables target representation
 
 data Synonym stage scope where
   NoSynonym :: Synonym stage scope
@@ -334,3 +347,5 @@ anonymize = \case
   Large {unsupported} -> Large {startPosition = (), unsupported}
   Universe {unsupported} -> Universe {startPosition = (), unsupported}
   Levity {} -> Levity {startPosition = ()}
+  Representation {} -> Representation {startPosition = ()}
+  Represented {representation} -> Represented {startPosition = (), representation = anonymize representation}

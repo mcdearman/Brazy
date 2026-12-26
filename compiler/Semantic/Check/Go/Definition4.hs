@@ -25,7 +25,10 @@ import Data.Functor.Identity (Identity (..))
 import qualified Data.Vector as Vector
 import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
-import Error (cyclicalTypeChecking, lazyUnboxed, strictValueForm)
+import Core.Representation (Representation (Boxed))
+import qualified Core.Representation as Representation (known, strictly)
+import Core.Tree.Constraints (ConstraintsF (..))
+import Error (cyclicalTypeChecking, lazyUnboxed, strictValueForm, varyingRepresentation)
 import qualified Graph.Topological as Topological
 import qualified Core.Builtin as Builtin
 import Core.Tree.TypeDeclaration (assumeData)
@@ -35,7 +38,7 @@ import qualified Semantic.Index.Table.Type as Table.Type
 import qualified Semantic.Check.Mask as Mask
 import Semantic.Check.Monomorphic (Monomorphic (..))
 import qualified Semantic.Check.ValueForm as ValueForm
-import qualified Semantic.Check.Unboxed as Unboxed
+import qualified Semantic.Check.Representation as Known (known)
 import qualified Semantic.Check.Scheme as Solved.Scheme
 import qualified Semantic.Check.Go.Definition3 as Definition3
 import qualified Semantic.Check.Temporary.Scheme as Scheme
@@ -58,6 +61,9 @@ import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
 
 checkAnnotation ::
+  -- | Whether what is checked is given a name, so that it has to be known how
+  -- it is kept.
+  Bool ->
   Context s scope ->
   Solved.Scheme Position Check scope ->
   ( Context s (Local ':+ scope) ->
@@ -66,6 +72,7 @@ checkAnnotation ::
   ) ->
   ST s (Unify.Solve s (Simple.TypeLambdaOver typex scope))
 checkAnnotation
+  bound
   context
   Solved.Scheme
     { startPosition,
@@ -78,13 +85,30 @@ checkAnnotation
       let typex = Substitute.Type.logical $ Simple.simplify result
       -- What the signature says is said where it is written.
       context <- Solved.Scheme.augmentNominal startPosition parameters constraints Mask.Runtime context
+      representation <- Known.known context startPosition typex
       definition <- go context typex
       pure $ do
         definition <- definition
+        kept <- case constraints of
+          -- What requires something is a function of the evidence for it.
+          Constraints.Constraints {} -> pure (Simple.Constraints.simplify constraints)
+          _ | not bound -> pure (Simple.Constraints.simplify constraints)
+          Constraints.Lazy -> do
+            representation <- representation
+            case representation of
+              Boxed -> pure (Simple.Constraints.simplify constraints)
+              _ -> lazyUnboxed startPosition
+          _ -> do
+            representation <- representation
+            -- What is not boxed is always evaluated, and Core is told how it
+            -- is kept.
+            pure $ case representation of
+              Boxed -> Simple.Constraints.simplify constraints
+              _ -> Value {levity = Representation.strictly representation}
         pure
           Simple.TypeLambdaOver
             { parameters = TypePattern.typex' <$> parameters,
-              constraints = Simple.Constraints.simplify constraints,
+              constraints = kept,
               result = definition
             }
 
@@ -176,7 +200,7 @@ check declaration position Solve {solve, logical, solved, monomorphic} reflectio
                     marshalled <- Foreign.callThrough (Builtin.index pure content) foreignPosition target symbol (Forall.simplify scheme)
                     marshalled `seq` pure (Tree.Definition3.Label info (Definition2.Exported call {Definition2.marshalled = Just marshalled} exported))
                   _ -> pure definition
-                definition <- checkAnnotation context scheme $ \context typex ->
+                definition <- checkAnnotation True context scheme $ \context typex ->
                   Definition3.checkManual position context typex definition
                 definition <- solve definition
                 case solved of
@@ -222,7 +246,8 @@ check declaration position Solve {solve, logical, solved, monomorphic} reflectio
                 pure $ if indexed then Just waiting else Nothing
               _ -> pure Nothing
             types Unify.::: set <- Unify.generalizeBody position context requiring (null waiting) $ Unify.Generalize $ \context -> do
-              fresh <- Vector.replicateM (length set) $ Unify.fresh Core.typex
+              representations <- Vector.replicateM (length set) $ Unify.fresh Core.representation
+              fresh <- traverse (Unify.fresh . Core.represented) representations
               let checked = flip Strict.Vector.imapM set $ \index Element {element, link} -> do
                     let element' = Shift.map (Shift.Over Shift) element
                         typex = fresh Vector.! index
@@ -230,7 +255,14 @@ check declaration position Solve {solve, logical, solved, monomorphic} reflectio
                     element <- Definition3.checkAuto position (groupTermBindings used fresh context) (Substitute.Type.shift typex) element'
                     pure $ do
                       element <- element
-                      pure Element {element, link}
+                      -- A definition here is lazy, so none may be of an
+                      -- unboxed type, which is always evaluated: one is made
+                      -- strict by giving it a type with a !.
+                      representation <- Unify.solve context position (representations Vector.! index)
+                      pure $ case Representation.known representation of
+                        Just Boxed -> Element {element, link}
+                        Just _ -> lazyUnboxed position
+                        Nothing -> varyingRepresentation position
                   types = Types (Strict.Vector.fromLazy fresh)
               case waiting of
                 Nothing -> do
@@ -244,13 +276,6 @@ check declaration position Solve {solve, logical, solved, monomorphic} reflectio
                           Just set -> Set <$> sequence set
                           Nothing -> error "a definition that was put off was never checked"
                   pure $ types Unify.::: solved
-            -- A definition here is lazy, so none may be of an unboxed
-            -- type, which is always evaluated: one is made strict by
-            -- giving it a type with a !.
-            let unboxed = do
-                  ForallOver {result = Types solved} <- Unify.solve context position types
-                  set <- set
-                  pure $ if any Unboxed.unboxed solved then lazyUnboxed position else set
             -- While they are solved, the definitions of the module see
             -- the types they are being solved at.
             let ForallOver {result = Types each} = types
@@ -259,7 +284,7 @@ check declaration position Solve {solve, logical, solved, monomorphic} reflectio
                   Just Monomorphic {solving} -> solving declaration members
                   Nothing -> id
             (set, types) <- shown $ do
-              set <- solve unboxed
+              set <- solve set
               types <- logical context position types
               pure (set, types)
             pure $ Solved types :::: (Implicit.Check <$> set)

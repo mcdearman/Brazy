@@ -10,6 +10,7 @@ module Semantic.Resolve.Go.Scheme where
 import Data.Containers.ListUtils (nubOrd)
 import Data.Foldable (toList)
 import qualified Data.Map as Map
+import qualified Data.Strict.Maybe as Strict (Maybe (..))
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
 import qualified Semantic.Index.Local as Local
@@ -28,22 +29,26 @@ import qualified Syntax.FreeVariables as Syntax (FreeTypeVariables (..))
 import Syntax.Position (Position)
 import Syntax.Tree.Marked (Marked (..))
 import qualified Syntax.Tree.Scheme as Syntax (Scheme (..))
+import qualified Syntax.Tree.TypePattern as Syntax.TypePattern (TypePattern (..))
+import Syntax.Variable (VariableIdentifier)
 
 augment :: Scheme Position Resolve scope -> Context scope -> Context (Local ':+ scope)
 augment Scheme {implicit = False, parameters} = augmentWith parameters
 augment Scheme {implicit = True} = augmentWith Strict.Vector.empty
 
 augmentWith :: Strict.Vector (TypePattern position Resolve scope') -> Context scopes -> Context (Local ':+ scopes)
-augmentWith parameters context = case shift context of
+augmentWith parameters = augmentNamed (TypePattern.name <$> parameters)
+
+augmentNamed :: Strict.Vector VariableIdentifier -> Context scopes -> Context (Local ':+ scopes)
+augmentNamed variables context = case shift context of
   context@Context {localTypes} -> context {localTypes = Map.fromList (zip (toList variables) indexes) <> localTypes}
   where
-    variables = TypePattern.name <$> parameters
     indexes = Local.Local <$> [0 ..]
 
 resolve :: Context scope -> Syntax.Scheme Position -> Scheme Position Resolve scope
 resolve context (Syntax.Explicit {startPosition, parameters, constraints, result})
-  | parameters <- TypePattern.resolve <$> parameters,
-    context' <- augmentWith parameters context =
+  | context' <- augmentNamed (Syntax.TypePattern.name <$> parameters) context,
+    parameters <- TypePattern.resolve context' <$> parameters =
       Scheme
         { startPosition,
           implicit,
@@ -69,6 +74,7 @@ resolve context Syntax.Implicit {startPosition, constraints, result}
       TypePattern
         { position = startPosition,
           name,
+          kind = Strict.Nothing,
           typex = Inferred
         }
     names = Strict.Vector.fromList $ nubOrd $ filter (`Map.notMember` localTypes context) free

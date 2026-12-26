@@ -11,8 +11,11 @@
 --
 -- A value is one 64-bit word: an odd word is an @Int@ or a @Char@, and an
 -- even word is the address of a block whose first word is a header. The
--- layouts are written out in @runtime/native/src/lib.rs@, which has to agree
--- with what is here.
+-- layouts are written out in @runtime/native/src/heap.rs@, which has to agree
+-- with what is here. The exception is a value of an unboxed type, which is a
+-- word that is only its bits. A variable's name says which it is
+-- ('Sequent.Tree.isRaw'), so nothing asks the word, and bits are never
+-- counted.
 --
 -- A function owns what it is given, and each value in the row is a
 -- reference it has to give up. The exception is a value that is lent: see
@@ -64,6 +67,7 @@ import Generate.Global (Global)
 import Sequent.Primitive (Primitive (..))
 import qualified Sequent.Primitive as Primitive
 import qualified Sequent.Printer as Sequent (global, parts)
+import Sequent.Tree (isRaw)
 import qualified Sequent.Tree as Literal (Literal (..))
 
 -- |
@@ -243,7 +247,7 @@ data State s = State
 -- goes through on the way.
 data JoinPoint = JoinPoint
   { joinHeld :: [Builder],
-    joinJumps :: [(Builder, Builder)]
+    joinJumps :: [([Builder], Builder)]
   }
 
 generate' ::
@@ -486,8 +490,13 @@ spreading Target {registers, common} =
                 line [fromString "br i1 %whole, label %all, label %one"],
                 fromString "all:\n",
                 line [fromString "%fields = lshr i64 %header, 19"],
-                line [fromString "%count = and i64 %fields, 8191"],
-                line [fromString "%index = add i64 %count, ", fromString (show (capturesAt - 1))],
+                line [fromString "%count = and i64 %fields, 4095"],
+                -- The entry is the last word, or the one before, if the last
+                -- says how many of the words are counted.
+                line [fromString "%says = lshr i64 %header, 31"],
+                line [fromString "%more = and i64 %says, 1"],
+                line [fromString "%last = sub i64 %count, %more"],
+                line [fromString "%index = add i64 %last, ", fromString (show (capturesAt - 1))],
                 line [fromString "%place = getelementptr i64, ptr %pointer, i64 %index"],
                 line [fromString "%marked = load i64, ptr %place"],
                 line [fromString "%address = and i64 %marked, -2"],
@@ -537,7 +546,7 @@ spreading Target {registers, common} =
 
 -- Block layouts -------------------------------------------------------------
 
-dataKind, closureKind, thunkKind, integerKind, huskKind, floatKind, structKind :: Integer
+dataKind, closureKind, thunkKind, integerKind, huskKind, floatKind :: Integer
 dataKind = 0
 closureKind = 1
 thunkKind = 2
@@ -545,8 +554,6 @@ integerKind = 5
 huskKind = 7
 -- A floating-point number, as the runtime has it.
 floatKind = 10
--- A struct, whose fields are held unboxed, as the runtime has it.
-structKind = 11
 
 -- |
 -- The tag of an @Integer@ that is kept in its block, as the runtime has it.
@@ -566,13 +573,25 @@ kindOf = \case
 header :: Integer -> Int -> Int -> Integer
 header kind tag count
   | tag >= limit = error "a constructor's tag is too big for a header"
-  | count >= limit = error "a block has too many fields for a header"
+  | count >= wordLimit = error "a block has too many fields for a header"
   | otherwise = kind + toInteger tag * 2 ^ (6 :: Int) + toInteger count * 2 ^ (19 :: Int)
 
 -- |
--- The most tags and the most fields there can be.
+-- The same, for a block in which some of the words are bits and are not
+-- counted. They come after the ones that are, and the last word of all says
+-- how many are counted. How many words there are has all of these in it.
+headerOf :: Integer -> Int -> Int -> Bool -> Integer
+headerOf kind tag count mixed = header kind tag count + (if mixed then 2 ^ (31 :: Int) else 0)
+
+-- |
+-- The most tags there can be.
 limit :: Int
 limit = 8192
+
+-- |
+-- The most words there can be after a header, or after an object's code.
+wordLimit :: Int
+wordLimit = 4096
 
 -- |
 -- One reference, as it is added to a header.
@@ -754,6 +773,29 @@ localDouble state = do
   pure $ fromString "%d" <> fromString (show next)
 
 -- |
+-- A new name for a value of the program, given what AxCut calls it: one that
+-- is kept as its bits is not counted.
+localAs :: State s -> Text -> ST s Builder
+localAs state name
+  | isRaw name = localWord state
+  | otherwise = local state
+
+-- |
+-- A new name for a @Double#@: a @double@ of LLVM. A use that needs a word is
+-- given its bits: see 'materialize'. Unlike the number that 'localDouble'
+-- names, which is a @Double@ that has not been put in its block yet, it is
+-- never put in one.
+localReal :: State s -> ST s Builder
+localReal state = do
+  next <- fresh state
+  pure $ fromString "%x" <> fromString (show next)
+
+-- |
+-- Whether a value is a @Double#@ as LLVM has it, and not as its bits.
+realNumber :: Builder -> Bool
+realNumber value = take 2 (Lazy.Text.unpack (toLazyText value)) == "%x"
+
+-- |
 -- Whether a value is a floating-point number that is not in a block.
 rawDouble :: Builder -> Bool
 rawDouble value = take 2 (Lazy.Text.unpack (toLazyText value)) == "%d"
@@ -761,7 +803,8 @@ rawDouble value = take 2 (Lazy.Text.unpack (toLazyText value)) == "%d"
 -- |
 -- A value as a word, for a use that needs one: a floating-point number that
 -- is not in a block is put in one, and the block is a reference that
--- whoever uses it owns. Any other value is a word already.
+-- whoever uses it owns. A @Double#@ is given as its bits. Any other value is a
+-- word already.
 materialize :: State s -> Builder -> ST s (Builder, Builder)
 materialize state value
   | rawDouble value = do
@@ -775,6 +818,9 @@ materialize state value
             <> line [word', fromString " = ptrtoint ptr ", block, fromString " to i64"],
           word'
         )
+  | realNumber value = do
+      bits <- localWord state
+      pure (line [bits, fromString " = bitcast double ", value, fromString " to i64"], bits)
   | otherwise = pure (mempty, value)
 
 -- |
@@ -954,9 +1000,14 @@ slot state pointer index = do
     )
 
 load :: State s -> Builder -> Int -> ST s (Builder, Builder)
-load state pointer index = do
+load state = loadAs state Text.empty
+
+-- |
+-- Read a word out of a block, for a value that AxCut calls something.
+loadAs :: State s -> Text -> Builder -> Int -> ST s (Builder, Builder)
+loadAs state name pointer index = do
   (code, place) <- slot state pointer index
-  value <- local state
+  value <- localAs state name
   pure (code <> line [value, fromString " = load i64, ptr ", place], value)
 
 -- |
@@ -1057,10 +1108,16 @@ invoke state object arguments = do
       ]
 
 -- |
+-- Whether a value that a function was given, or read out of what it was given,
+-- is a reference it holds, or may be.
+--
 -- If a check is due, hand over everything the function holds. This is at
 -- the start of a function, where that is what it was given: nothing else in
 -- the program is alive but definitions at the top. It is only done by a
 -- program that was compiled to be checked.
+owning :: Builder -> Bool
+owning value = not (lentValue value) && not (isWord value)
+
 safepoint :: State s -> [Builder] -> ST s Builder
 safepoint state roots
   | not (checked (target state)) = pure mempty
@@ -1123,8 +1180,8 @@ function outer@State {target = Target {registers}} sight name husk holds lent ob
   let Object {kind, captured, parameters, body} = object
   state <- afresh outer
   self <- local state
-  arguments <- for (zip parameters (lent ++ repeat False)) $ \(_, only) ->
-    if only then lentLocal state else local state
+  arguments <- for (zip parameters (lent ++ repeat False)) $ \(name, only) ->
+    if only && not (isRaw name) then lentLocal state else localAs state name
   if or lent
     then modifySTRef' (holders state) (Set.insert (toLazyText (last arguments)))
     else pure ()
@@ -1133,11 +1190,12 @@ function outer@State {target = Target {registers}} sight name husk holds lent ob
         (index, argument) <- zip [0 ..] spilled
         pure $ line [argument, fromString " = load i64, ptr ", spill index]
   (code, pointer) <- address state self
-  captures <- for (zip [capturesAt ..] captured) $ \(index, _) -> load state pointer index
+  let Places {capturedAt, huskAt} = shapeOf husk object
+  captures <- for (zip capturedAt captured) $ \(index, name) -> loadAs state name pointer index
   (carrying, carried, token) <- case husk of
     Nothing -> pure (mempty, [], Nothing)
     Just size -> do
-      (loading, held) <- load state pointer (capturesAt + length captured)
+      (loading, held) <- load state pointer huskAt
       (code, block) <- unpacked state held
       pure (loading, [(held, code)], Just (block, size))
   taken <- case kind of
@@ -1150,7 +1208,7 @@ function outer@State {target = Target {registers}} sight name husk holds lent ob
     Join -> pure mempty
   -- What was lent is not handed over: it is not the function's, and whoever
   -- lent it is reached through the consumer.
-  check <- safepoint state (filter (not . lentValue) arguments ++ map snd captures ++ map fst carried)
+  check <- safepoint state (filter owning (arguments ++ map snd captures) ++ map fst carried)
   body <- statement state token (zip parameters arguments ++ zip captured (map snd captures)) body
   once state sight name (self : passed) $
     mconcat
@@ -1274,15 +1332,15 @@ constant State {extra, written, unique} kind value = do
 anonymous :: State s -> Text -> Maybe Int -> Object -> ST s Builder
 anonymous state hint husk object = do
   (name, scope) <- named state hint
-  function state {scope} Unseen name husk (Just (snd (shapeOf husk object))) [] object
+  function state {scope} Unseen name husk (Just (wordsOf (shapeOf husk object))) [] object
 
 -- |
 -- Make an object, apart from what it captures.
 object' :: State s -> Text -> Maybe Int -> Object -> ST s (Builder, Builder)
-object' state hint husk object@Object {kind, captured} = do
+object' state hint husk object@Object {kind} = do
   name <- anonymous state hint husk object
-  let (tag, held) = shapeOf husk object
-  (code, block) <- allocate state (capturesAt + held) (header (kindOf kind) tag held)
+  let shape@Places {wholeAt} = shapeOf husk object
+  (code, block) <- allocateShape state (kindOf kind) shape
   (code', place) <- slot state block codeAt
   entry <- case (husk, object) of
     (Nothing, Object {whole = Just Wholly {wholeParameters, wholeBody}}) -> do
@@ -1293,10 +1351,10 @@ object' state hint husk object@Object {kind, captured} = do
           Unseen
           wholeHint
           Nothing
-          (Just held)
+          (Just (wordsOf shape))
           []
           object {parameters = wholeParameters, body = wholeBody, method = Apply, whole = Nothing}
-      (code'', place') <- slot state block (capturesAt + length captured)
+      (code'', place') <- slot state block wholeAt
       pure $
         code''
           <> line
@@ -1317,14 +1375,64 @@ object' state hint husk object@Object {kind, captured} = do
     )
 
 -- |
--- An object's tag and how many words it holds after its code: what it
--- captured, a block that goes with it if one does, and the entry that takes
--- every argument at once, last, if it has one. Its tag is then how many
+-- Where what an object holds is, after its code: what it captured that may be
+-- counted, a block that goes with it if one does, what it captured as bits,
+-- the entry that takes every argument at once, if it has one, and how many of
+-- the words are counted, if any of them are bits. Its tag is how many
 -- arguments that entry takes.
-shapeOf :: Maybe Int -> Object -> (Int, Int)
-shapeOf husk Object {captured, whole} = case (husk, whole) of
-  (Nothing, Just Wholly {wholeParameters}) -> (length wholeParameters - 1, length captured + 1)
-  _ -> (0, length captured + length husk)
+data Places = Places
+  { -- | The place of each value it captured, in the order they are captured.
+    capturedAt :: [Int],
+    huskAt :: Int,
+    wholeAt :: Int,
+    -- | How many words are counted, if that has to be said.
+    countedWords :: Maybe Int,
+    tagged :: Int,
+    -- | How many words there are after its code.
+    size :: Int
+  }
+
+shapeOf :: Maybe Int -> Object -> Places
+shapeOf husk Object {captured, whole} =
+  Places
+    { capturedAt = places 0 0 captured,
+      huskAt = capturesAt + kept,
+      wholeAt = capturesAt + kept + husks + bits,
+      countedWords = if bits > 0 then Just (kept + husks) else Nothing,
+      tagged,
+      size = kept + husks + bits + entry + (if bits > 0 then 1 else 0)
+    }
+  where
+    bits = length (filter isRaw captured)
+    kept = length captured - bits
+    husks = length husk
+    (tagged, entry) = case (husk, whole) of
+      (Nothing, Just Wholly {wholeParameters}) -> (length wholeParameters - 1, 1)
+      _ -> (0, 0)
+    places _ _ [] = []
+    places before after (name : rest)
+      | isRaw name = (capturesAt + kept + husks + after) : places before (after + 1) rest
+      | otherwise = (capturesAt + before) : places (before + 1) after rest
+
+-- |
+-- How many words an object holds after its code.
+wordsOf :: Places -> Int
+wordsOf Places {size} = size
+
+-- |
+-- The header of an object, with no references yet.
+headerShape :: Integer -> Places -> Integer
+headerShape kind Places {tagged, size, countedWords} = headerOf kind tagged size (maybe False (const True) countedWords)
+
+-- |
+-- A new block for an object, with how many of its words are counted, if that
+-- has to be said.
+allocateShape :: State s -> Integer -> Places -> ST s (Builder, Builder)
+allocateShape state kind shape@Places {size, countedWords} = do
+  (code, block) <- allocate state (capturesAt + size) (headerShape kind shape)
+  says <- for (toList countedWords) $ \count ->
+    store state block (capturesAt + size - 1) (fromString (show count))
+  pure (code <> mconcat says, block)
 
 -- |
 -- Make the environment again. This is where values are shared and erased: a
@@ -1495,8 +1603,8 @@ continuation outer@State {target = Target {registers}} hint husk forced outside 
       -- given which of those it takes lent.
       entered name only = do
         state <- afresh outer {scope}
-        named' <- for (zip names (only ++ repeat False)) $ \(_, flag) ->
-          if flag then lentLocal state else local state
+        named' <- for (zip names (only ++ repeat False)) $ \(name', flag) ->
+          if flag && not (isRaw name') then lentLocal state else localAs state name'
         made <- readSTRef (captures outer)
         let inside = zip outside (map toLazyText (drop (length parameters) named'))
             here text =
@@ -1525,7 +1633,7 @@ continuation outer@State {target = Target {registers}} hint husk forced outside 
             unspill = mconcat $ do
               (index, argument) <- zip [0 ..] spilled
               pure $ line [argument, fromString " = load i64, ptr ", spill index]
-        check <- safepoint state (filter (not . lentValue) arguments)
+        check <- safepoint state (filter owning arguments)
         body <- statement state kept (zip names named') body
         once state Unseen name passed (unspill <> check <> body)
   direct <- entered (entry <> fromString ".direct") []
@@ -1537,13 +1645,14 @@ continuation outer@State {target = Target {registers}} hint husk forced outside 
   self <- local state
   given <- for parameters $ \_ -> local state
   (code, pointer) <- address state self
-  captures <- for (zip [capturesAt ..] captured) $ \(index, _) -> load state pointer index
+  let Places {capturedAt, huskAt} = shapeOf husk object
+  captures <- for (zip capturedAt captured) $ \(index, name) -> loadAs state name pointer index
   carried <- for (toList husk) $ \_ -> do
-    (loading, held) <- load state pointer (capturesAt + length captured)
+    (loading, held) <- load state pointer huskAt
     (unpacking, block) <- unpacked state held
     pure (loading, unpacking, (held, block))
   giving <-
-    opened state self pointer (capturesAt + snd (shapeOf husk object)) $
+    opened state self pointer (capturesAt + wordsOf (shapeOf husk object)) $
       map snd captures ++ [held | (_, _, (held, _)) <- carried]
   entry <-
     once state Unseen entry (self : given) $
@@ -1705,11 +1814,17 @@ wanted state token environment = \case
         statement state token (environment ++ [(name, value)]) rest
   Let name tag count rest -> do
     let (kept, given) = splitEnd count environment
-        head = header dataKind tag count
+        -- What is bits comes after everything else, and then how many words
+        -- do not.
+        (boxed, bits) = span (not . isRaw . fst) given
+        mixed = not (null bits)
+        words = count + (if mixed then 1 else 0)
+        head = headerOf dataKind tag words mixed
+    if any (not . isRaw . fst) bits then error "a constructed value holds something after its bits" else pure ()
     (boxing, taken) <- materialized state given
     (code, block, token) <- case token of
       -- Build in the block that was kept back, if there is one.
-      Just (old, size) | size == count -> do
+      Just (old, size) | size == count, not mixed -> do
         (fresh', block') <- allocate state (fieldsAt + count) head
         none <- local state
         made <- label state
@@ -1751,8 +1866,9 @@ wanted state token environment = \case
             Nothing
           )
       _ -> do
-        (code, block) <- allocate state (fieldsAt + count) head
-        pure (code, block, token)
+        (code, block) <- allocate state (fieldsAt + words) head
+        says <- if mixed then store state block (fieldsAt + count) (fromString (show (length boxed))) else pure mempty
+        pure (code <> says, block, token)
     fields <- for (zip [fieldsAt ..] taken) $ \(index, (_, value)) -> store state block index value
     (code', value) <- word state block
     rest <- statement state token (kept ++ [(name, value)]) rest
@@ -1773,9 +1889,14 @@ wanted state token environment = \case
       target <- label state
       -- What is read out of a value that was lent is lent too, and the
       -- value is not given up: nothing below counts it.
-      fields <- for (zip [fieldsAt ..] names) $ \(index, _) ->
-        if lentValue scrutinee then loadLent state pointer index else load state pointer index
-      let size = length names
+      fields <- for (zip [fieldsAt ..] names) $ \(index, name) ->
+        if lentValue scrutinee && not (isRaw name) then loadLent state pointer index else loadAs state name pointer index
+      -- A block that holds bits is not kept back to build in: it is a word
+      -- longer than its fields.
+      let mixed = any isRaw names
+          size = if mixed then 0 else length names
+          -- How long it is, with the word that says which are bits.
+          words = length names + (if mixed then 1 else 0)
       -- The fields are read, and then the value they were in is given up.
       -- If a value of the same size is built next, its block is kept back
       -- for that, when this was the only reference to it.
@@ -1787,7 +1908,7 @@ wanted state token environment = \case
         _ -> pure (mempty, token)
       (given, token) <- case incoming of
         Just _ -> do
-          giving <- opened state scrutinee pointer (fieldsAt + size) (map snd fields)
+          giving <- opened state scrutinee pointer (fieldsAt + words) (map snd fields)
           pure (giving, incoming)
         Nothing -> if reusing && size > 0 && counted scrutinee && wants size body
           then do
@@ -1827,7 +1948,7 @@ wanted state token environment = \case
                 Just (token, size)
               )
           else do
-            giving <- opened state scrutinee pointer (fieldsAt + size) (map snd fields)
+            giving <- opened state scrutinee pointer (fieldsAt + words) (map snd fields)
             pure (giving, Nothing)
       -- A clause that gives up some of the fields at once, as one that only
       -- reads a size does, does not count them when the value is shared:
@@ -1866,7 +1987,7 @@ wanted state token environment = \case
                     line [only, fromString " = icmp eq i64 ", held, fromString ", 1"],
                     line [fromString "br i1 ", only, fromString ", label %", alone, fromString ", label %", shared],
                     alone <> fromString ":\n",
-                    emptied state scrutinee pointer (fieldsAt + size),
+                    emptied state scrutinee pointer (fieldsAt + words),
                     foldMap erase unwanted,
                     line [fromString "br label %", joined],
                     shared <> fromString ":\n",
@@ -1929,7 +2050,7 @@ wanted state token environment = \case
             -- can go.
             owning = foldMap own (value : captures)
             husks = map fst (toList token)
-            held = length captured + length husks
+            shape@Places {capturedAt, huskAt} = shapeOf (fmap snd token) object
             -- Go on with a value, given what makes what goes with it owned
             -- if it has to be.
             onward first owned = case borrowed of
@@ -1946,12 +2067,12 @@ wanted state token environment = \case
             (boxing', boxed) <- materialize state value
             pure $ boxing <> adjust <> boxing' <> onward boxed owning
           else do
-            (code, block) <- allocate state (capturesAt + held) (header closureKind 0 held)
+            (code, block) <- allocateShape state closureKind shape
             (code', place) <- slot state block codeAt
-            stores <- for (zip [capturesAt ..] captures) $ \(index, capture) -> store state block index capture
+            stores <- for (zip capturedAt captures) $ \(index, capture) -> store state block index capture
             carried <- for husks $ \husk -> do
               (packing, packed') <- packed state husk
-              storing <- store state block (capturesAt + length captured) packed'
+              storing <- store state block huskAt packed'
               pure $ packing <> storing
             (code'', made) <- word state block
             odd' <- local state
@@ -2044,7 +2165,7 @@ wanted state token environment = \case
   -- one as well. Otherwise each that is not in a block is put in one on the
   -- way, in a little block of code that the place it comes from goes
   -- through, which is written here, once that is known.
-  New name Object {kind = Join, captured, parameters = [parameter], body} rest -> do
+  New name Object {kind = Join, captured, parameters, body} rest -> do
     let (kept, taken) = splitEnd (length captured) environment
     next <- fresh state
     point <- label state
@@ -2055,21 +2176,31 @@ wanted state token environment = \case
     found <- readSTRef (joins state)
     case Map.lookup key found of
       Just JoinPoint {joinJumps = jumps@(_ : _)} -> do
-        let raw = all (rawDouble . fst) jumps
-        value <- if raw then localDouble state else local state
-        ways <- for (reverse jumps) $ \(given, from) -> do
-          (boxing, given') <- if raw then pure (mempty, given) else materialize state given
-          pure (from <> fromString ":\n" <> boxing <> line [fromString "br label %", point], (given', from))
-        body <- statement state Nothing ((parameter, value) : zip captured (map snd taken)) body
+        -- Each value, or each field of a struct, comes from every jump.
+        columns <- for (zip [0 ..] parameters) $ \(index, parameter) -> do
+          let givens = map ((!! index) . fst) jumps
+              unboxed = all rawDouble givens
+              real = all realNumber givens
+          value <-
+            if unboxed then localDouble state else if real then localReal state else localAs state parameter
+          pure (parameter, value, unboxed || real)
+        ways <- for (reverse jumps) $ \(givens, from) -> do
+          made <- for (zip columns givens) $ \((_, _, double), given) ->
+            if double then pure (mempty, given) else materialize state given
+          pure (from <> fromString ":\n" <> foldMap fst made <> line [fromString "br label %", point], (map snd made, from))
+        body <- statement state Nothing ([(parameter, value) | (parameter, value, _) <- columns] ++ zip captured (map snd taken)) body
         pure $
           mconcat
             [ rest,
               foldMap fst ways,
               point <> fromString ":\n",
-              line
-                [ value,
-                  fromString (if raw then " = phi double " else " = phi i64 "),
-                  commas [fromString "[ " <> given <> fromString ", %" <> from <> fromString " ]" | (_, (given, from)) <- ways]
+              mconcat
+                [ line
+                    [ value,
+                      fromString (if double then " = phi double " else " = phi i64 "),
+                      commas [fromString "[ " <> (given !! index) <> fromString ", %" <> from <> fromString " ]" | (_, (given, from)) <- ways]
+                    ]
+                  | (index, (_, value, double)) <- zip [0 ..] columns
                 ],
               body
             ]
@@ -2083,9 +2214,10 @@ wanted state token environment = \case
         let (kept, given) = splitEnd (length captured) environment
         (boxing, taken) <- materialized state given
         (code, block) <- object' state name (Just size) object
-        captures <- for (zip [capturesAt ..] taken) $ \(index, (_, value)) -> store state block index value
+        let Places {capturedAt, huskAt} = shapeOf (Just size) object
+        captures <- for (zip capturedAt taken) $ \(index, (_, value)) -> store state block index value
         (packing, held) <- packed state husk
-        carried <- store state block (capturesAt + length captured) held
+        carried <- store state block huskAt held
         (code', value) <- word state block
         remember state value (map snd taken)
         rest <- statement state Nothing (kept ++ [(name, value)]) rest
@@ -2094,7 +2226,8 @@ wanted state token environment = \case
     let (kept, given) = splitEnd (length captured) environment
     (boxing, taken) <- materialized state given
     (code, block) <- object' state name Nothing object
-    captures <- for (zip [capturesAt ..] taken) $ \(index, (_, value)) -> store state block index value
+    let Places {capturedAt} = shapeOf Nothing object
+    captures <- for (zip capturedAt taken) $ \(index, (_, value)) -> store state block index value
     (code', value) <- word state block
     remember state value (map snd taken)
     rest <- statement state token (kept ++ [(name, value)]) rest
@@ -2109,22 +2242,24 @@ wanted state token environment = \case
       -- A consumer that is not made is gone to with the value as it is,
       -- even a number that is not in a block: whether it has to be put in
       -- one is seen where the values come together. See 'New'.
-      (Return, [value, consumer])
-        | Map.member (toLazyText consumer) found -> do
+      (Return, given@(_ : _))
+        | consumer <- last given,
+          values <- init given,
+          Map.member (toLazyText consumer) found -> do
             from <- label state
-            modifySTRef' (joins state) (Map.adjust (\point -> point {joinJumps = (value, from) : joinJumps point}) (toLazyText consumer))
+            modifySTRef' (joins state) (Map.adjust (\point -> point {joinJumps = (values, from) : joinJumps point}) (toLazyText consumer))
             pure $
               mconcat
-                [ own value,
+                [ foldMap own values,
                   first,
                   line [fromString "br label %", from]
                 ]
       _ -> do
         (boxing, given) <- materialized state named'
         code <- case (method, map snd given) of
-          (Return, [value, consumer]) -> do
-            going <- invoke state consumer [value]
-            pure $ own value <> first <> going
+          (Return, values@(_ : _)) -> do
+            going <- invoke state (last values) (init values)
+            pure $ foldMap own (init values) <> first <> going
           (Apply, values@(_ : _ : _)) -> call state first (last values) (init values)
           -- A function that is not known, given its arguments in turn:
           -- what the runtime's part of the program does looks at how many
@@ -2149,6 +2284,7 @@ wanted state token environment = \case
   Literal name literal rest -> do
     (code, value) <- case literal of
       Literal.Int int -> pure (mempty, number (immediate (toInteger int)))
+      Literal.Bits bits -> pure (mempty, number bits)
       Literal.Integer integer
         | integer >= -(2 ^ (63 :: Int)) && integer < 2 ^ (63 :: Int) -> do
             value <- smallInteger state integer
@@ -2199,17 +2335,17 @@ wanted state token environment = \case
   Primitive name primitive rest -> do
     let (kept, taken) = splitEnd (Primitive.arity primitive) environment
         given = map snd taken
-    (boxing, arguments) <- case (primitive, floatInline state primitive given) of
-      (Call _, _) -> pure (mempty, given)
-      (StructNew _, _) -> pure (mempty, given)
-      (_, Just _) -> pure (mempty, given)
+    (boxing, arguments) <- case (primitive, floatInline state primitive given, rawInline state primitive given) of
+      (Call _, _, _) -> pure (mempty, given)
+      (_, Just _, _) -> pure (mempty, given)
+      (_, _, Just _) -> pure (mempty, given)
       _ -> do
         (boxing, taken') <- materialized state taken
         pure (boxing, map snd taken')
     (code, value) <- case (primitive, arguments) of
       (Call call, _) -> foreignCall state call arguments
       _ | Just made <- floatInline state primitive arguments -> made
-      _ | Just made <- structInline state primitive arguments -> made
+      _ | Just made <- rawInline state primitive arguments -> made
       _ | Just made <- intInline state primitive arguments -> made
       (Export call exported, _) -> do
         exportStub state call exported
@@ -2244,21 +2380,21 @@ wanted state token environment = \case
     made <- for objects $ \Recursive {name, object} -> do
       (code, block) <- object' state name Nothing object
       let Object {kind} = object
-          (tag, held) = shapeOf Nothing object
-          counted' = header (kindOf kind) tag held + toInteger (references name) * one
+          counted' = headerShape (kindOf kind) (shapeOf Nothing object) + toInteger (references name) * one
       count <- store state block 0 (number counted')
       (code', value) <- word state block
       pure (code <> count <> code', (name, block, value))
     let new = [(name, value) | (_, (name, _, value)) <- made]
         fill _ [] = pure mempty
-        fill taken ((recursive@Recursive {others}, (_, (_, block, _))) : rest) = do
+        fill taken ((recursive@Recursive {others, object}, (_, (_, block, _))) : rest) = do
           let (own, later) = splitAt (mine recursive) taken
               shared = do
                 other <- others
                 case lookup other new of
                   Just value -> [value]
                   Nothing -> error $ unpack other ++ " is not one of the objects"
-          captures <- for (zip [capturesAt ..] (map snd own ++ shared)) $ \(index, value) ->
+              Places {capturedAt} = shapeOf Nothing object
+          captures <- for (zip capturedAt (map snd own ++ shared)) $ \(index, value) ->
             store state block index value
           rest <- fill later rest
           pure $ mconcat captures <> rest
@@ -2493,11 +2629,14 @@ intInline state primitive arguments = case (primitive, arguments) of
             ],
           value
         )
-    nullaryOf :: Int -> Builder
-    nullaryOf tag =
-      fromString "ptrtoint (ptr getelementptr ([8192 x i64], ptr @hazy_nullary, i64 0, i64 "
-        <> fromString (show tag)
-        <> fromString ") to i64)"
+
+-- |
+-- A constructor with no fields.
+nullaryOf :: Int -> Builder
+nullaryOf tag =
+  fromString "ptrtoint (ptr getelementptr ([8192 x i64], ptr @hazy_nullary, i64 0, i64 "
+    <> fromString (show tag)
+    <> fromString ") to i64)"
 
 -- |
 -- A primitive of floating-point numbers done where it is used, when what it
@@ -2549,23 +2688,8 @@ floatInline state primitive arguments = case (primitive, map toLazyText argument
       [left, right] <- arguments -> Just $ do
         (loading, x) <- unboxed False left
         (loading', y) <- unboxed False right
-        below <- temporary state
-        same <- temporary state
-        above <- temporary state
-        first <- temporary state
-        second <- temporary state
-        value <- localWord state
-        pure
-          ( loading
-              <> loading'
-              <> line [below, fromString " = fcmp olt double ", x, fromString ", ", y]
-              <> line [same, fromString " = fcmp oeq double ", x, fromString ", ", y]
-              <> line [above, fromString " = fcmp ogt double ", x, fromString ", ", y]
-              <> line [first, fromString " = select i1 ", above, fromString ", i64 5, i64 7"]
-              <> line [second, fromString " = select i1 ", same, fromString ", i64 3, i64 ", first]
-              <> line [value, fromString " = select i1 ", below, fromString ", i64 1, i64 ", second],
-            value
-          )
+        (code, value) <- compareDoubles state x y
+        pure (loading <> loading' <> code, value)
   _ -> Nothing
   where
     word :: Integer -> Lazy.Text.Text
@@ -2615,52 +2739,173 @@ floatInline state primitive arguments = case (primitive, map toLazyText argument
       | otherwise = pure (mempty, result)
 
 -- |
--- A primitive of structs, done where it is used. A struct is a block of
--- its own kind whose words are its fields, held unboxed: a @Double#@ as
--- its 64 bits and an @Int#@ as its word. It holds nothing that is counted.
--- Making one takes a @Double#@ that is not in a block as it is, and reads
--- any other out of its block; a field that is a @Double#@ is given as a
--- number that is not in a block, as 'floatInline' gives one.
-structInline :: State s -> Primitive -> [Builder] -> Maybe (ST s (Builder, Builder))
-structInline state primitive arguments = case (primitive, arguments) of
-  (StructNew doubles, given) -> Just $ do
-    (code, block) <- allocate state (fieldsAt + length doubles) (header structKind 0 (length doubles))
-    fields <- for (zip3 [fieldsAt ..] doubles given) $ \(index, double, value) -> do
-      (code, place) <- slot state block index
-      held <-
-        if not double
-          then pure (line [fromString "store i64 ", value, fromString ", ptr ", place])
-          else
-            if rawDouble value
-              then pure (line [fromString "store double ", value, fromString ", ptr ", place])
-              else do
-                pointer <- temporary state
-                inside <- temporary state
-                bits <- temporary state
-                pure
-                  ( line [pointer, fromString " = inttoptr i64 ", value, fromString " to ptr"]
-                      <> line [inside, fromString " = getelementptr i64, ptr ", pointer, fromString ", i64 1"]
-                      <> line [bits, fromString " = load i64, ptr ", inside]
-                      <> line [fromString "store i64 ", bits, fromString ", ptr ", place]
-                  )
-      pure (code <> held)
-    (code', value) <- word state block
-    pure (code <> mconcat fields <> code', value)
-  (StructField index double, [struct]) -> Just $ do
-    (code, pointer) <- address state struct
-    (code', place) <- slot state pointer (fieldsAt + index)
-    value <- if double then localDouble state else localWord state
-    let kind = if double then fromString " = load double, ptr " else fromString " = load i64, ptr "
-    pure (code <> code' <> line [value, kind, place], value)
+-- A primitive of the unboxed types, done where it is used. An @Int#@ is all 64
+-- bits of a word. A @Double#@ is a @double@ of LLVM where it is worked out and
+-- used in one function, and its bits everywhere else.
+--
+-- Boxing a @Double#@ makes no block yet: it gives a number that is put in one
+-- if something wants it in one (see 'localDouble'), and unboxing that is
+-- nothing at all.
+rawInline :: State s -> Primitive -> [Builder] -> Maybe (ST s (Builder, Builder))
+rawInline state primitive arguments = case (primitive, arguments) of
+  -- The number above a 1. The top bit goes.
+  (BoxInt, [given]) -> Just $ worded $ \value -> do
+    (code, bits) <- materialize state given
+    shifted <- temporary state
+    pure $
+      code
+        <> line [shifted, fromString " = shl i64 ", bits, fromString ", 1"]
+        <> line [value, fromString " = or i64 ", shifted, fromString ", 1"]
+  (UnboxInt, [given]) -> Just $ worded $ \value ->
+    pure $ line [value, fromString " = ashr i64 ", given, fromString ", 1"]
+  (BoxDouble, [given]) -> Just $ do
+    (code, double) <- real given
+    value <- localDouble state
+    pure (code <> line [value, fromString " = bitcast double ", double, fromString " to double"], value)
+  (UnboxDouble, [given])
+    | rawDouble given -> Just $ realed $ \value ->
+        pure $ line [value, fromString " = bitcast double ", given, fromString " to double"]
+    | otherwise -> Just $ realed $ \value -> do
+        pointer <- temporary state
+        place <- temporary state
+        pure $
+          line [pointer, fromString " = inttoptr i64 ", given, fromString " to ptr"]
+            <> line [place, fromString " = getelementptr i64, ptr ", pointer, fromString ", i64 1"]
+            <> line [value, fromString " = load double, ptr ", place]
+  (RawAdd, [left, right]) -> Just $ arithmetic "add" left right
+  (RawMinus, [left, right]) -> Just $ arithmetic "sub" left right
+  (RawMultiply, [left, right]) -> Just $ arithmetic "mul" left right
+  (RawNegate, [given]) -> Just $ arithmetic "sub" (number 0) given
+  (RawEqual, [left, right]) -> Just $ compared "eq" left right
+  (RawLessThenEqual, [left, right]) -> Just $ compared "sle" left right
+  -- What is over from minus one is nothing, and what goes into it is the
+  -- negative. Neither is asked of the machine, which stops at the one that
+  -- does not fit.
+  (RawQuot, [left, right]) -> Just $ worded $ \value -> do
+    (code, dividend, divisor, other) <- divided "quot" left right
+    quotient <- temporary state
+    negated <- temporary state
+    pure $
+      code
+        <> line [quotient, fromString " = sdiv i64 ", dividend, fromString ", ", divisor]
+        <> line [negated, fromString " = sub i64 0, ", dividend]
+        <> line [value, fromString " = select i1 ", other, fromString ", i64 ", negated, fromString ", i64 ", quotient]
+  (RawRem, [left, right]) -> Just $ worded $ \value -> do
+    (code, dividend, divisor, _) <- divided "rem" left right
+    pure $ code <> line [value, fromString " = srem i64 ", dividend, fromString ", ", divisor]
+  (RawDoubleBinary operation, [left, right]) -> Just $ realed $ \value -> do
+    (code, x) <- real left
+    (code', y) <- real right
+    pure $
+      code <> code' <> case lookup operation [(0, "fadd"), (1, "fsub"), (2, "fmul"), (3, "fdiv")] of
+        Just instruction -> line [value, fromString " = ", fromString instruction, fromString " double ", x, fromString ", ", y]
+        Nothing ->
+          line
+            [ value,
+              fromString " = call double @hazy_double_binary(i64 ",
+              fromString (show operation),
+              fromString ", double ",
+              x,
+              fromString ", double ",
+              y,
+              fromString ")"
+            ]
+  (RawDoubleUnary operation, [given]) -> Just $ realed $ \value -> do
+    (code, x) <- real given
+    pure $
+      code <> case operation of
+        0 -> line [value, fromString " = fneg double ", x]
+        1 -> line [value, fromString " = call double @llvm.fabs.f64(double ", x, fromString ")"]
+        5 -> line [value, fromString " = call double @llvm.sqrt.f64(double ", x, fromString ")"]
+        _ -> line [value, fromString " = call double @hazy_double_unary(i64 ", fromString (show operation), fromString ", double ", x, fromString ")"]
+  (RawDoubleCompare, [left, right]) -> Just $ do
+    (code, x) <- real left
+    (code', y) <- real right
+    (code'', value) <- compareDoubles state x y
+    pure (code <> code' <> code'', value)
   _ -> Nothing
+  where
+    worded make = do
+      value <- localWord state
+      code <- make value
+      pure (code, value)
+    realed make = do
+      value <- localReal state
+      code <- make value
+      pure (code, value)
+    -- A Double# as LLVM has it.
+    real given
+      | realNumber given = pure (mempty, given)
+      | otherwise = do
+          double <- temporary state
+          pure (line [double, fromString " = bitcast i64 ", given, fromString " to double"], double)
+    arithmetic instruction left right = worded $ \value -> do
+      (code, x) <- materialize state left
+      (code', y) <- materialize state right
+      pure $ code <> code' <> line [value, fromString " = ", fromString instruction, fromString " i64 ", x, fromString ", ", y]
+    compared condition left right = worded $ \value -> do
+      (code, x) <- materialize state left
+      (code', y) <- materialize state right
+      test <- temporary state
+      pure $
+        code
+          <> code'
+          <> line [test, fromString " = icmp ", fromString condition, fromString " i64 ", x, fromString ", ", y]
+          <> line [value, fromString " = select i1 ", test, fromString ", i64 ", nullaryOf 1, fromString ", i64 ", nullaryOf 0]
+    -- A division, once it is known not to be by nothing: what is divided, by
+    -- what, with one in the place of minus one, and whether it was that.
+    divided runtime left right = do
+      (code, dividend) <- materialize state left
+      (code', divisor) <- materialize state right
+      zero <- temporary state
+      stop <- label state
+      go <- label state
+      other <- temporary state
+      safe <- temporary state
+      pure
+        ( mconcat
+            [ code,
+              code',
+              line [zero, fromString " = icmp eq i64 ", divisor, fromString ", 0"],
+              line [fromString "br i1 ", zero, fromString ", label %", stop, fromString ", label %", go],
+              stop <> fromString ":\n",
+              line [fromString "call i64 @hazy_prim_int_", fromString runtime, fromString "(i64 1, i64 1)"],
+              line [fromString "unreachable"],
+              go <> fromString ":\n",
+              line [other, fromString " = icmp eq i64 ", divisor, fromString ", -1"],
+              line [safe, fromString " = select i1 ", other, fromString ", i64 1, i64 ", divisor]
+            ],
+          dividend,
+          safe,
+          other
+        )
+
+-- |
+-- Which of two doubles comes first, as an @Int@: 0 if the first, 1 if neither,
+-- 2 if the second, and 3 if either is not a number.
+compareDoubles :: State s -> Builder -> Builder -> ST s (Builder, Builder)
+compareDoubles state x y = do
+  below <- temporary state
+  same <- temporary state
+  above <- temporary state
+  first <- temporary state
+  second <- temporary state
+  value <- localWord state
+  pure
+    ( line [below, fromString " = fcmp olt double ", x, fromString ", ", y]
+        <> line [same, fromString " = fcmp oeq double ", x, fromString ", ", y]
+        <> line [above, fromString " = fcmp ogt double ", x, fromString ", ", y]
+        <> line [first, fromString " = select i1 ", above, fromString ", i64 5, i64 7"]
+        <> line [second, fromString " = select i1 ", same, fromString ", i64 3, i64 ", first]
+        <> line [value, fromString " = select i1 ", below, fromString ", i64 1, i64 ", second],
+      value
+    )
 
 -- |
 -- What the runtime calls a primitive.
 primitiveName :: Primitive -> String
 primitiveName = \case
   Field _ -> error "a field is read in place"
-  StructNew _ -> error "a struct is made in place"
-  StructField _ _ -> error "a field of a struct is read in place"
   Error -> "hazy_prim_error"
   PutStrLn -> "hazy_prim_put_str_ln"
   TextSnoc -> "hazy_prim_text_snoc"
@@ -2701,9 +2946,26 @@ primitiveName = \case
   IntegerQuot -> "hazy_prim_integer_quot"
   IntegerRem -> "hazy_prim_integer_rem"
   Foreign name _ -> "hazy_prim_" ++ unpack name
+  BoxInt -> inPlace
+  UnboxInt -> inPlace
+  BoxDouble -> inPlace
+  UnboxDouble -> inPlace
+  RawAdd -> inPlace
+  RawMinus -> inPlace
+  RawMultiply -> inPlace
+  RawQuot -> inPlace
+  RawRem -> inPlace
+  RawNegate -> inPlace
+  RawEqual -> inPlace
+  RawLessThenEqual -> inPlace
+  RawDoubleBinary _ -> inPlace
+  RawDoubleUnary _ -> inPlace
+  RawDoubleCompare -> inPlace
   Call _ -> error "a function of C is called by its own name"
   Export _ _ -> error "a foreign export is nothing to run"
   Wrap _ -> error "a wrapper is made in place"
+  where
+    inPlace = error "a primitive of an unboxed type is done in place"
 
 -- |
 -- A call of a function of C: what it is given made what C has, and what it
@@ -3258,6 +3520,8 @@ helpers =
   declare float @llvm.fabs.f32(float)
   declare double @llvm.sqrt.f64(double)
   declare float @llvm.sqrt.f32(float)
+  declare double @hazy_double_unary(i64, double)
+  declare double @hazy_double_binary(i64, double, double)
   declare void @hazy_free(i64)
   declare void @hazy_give(i64)
   declare void @hazy_split(i64)
@@ -3374,7 +3638,7 @@ helpers =
     br i1 %alone, label %sized, label %out
   sized:
     %fields = lshr i64 %header, 19
-    %entries = and i64 %fields, 8191
+    %entries = and i64 %fields, 4095
     %words = add i64 %entries, 2
     %small = icmp ule i64 %words, 32
     br i1 %small, label %push, label %runtime
@@ -3465,7 +3729,7 @@ helpers =
     br i1 %plain, label %sized, label %runtime
   sized:
     %fields = lshr i64 %header, 19
-    %entries = and i64 %fields, 8191
+    %entries = and i64 %fields, 4095
     %constructed = icmp eq i64 %kind, 0
     %before = select i1 %constructed, i64 1, i64 2
     %words = add i64 %entries, %before

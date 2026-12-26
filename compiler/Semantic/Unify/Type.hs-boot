@@ -9,7 +9,8 @@ import qualified Data.Kind as Kind
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import {-# SOURCE #-} Semantic.Check.Binding.Local (Equality)
 import qualified Semantic.Check.Mask as Mask
-import Semantic.Scope (Environment (..))
+import Semantic.Scope (Environment (..), Local)
+import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Semantic.Shift0 as Shift0
 import Syntax.Position (Position)
 import Prelude hiding (Functor)
@@ -28,8 +29,13 @@ type role Box nominal nominal
 type Box :: Kind.Type -> Environment -> Kind.Type
 data Box s scope
 
+arrow :: Context s scope -> Position -> Type s scope -> Type s scope -> Type s scope -> ST s ()
+shallow :: Type s scope -> ST s (Type s scope)
+representation :: Context s scope -> Position -> Type s scope -> ST s (Type s scope)
 fresh :: Type s scope -> ST s (Type s scope)
 skolem :: Type s scope -> ST s (Type s scope)
+freshes :: Strict.Vector (TypeF (Logical s scope) (Local ':+ scope)) -> ST s (Strict.Vector (Type s scope))
+skolems :: Strict.Vector (TypeF (Logical s scope) (Local ':+ scope)) -> ST s (Strict.Vector (Type s scope))
 sealed :: Context s scope -> Position -> [Type s scope] -> Type s scope -> ST s ()
 mark :: Context s scope -> Position -> Mask.Erasure -> Type s scope -> ST s ()
 unify :: Context s scope -> Position -> Type s scope -> Type s scope -> ST s ()

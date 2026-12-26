@@ -305,6 +305,7 @@ import Data.Foldable
   )
 import Data.Function (const, flip, id, ($), (.))
 import Data.Functor ((<$>))
+import Data.Kind (Representation, TYPE)
 import Data.List
   ( break,
     cycle,
@@ -415,8 +416,8 @@ realToFrac = fromRational . toRational
 seq :: a -> b -> b
 seq a b = case Strict a of Strict _ -> b
 
-($!) :: (a -> b) -> a -> b
-f $! x = x `seq` f x
+($!) :: forall (r :: Representation) a (b :: TYPE r). (a -> b) -> a -> b
+f $! x = case Strict x of Strict x -> f x
 
 until :: (a -> Bool) -> (a -> a) -> a -> a
 until p f x
@@ -426,11 +427,14 @@ until p f x
 asTypeOf :: a -> a -> a
 asTypeOf = const
 
-error :: String -> a
+-- |
+-- It gives nothing back, so it can be used where a value kept in any way is
+-- wanted.
+error :: forall (r :: Representation) (a :: TYPE r). String -> a
 error = errorCall
 
 -- There is no stack trace to leave out.
-errorWithoutStackTrace :: [Char] -> a
+errorWithoutStackTrace :: forall (r :: Representation) (a :: TYPE r). [Char] -> a
 errorWithoutStackTrace = error
 
 undefined :: a

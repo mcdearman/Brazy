@@ -7,6 +7,8 @@
 -- evidence for them, which is always a value.
 module Core.Tree.Entry where
 
+import Core.Representation (Representation)
+import qualified Core.Representation as Representation (known)
 import qualified Core.Substitute as Substitute
 import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Forall (ForallOver (..))
@@ -17,14 +19,17 @@ import Data.Void (Void)
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check)
+import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import qualified Semantic.Tree.Entry as Solved
 import Semantic.Tree.StrictnessAnnotation (StrictnessAnnotation (..))
 
 type Entry = EntryF Void
 
-newtype EntryF logical scope = Entry
+data EntryF logical scope = Entry
   { -- | The scheme of what is held.
-    entry :: ForallOver TypeF logical scope
+    entry :: !(ForallOver TypeF logical scope),
+    -- | How it is kept.
+    representation :: !Representation
   }
   deriving (Show)
 
@@ -47,26 +52,31 @@ instance Shift0.Functor (EntryF logical) where
   map = Shift.mapDefault
 
 instance Shift.Functor (EntryF logical) where
-  map category Entry {entry} =
+  map category Entry {entry, representation} =
     Entry
-      { entry = Shift.map category entry
+      { entry = Shift.map category entry,
+        representation
       }
 
 instance (logical ~ Void) => Substitute.Functor (EntryF logical) where
-  map category Entry {entry} =
+  map category Entry {entry, representation} =
     Entry
-      { entry = Substitute.map category entry
+      { entry = Substitute.map category entry,
+        representation
       }
 
 simplify :: Solved.Entry position Check scope -> Entry scope
-simplify Solved.Entry {entry, strict} =
+simplify Solved.Entry {entry, strict, representation = Solved representation} =
   Entry
     { entry = case Forall.simplify entry of
         -- A value is held as its annotation says.
         scheme@ForallOver {constraints = Value {}} -> scheme {constraints = Value {levity}}
         -- A name is a function of its evidence, which is a value whatever
         -- is written, as in GHC.
-        scheme -> scheme
+        scheme -> scheme,
+      representation = case Representation.known representation of
+        Just representation -> representation
+        Nothing -> error "a field that is kept in a way that varies"
     }
   where
     levity = case strict of
