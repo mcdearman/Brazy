@@ -380,10 +380,10 @@ step position = \case
 
 -- |
 -- A function of one parameter, bound at a scheme, that is given its
--- argument at a levity. The function that takes a name at the types it is
--- used at is given what it is used at as it is, so it is lazy: only a
--- function whose callers evaluate what they give, as its type says, is
--- given it at the strict levity.
+-- argument at a levity. Only a function whose callers evaluate what they
+-- give it, as its type says, is given it at the strict levity. The one made
+-- to take something at the types it is used at is called at once with that
+-- as it is, so it is lazy.
 lambda ::
   Position ->
   Core.Type scope ->

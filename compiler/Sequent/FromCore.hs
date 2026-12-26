@@ -791,10 +791,11 @@ lambda = lambdaWith []
 --
 -- The two say the same where both are known. The type of the definition
 -- says more where the compiler wrote the lambda itself, as for the
--- parameters "Core.Eta" adds, and where a class's default whose parameter is
--- at the class's levity is put in an instance whose levity is strict. The
--- lambda says more where it is not at the head of a definition: one given
--- to a function, given back by another, or in a method of an instance.
+-- parameters "Core.Eta" adds, which say lazy. The lambda says more where
+-- there is no definition's type to go by: a lambda given to a function or
+-- given back by one, and a method of an instance or a class's default put
+-- in an instance, where the lambda's levity was the class's variable until
+-- the default was put there.
 lambdaWith :: [Bool] -> Context s scope -> Representation -> Core.Type.Type scope -> Expression (Scope.SimpleDeclaration ':+ scope) -> ST s Producer
 lambdaWith stricts context representation given body = do
   let (declared, rest) = case stricts of
