@@ -69,85 +69,85 @@ TypeLambdaOver {
 === LLVM ===
 @"Repl.double" = internal global { i64, ptr } { i64 -9223372036854775807, ptr @"Repl.double.code" }, align 8
 
-define internal tailcc void @"Repl.double.k%0.direct"(i64 %t4, i64 %t5) {
-  call void @hazy_share(i64 %t4)
-  %f6 = add i64 %t4, %t4
-  %w7 = sub i64 %f6, 1
-  call void @hazy_erase(i64 %t4)
-  call void @hazy_erase(i64 %t4)
-  %t8 = inttoptr i64 %t5 to ptr
-  %t9 = getelementptr i64, ptr %t8, i64 1
-  %t10 = load ptr, ptr %t9
-  musttail call tailcc void %t10(i64 %t5, i64 %w7)
+define internal tailcc void @"Repl.double.k%0.direct"(i64 %t0, i64 %t1) {
+  call void @hazy_share(i64 %t0)
+  %f2 = add i64 %t0, %t0
+  %w3 = sub i64 %f2, 1
+  call void @hazy_erase(i64 %t0)
+  call void @hazy_erase(i64 %t0)
+  %t4 = inttoptr i64 %t1 to ptr
+  %t5 = getelementptr i64, ptr %t4, i64 1
+  %t6 = load ptr, ptr %t5
+  musttail call tailcc void %t6(i64 %t1, i64 %w3)
   ret void
 }
 
-define internal tailcc void @"Repl.double.k%0"(i64 %t11, i64 %t12) {
-  %t13 = inttoptr i64 %t11 to ptr
-  %t14 = getelementptr i64, ptr %t13, i64 2
-  %t15 = load i64, ptr %t14
-  %t16 = load i64, ptr %t13
-  %t17 = lshr i64 %t16, 32
-  %t18 = icmp eq i64 %t17, 1
-  br i1 %t18, label %L19, label %L20
-L19:
-  call void @hazy_open(i64 %t11)
-  br label %L21
-L20:
-  call void @hazy_share(i64 %t15)
-  %t22 = load i64, ptr %t13
-  %t23 = icmp slt i64 %t22, 0
-  %t24 = sub i64 %t22, 4294967296
-  %t25 = select i1 %t23, i64 %t22, i64 %t24
-  store i64 %t25, ptr %t13
-  br label %L21
-L21:
-  musttail call tailcc void @"Repl.double.k%0.direct"(i64 %t12, i64 %t15)
+define internal tailcc void @"Repl.double.k%0"(i64 %t0, i64 %t1) {
+  %t2 = inttoptr i64 %t0 to ptr
+  %t3 = getelementptr i64, ptr %t2, i64 2
+  %t4 = load i64, ptr %t3
+  %t5 = load i64, ptr %t2
+  %t6 = lshr i64 %t5, 32
+  %t7 = icmp eq i64 %t6, 1
+  br i1 %t7, label %L8, label %L9
+L8:
+  call void @hazy_open(i64 %t0)
+  br label %L10
+L9:
+  call void @hazy_share(i64 %t4)
+  %t11 = load i64, ptr %t2
+  %t12 = icmp slt i64 %t11, 0
+  %t13 = sub i64 %t11, 4294967296
+  %t14 = select i1 %t12, i64 %t11, i64 %t13
+  store i64 %t14, ptr %t2
+  br label %L10
+L10:
+  musttail call tailcc void @"Repl.double.k%0.direct"(i64 %t1, i64 %t4)
   ret void
 }
 
 ; @Repl.double
 define internal tailcc void @"Repl.double.code"(i64 %t0, i64 %t1, i64 %t2) {
   call void @hazy_open(i64 %t0)
-  %t30 = and i64 %t1, 1
-  %t31 = icmp ne i64 %t30, 0
-  br i1 %t31, label %L39, label %L38
-L38:
-  %t32 = inttoptr i64 %t1 to ptr
-  %t33 = getelementptr i64, ptr %t32, i64 0
-  %t34 = load i64, ptr %t33
-  %t35 = and i64 %t34, 15
-  %t36 = sub i64 %t35, 2
-  %t37 = icmp ult i64 %t36, 3
-  br i1 %t37, label %L42, label %L39
-L39:
+  %t8 = and i64 %t1, 1
+  %t9 = icmp ne i64 %t8, 0
+  br i1 %t9, label %L17, label %L16
+L16:
+  %t10 = inttoptr i64 %t1 to ptr
+  %t11 = getelementptr i64, ptr %t10, i64 0
+  %t12 = load i64, ptr %t11
+  %t13 = and i64 %t12, 15
+  %t14 = sub i64 %t13, 2
+  %t15 = icmp ult i64 %t14, 3
+  br i1 %t15, label %L20, label %L17
+L17:
   musttail call tailcc void @"Repl.double.k%0.direct"(i64 %t1, i64 %t2)
   ret void
-L42:
-  %t41 = icmp eq i64 %t35, 4
-  br i1 %t41, label %L43, label %L40
-L43:
-  %t44 = getelementptr i64, ptr %t32, i64 1
-  %t45 = load i64, ptr %t44
-  %t46 = icmp slt i64 %t34, 0
-  br i1 %t46, label %L47, label %L48
-L47:
-  call void @hazy_share(i64 %t45)
-  br label %L49
-L48:
+L20:
+  %t19 = icmp eq i64 %t13, 4
+  br i1 %t19, label %L21, label %L18
+L21:
+  %t22 = getelementptr i64, ptr %t10, i64 1
+  %t23 = load i64, ptr %t22
+  %t24 = icmp slt i64 %t12, 0
+  br i1 %t24, label %L25, label %L26
+L25:
+  call void @hazy_share(i64 %t23)
+  br label %L27
+L26:
   call void @hazy_open(i64 %t1)
-  br label %L49
-L49:
-  musttail call tailcc void @"Repl.double.k%0.direct"(i64 %t45, i64 %t2)
+  br label %L27
+L27:
+  musttail call tailcc void @"Repl.double.k%0.direct"(i64 %t23, i64 %t2)
   ret void
-L40:
-  %t26 = call ptr @hazy_take(i64 3, i64 524289)
-  %t27 = getelementptr i64, ptr %t26, i64 1
-  store ptr @"Repl.double.k%0", ptr %t27
-  %t28 = getelementptr i64, ptr %t26, i64 2
-  store i64 %t2, ptr %t28
-  %t29 = ptrtoint ptr %t26 to i64
-  musttail call tailcc void @hazy_force(i64 %t29, i64 %t1)
+L18:
+  %t4 = call ptr @hazy_take(i64 3, i64 524289)
+  %t5 = getelementptr i64, ptr %t4, i64 1
+  store ptr @"Repl.double.k%0", ptr %t5
+  %t6 = getelementptr i64, ptr %t4, i64 2
+  store i64 %t2, ptr %t6
+  %t7 = ptrtoint ptr %t4 to i64
+  musttail call tailcc void @hazy_force(i64 %t7, i64 %t1)
   ret void
 }
 
