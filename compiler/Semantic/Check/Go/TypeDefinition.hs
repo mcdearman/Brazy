@@ -9,9 +9,10 @@ module Semantic.Check.Go.TypeDefinition where
 import Control.Monad.ST (ST)
 import Core.Tree.Type ((-#>))
 import qualified Core.Tree.Type as Core
-import Data.Foldable (toList)
+import Data.Foldable (for_, toList)
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict.Vector
+import Error (superclassEquality)
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.Constraint as Constraint
 import qualified Semantic.Check.Go.Constraints as Constraints
@@ -72,6 +73,9 @@ check context kind = \case
       let kind' = TypePattern.typex parameter -#> Core.constraint
       Unify.unify context position kind' kind
       inner <- pure $ TypePattern.augment (Strict.Vector.singleton parameter) context
+      for_ constraints $ \case
+        Asking.Equality {startPosition} -> superclassEquality startPosition
+        Asking.Constraint {} -> pure ()
       constraints <- traverse (Constraint.check inner) constraints
       methods <- traverse (Method.check inner) methods
       pure $ do
@@ -225,13 +229,18 @@ requiring required constructor@Made.Constructor {shape} = case shape of
       Semantic.Lazy -> Strict.Vector.empty
       Semantic.Strict -> Strict.Vector.empty
       Semantic.Value {} -> Strict.Vector.empty
-      Semantic.Constraints constraints -> fmap ask constraints
+      Semantic.Constraints constraints -> Strict.Vector.fromList (concatMap ask constraints)
 
-ask :: Asking.Constraint Position Check scope -> Made.Asked Check (Scope.Local ':+ scope)
-ask Asking.Constraint {startPosition, classx, head, arguments} =
-  Made.Asked
-    { classx = shift classx,
-      subject = foldl call Semantic.Variable {startPosition, variable = Local.Local head} arguments
-    }
-  where
-    call function argument = Semantic.Call {startPosition, function, argument}
+-- |
+-- What a class constraint asks of a constructor's types. An equality asks
+-- for no evidence, and is said apart from these.
+ask :: Asking.Constraint Position Check scope -> [Made.Asked Check (Scope.Local ':+ scope)]
+ask = \case
+  Asking.Constraint {startPosition, classx, head, arguments} ->
+    let call function argument = Semantic.Call {startPosition, function, argument}
+     in [ Made.Asked
+            { classx = shift classx,
+              subject = foldl call Semantic.Variable {startPosition, variable = Local.Local head} arguments
+            }
+        ]
+  Asking.Equality {} -> []

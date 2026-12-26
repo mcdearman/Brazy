@@ -3,7 +3,7 @@
 -- One constraint of a context. Either a class of one of the scheme's type
 -- variables, perhaps applied to types, as in @Eq a@ or @Show (f a)@, with
 -- the variable kept by its place in 'head'; or an equality @t ~ u@, which
--- can only be here before checking.
+-- needs no evidence.
 module Semantic.Tree.Constraint where
 
 import qualified Data.Vector.Strict as Strict (Vector)
@@ -14,7 +14,6 @@ import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment ((:+)), Local)
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
-import Semantic.Stage (Unsupported)
 import Semantic.Tree.Type (Type)
 import qualified Semantic.Tree.Type as Type (anonymize)
 import Prelude hiding (head)
@@ -29,8 +28,7 @@ data Constraint position stage scope
   | Equality
       { startPosition :: !position,
         left :: !(Type position stage (Local ':+ scope)),
-        right :: !(Type position stage (Local ':+ scope)),
-        unsupported :: !(Unsupported stage)
+        right :: !(Type position stage (Local ':+ scope))
       }
   deriving (Show, Eq)
 
@@ -46,12 +44,11 @@ instance Shift.Functor (Constraint position stage) where
           head,
           arguments = fmap (Shift.map (Shift.Over category)) arguments
         }
-    Equality {startPosition, left, right, unsupported} ->
+    Equality {startPosition, left, right} ->
       Equality
         { startPosition,
           left = Shift.map (Shift.Over category) left,
-          right = Shift.map (Shift.Over category) right,
-          unsupported
+          right = Shift.map (Shift.Over category) right
         }
 
 instance FreeTypeVariables (Constraint position) where
@@ -76,10 +73,9 @@ anonymize = \case
         head,
         arguments = Type.anonymize <$> arguments
       }
-  Equality {left, right, unsupported} ->
+  Equality {left, right} ->
     Equality
       { startPosition = (),
         left = Type.anonymize left,
-        right = Type.anonymize right,
-        unsupported
+        right = Type.anonymize right
       }

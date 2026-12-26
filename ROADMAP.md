@@ -869,10 +869,44 @@ The order to take it in:
         two types that cannot be the same. But the checker has no way to
         say anything but an error: it is cells checked when first needed,
         across every module, and a warning would have to be kept with what
-        is checked and gathered where the compiler reports. Types required
-        to be the same in the type of a function, a class or an instance
-        are not read: that is its own feature, and needs a type with a
-        `forall` to carry what is required to be the same
+        is checked and gathered where the compiler reports
+- [x] Equality constraints, `(a ~ b) =>`, in the type of a function, a
+      local binding, a class's method, an instance, an annotation, an
+      argument's scheme and a field's scheme, checked as the GHC paper
+      Freddy pointed to has it (gadt-pldi.pdf; OutsideIn): equalities a
+      signature gives are in scope, and wanted ones are solved by
+      unification. A
+      scheme in Core (`Core.Tree.Forall`) carries its `equations` beside
+      its constraints. They need no evidence, so nothing is passed for
+      them at run time and a function that requires only equalities is a
+      plain value. Where the scheme is used (`Semantic.Unify.Forall
+      .instanciate`), the two sides are made the same, at the fresh
+      unknowns the scheme is used at: wanted equalities are solved by
+      unification. Where something is checked against the scheme
+      (`Semantic.Check.Scheme.augmentGeneral`), each equation is taken
+      apart as a match on a GADT constructor is (`Semantic.Unify.refine`)
+      into what it says of each rigid variable, and that is put among the
+      givens of the context, which unification and class solving already
+      consult. An instance's equalities went the same way: the old form,
+      a parameter on one side only, became a special case of the scheme's
+      equations, so `instance ([a] ~ [Int]) => C (Box a)` works too. Two
+      schemes are the same only if they say the same equations alike
+      (test `equality-constraints`; bad tests `Equality*`)
+  - Decisions. A class's own context may not hold an equality (new error
+    `SuperclassEquality`): a class has one parameter, and nothing but it
+    may be in its context, so an equality there could only fix the class
+    to one type. GHC needs superclass equalities for classes of several
+    parameters and type families, which Brazy has neither of. A given
+    equality that cannot hold, `(Int ~ Bool) =>`, or that holds a type in
+    itself, `(a ~ [a]) =>`, is taken: nothing is learnt from it, and its
+    body could only be used where the equality is wanted, which fails.
+    GHC takes these too and warns that the code cannot be reached. Two
+    schemes with equations are the same only when the equations are
+    written alike, in the same order; GHC would compare what they entail.
+    The alternative to carrying equations in Core was to substitute them
+    away when a signature is read, which works for a function's own
+    variables but not for a class's parameter in a method or a variable
+    from outside
 - [x] The kind of `Core.Tree.Expression`. The check stopped there with
       "cyclical type checking". Types defined by each other across modules
       that import each other are checked without trouble in the small
@@ -920,9 +954,8 @@ The order to take it in:
       instance requires with evidence (`Prerequisites`, in
       `Core.Tree.Constraints`): where the instance is used, what the type
       is given is made that type, and inside the instance the parameter is
-      known to be it. Types required to be the same anywhere else, in the
-      type of a function or of a class, are still not read (test
-      `instance-equality`)
+      known to be it. The equality constraints item above makes this a
+      case of what any scheme does (test `instance-equality`)
 - [ ] Instances the library lacks. `Data.Functor.Identity` and
       `Data.Functor.Compose` have theirs now, and work. `Data.Map`,
       `Data.Set` and `Data.Vector` have instances that are placeholders,

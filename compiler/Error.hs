@@ -118,7 +118,7 @@ module Error
     unsupportedFeatureStrictFunctions,
     unsupportedFeaturePolymorphicComponents,
     unsupportedFeatureGADTs,
-    unsupportedFeatureEqualityConstraints,
+    superclassEquality,
     unsupportedForeignType,
     unsupportedForeignEntity,
   )
@@ -337,6 +337,7 @@ data Type
   | NonLinear
   | LinearPattern
   | InvalidInline
+  | SuperclassEquality
   deriving (Show, Eq, Enum, Bounded)
 
 types :: Map String Type
@@ -715,8 +716,6 @@ constraintedTypeDefaulting = fromString "constrained type defaulting"
 
 runST = fromString "runST"
 
-equalityConstraints = fromString "equality constraints"
-
 unsupportedFeature :: Builder -> Position -> a
 unsupportedFeature feature position =
   errorAt UnsupportedFeature position $ fromString "unsupported feature: " <> feature
@@ -750,5 +749,10 @@ unsupportedForeignType =
 unsupportedForeignEntity :: Position -> a
 unsupportedForeignEntity = unsupportedFeature (fromString "a foreign import of other than a C function by name")
 
-unsupportedFeatureEqualityConstraints :: Position -> a
-unsupportedFeatureEqualityConstraints = unsupportedFeature equalityConstraints
+-- | A class whose context says two types are the same. A class has one
+-- parameter, and nothing else may be in its context, so this could only
+-- say what that parameter is.
+superclassEquality :: Position -> a
+superclassEquality position =
+  errorAt SuperclassEquality position $
+    fromString "a class's context cannot say that two types are the same: it could only fix the class's one parameter to one type"

@@ -4,7 +4,7 @@
 -- with what its constraints and their superclasses say is known of them.
 module Semantic.Check.Scheme where
 
-import Control.Monad (zipWithM)
+import Control.Monad (foldM, zipWithM)
 import Control.Monad.ST (ST)
 import {-# SOURCE #-} qualified Core.Builtin as Builtin
 import qualified Core.Tree.Class as Class (Class (..))
@@ -12,7 +12,7 @@ import Core.Tree.Constraint (ConstraintF (..))
 import Core.Tree.Constraints (Constraints, ConstraintsF (..))
 import qualified Core.Tree.Constraints as Constraints
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
-import Core.Tree.Forall (Forall, ForallOver (..))
+import Core.Tree.Forall (Equation, Forall, ForallOver (..))
 import qualified Core.Tree.Instanciation as Instanciation
 import Core.Tree.Type (Type)
 import Core.Tree.TypeDeclaration (assumeClass)
@@ -56,10 +56,11 @@ augmentGeneral ::
   Position ->
   Strict.Vector (Type scope) ->
   Constraints scope ->
+  Strict.Vector (Equation Void (Local ':+ scope)) ->
   Mask ->
   Context s scope ->
   ST s (Context s (Local ':+ scope))
-augmentGeneral name _ parameters constraints mask Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising}
+augmentGeneral name position parameters constraints equations mask Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising}
   | parameters <- Strict.Vector.toLazy parameters = do
       let entailed classx arguments evidence = do
             Class.Class {constraints} <- do
@@ -96,20 +97,30 @@ augmentGeneral name _ parameters constraints mask Context {termEnvironment, loca
               }
           locals = Vector.izipWith rigid parameters constraints
       () <- pure $ foldr (\map () -> foldr seq () map) () constraints
-      pure
-        Context
-          { termEnvironment = Term.Local termEnvironment,
-            localEnvironment = Local.Local locals localEnvironment,
-            typeEnvironment = Type.Local typeEnvironment,
-            equalities = shiftEquality <$> equalities,
-            defaulting = shiftDefaulting defaulting,
-            generalising
-          }
+      let inner =
+            Context
+              { termEnvironment = Term.Local termEnvironment,
+                localEnvironment = Local.Local locals localEnvironment,
+                typeEnvironment = Type.Local typeEnvironment,
+                equalities = shiftEquality <$> equalities,
+                defaulting = shiftDefaulting defaulting,
+                generalising
+              }
+          -- What the scheme says are the same type are known to be the
+          -- same inside it: each is taken apart, as a match on a
+          -- constructor of a type declared with @where@ is, into what it
+          -- says of each type variable. Two that cannot be the same tell
+          -- nothing; nothing of the scheme can be used then.
+          given context@Context {equalities} (left, right) = do
+            learnt <- Unify.refine context position (Type.Substitute.logical left) (Type.Substitute.logical right)
+            pure context {equalities = learnt ++ equalities}
+      foldM given inner equations
 
 augmentAnonymous ::
   Position ->
   Strict.Vector (Type scope) ->
   Constraints scope ->
+  Strict.Vector (Equation Void (Local ':+ scope)) ->
   Mask ->
   Context s scope ->
   ST s (Context s (Local ':+ scope))
@@ -123,8 +134,8 @@ augmentAnonymous' ::
   Mask ->
   Context s scope ->
   ST s (Context s (Local ':+ scope))
-augmentAnonymous' position ForallOver {parameters, constraints} =
-  augmentAnonymous position parameters constraints
+augmentAnonymous' position ForallOver {parameters, constraints, equations} =
+  augmentAnonymous position parameters constraints equations
 
 augmentNominal ::
   Position ->
@@ -139,6 +150,7 @@ augmentNominal position parameters constraints =
     position
     (TypePattern.typex' <$> parameters)
     (Constraints.simplify constraints)
+    (Strict.Vector.fromList (Constraints.equalities constraints))
   where
     name i = case parameters Strict.Vector.! i of
       TypePattern {name} -> name
@@ -153,11 +165,13 @@ augmentNominalNeeding ::
   Mask ->
   Context s scope ->
   ST s (Context s (Local ':+ scope))
-augmentNominalNeeding position parameters =
+augmentNominalNeeding position parameters constraints =
   augmentGeneral
     name
     position
     (TypePattern.typex' <$> parameters)
+    constraints
+    Strict.Vector.empty
   where
     name i = case parameters Strict.Vector.! i of
       TypePattern {name} -> name

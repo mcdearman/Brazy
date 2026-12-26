@@ -17,7 +17,12 @@ import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check)
+import qualified Semantic.Tree.Constraint as Solved
 import qualified Semantic.Tree.Constraints as Semantic
+import Semantic.Scope (Environment ((:+)), Local)
+import Core.Tree.Type (Type)
+import Data.Foldable (toList)
+import qualified Data.Vector.Strict as Strict.Vector
 
 type Constraints = ConstraintsF Void
 
@@ -53,12 +58,31 @@ instance Type.Substitute.Functor ConstraintsF where
         { levity = Type.Substitute.map category levity
         }
 
+-- |
+-- What a context requires with evidence. The equalities in it are left out,
+-- see 'equalities'; a context of equalities alone is that of a lazy value,
+-- as no evidence is passed for them. An empty context, @() =>@, is still a
+-- function of no evidence, worked out at each use.
 simplify :: Semantic.Constraints position Check scope -> Constraints scope
 simplify = \case
-  Semantic.Constraints constraints -> Constraints $ Constraint.simplify <$> constraints
+  Semantic.Constraints constraints
+    | not (null constraints),
+      null classes ->
+        Value {levity = Type.lazy}
+    | otherwise -> Constraints (Strict.Vector.fromList classes)
+    where
+      classes = [Constraint.simplify constraint | constraint@Solved.Constraint {} <- toList constraints]
   Semantic.Value {levity} ->
     Value
       { levity = Type.simplify levity
       }
   Semantic.Lazy -> Value {levity = Type.lazy}
   Semantic.Strict -> Value {levity = Type.strict}
+
+-- |
+-- The equalities of a context, @t ~ u@, which need no evidence.
+equalities :: Semantic.Constraints position Check scope -> [(Type (Local ':+ scope), Type (Local ':+ scope))]
+equalities = \case
+  Semantic.Constraints constraints ->
+    [(Type.simplify left, Type.simplify right) | Solved.Equality {left, right} <- toList constraints]
+  _ -> []

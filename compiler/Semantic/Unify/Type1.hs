@@ -201,10 +201,10 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
       | TypeBinding {classInstances} <- typeEnvironment Type.Table.! classx,
         Just instancex <- Map.lookup index classInstances = do
           scheme <- TypeBinding.prerequisites instancex
-          (Header.Instance {types, equated = fixed}, instanciation) <- instanciate context position (Type.Substitute.logical scheme)
+          -- What the instance requires to be the same, such as what its type
+          -- is given, is made the same as it is instanciated.
+          (Header.Instance {types}, instanciation) <- instanciate context position (Type.Substitute.logical scheme)
           sequence_ $ zipWith (unify context position) (toList types) arguments
-          -- What the instance requires its type to be given, it is given.
-          for_ fixed $ \(index, typex) -> unify context position (types Strict.Vector.! index) typex
           pure Evidence.Variable {variable, instanciation}
       where
         variable = Evidence.Direct (Type2.Index classx) index
@@ -212,10 +212,10 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
       | TypeBinding {dataInstances} <- typeEnvironment Type.Table.! index,
         Just instancex <- Map.lookup classx dataInstances = do
           scheme <- TypeBinding.prerequisites instancex
-          (Header.Instance {types, equated = fixed}, instanciation) <- instanciate context position (Type.Substitute.logical scheme)
+          -- What the instance requires to be the same, such as what its type
+          -- is given, is made the same as it is instanciated.
+          (Header.Instance {types}, instanciation) <- instanciate context position (Type.Substitute.logical scheme)
           sequence_ $ zipWith (unify context position) (toList types) arguments
-          -- What the instance requires its type to be given, it is given.
-          for_ fixed $ \(index, typex) -> unify context position (types Strict.Vector.! index) typex
           pure Evidence.Variable {variable, instanciation}
       where
         variable = Evidence.Direct classx (Type2.Index index)
