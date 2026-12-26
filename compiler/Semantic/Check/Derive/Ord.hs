@@ -122,8 +122,8 @@ compare context position typeIndex datax = do
     fromEnum <- shift . shift <$> fromEnum' context (shift typeIndex) constructors
     body <-
       pure $
-        Expression.Lambda $
-          Expression.Lambda $
+        Expression.lambda $
+          Expression.lambda $
             if null definitions
               then Expression.orderingEqual
               else

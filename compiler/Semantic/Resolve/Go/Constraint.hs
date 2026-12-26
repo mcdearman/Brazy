@@ -11,7 +11,7 @@ import qualified Semantic.Index.Type3 as Type3
 import Semantic.Resolve.Context (Context (..), (!$), (!=.*))
 import qualified Semantic.Resolve.Go.Type as Type (resolve)
 import Semantic.Scope (Environment ((:+)), Local)
-import Semantic.Stage (Equal (..), Resolve)
+import Semantic.Stage (Resolve)
 import Semantic.Tree.Constraint (Constraint (..))
 import Syntax.Position (Position)
 import qualified Syntax.Tree.Constraint as Syntax (Constraint (..))
@@ -35,6 +35,5 @@ resolve context = \case
     Equality
       { startPosition,
         left = Type.resolve context left,
-        right = Type.resolve context right,
-        unsupported = Refl
+        right = Type.resolve context right
       }

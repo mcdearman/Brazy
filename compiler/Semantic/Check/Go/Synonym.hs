@@ -37,6 +37,7 @@ check context position (annotation ::: SynonymBody {parameters, synonym}) = do
         pure
           Unsolved.TypePattern
             { name,
+              kind = Strict.Nothing,
               typex,
               position
             }

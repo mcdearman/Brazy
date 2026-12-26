@@ -57,12 +57,30 @@ data Primitive
     -- values: the world outside a program, and what changes. Nothing is
     -- known of one of these but that it is done where it is written.
     Foreign !Text !Int
-  | -- | A struct made of the values it is given, its fields. Each is said
-    -- to be a @Double#@, held as its 64 bits, or an @Int#@, held as its
-    -- word. A struct holds nothing that is counted.
-    StructNew ![Bool]
-  | -- | A field of a struct: where it is, and whether it is a @Double#@.
-    StructField !Int !Bool
+  | -- | An @Int@ made of an @Int#@, which is all 64 bits of a word: the low
+    -- 63 of them, kept above a 1 as an @Int@ is.
+    BoxInt
+  | -- | The @Int#@ that an @Int@ is of.
+    UnboxInt
+  | -- | A @Double@ made of a @Double#@, which is the 64 bits of a double.
+    BoxDouble
+  | UnboxDouble
+  | -- | Arithmetic and comparison of @Int#@s. They come round at 64 bits.
+    RawAdd
+  | RawMinus
+  | RawMultiply
+  | RawQuot
+  | RawRem
+  | RawNegate
+  | RawEqual
+  | RawLessThenEqual
+  | -- | An operator of @Double#@s, by the number the runtime knows it by.
+    RawDoubleBinary !Int
+  | -- | A function of a @Double#@, by the number the runtime knows it by.
+    RawDoubleUnary !Int
+  | -- | Which of two @Double#@s comes first, as an @Int@: 0, 1 or 2, or 3
+    -- if either is not a number.
+    RawDoubleCompare
   | -- | A function of C, called as its type says.
     Call !Foreign.Call
   | -- | Where C calls a definition by a name, as a foreign export says,
@@ -160,6 +178,23 @@ holding = \case
   Foreign name _ -> name `elem` map pack ["read_ref", "array_read", "array_index"]
   _ -> False
 
+-- |
+-- Whether what a primitive gives back is kept as its bits: see
+-- 'Sequent.Tree.raw'.
+bare :: Primitive -> Bool
+bare = \case
+  UnboxInt -> True
+  UnboxDouble -> True
+  RawAdd -> True
+  RawMinus -> True
+  RawMultiply -> True
+  RawQuot -> True
+  RawRem -> True
+  RawNegate -> True
+  RawDoubleBinary _ -> True
+  RawDoubleUnary _ -> True
+  _ -> False
+
 arity :: Primitive -> Int
 arity = \case
   Field _ -> 1
@@ -202,8 +237,21 @@ arity = \case
   IntegerSignum -> 1
   IntegerQuot -> 2
   IntegerRem -> 2
-  StructNew fields -> length fields
-  StructField _ _ -> 1
+  BoxInt -> 1
+  UnboxInt -> 1
+  BoxDouble -> 1
+  UnboxDouble -> 1
+  RawAdd -> 2
+  RawMinus -> 2
+  RawMultiply -> 2
+  RawQuot -> 2
+  RawRem -> 2
+  RawNegate -> 1
+  RawEqual -> 2
+  RawLessThenEqual -> 2
+  RawDoubleBinary _ -> 2
+  RawDoubleUnary _ -> 1
+  RawDoubleCompare -> 2
   Foreign _ count -> count
   Call Foreign.Call {arguments} -> length arguments
   Export _ _ -> 0

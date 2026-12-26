@@ -119,8 +119,8 @@ equal context position typeIndex datax = do
     definitions <- sequence definitions
     body <-
       pure $
-        Expression.Lambda $
-          Expression.Lambda $
+        Expression.lambda $
+          Expression.lambda $
             if null definitions
               then
                 Expression.true

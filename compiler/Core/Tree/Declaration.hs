@@ -118,6 +118,17 @@ simplify = \case
             }
       Semantic.Definition2.Shared shared -> Expression.simplify shared
 
+-- |
+-- A definition the compiler makes, of a scheme.
+made :: TypeLambda scope -> Forall scope -> Declaration scope
+made definition typex =
+  Declaration
+    { name = Unnamed 0,
+      definition,
+      typex,
+      arity = Arity.measure definition
+    }
+
 annotation ::
   TypeLambdaOver (Semantic.Expression Normal Check) scope ->
   Semantic.Scheme position Check scope ->

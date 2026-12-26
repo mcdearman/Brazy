@@ -60,7 +60,7 @@ instance Simplify Semantic.RightHandSide where
     Semantic.RightHandSide {body, declarations = Semantic.Declarations.Local declarations} =
       RightHandSide
         { letBody = Statements.simplify body,
-          declarations = Declarations.simplify declarations
+          declarations = Declarations.local declarations
         }
 
 instance Simplify Semantic.Expression where

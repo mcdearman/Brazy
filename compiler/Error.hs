@@ -70,6 +70,8 @@ module Error
     orderDependentUsage,
     cyclicalImports,
     unificationError,
+    representationError,
+    varyingRepresentation,
     nonUniqueConstraints,
     constraintError,
     escapingType,
@@ -105,6 +107,8 @@ module Error
     strictDeclaration,
     nestedStrictness,
     strictValueForm,
+    strictRecursive,
+    constrainedLevity,
     lazyUnboxed,
     lazyUnboxedField,
     linearUnused,
@@ -118,7 +122,7 @@ module Error
     unsupportedFeatureStrictFunctions,
     unsupportedFeaturePolymorphicComponents,
     unsupportedFeatureGADTs,
-    unsupportedFeatureEqualityConstraints,
+    superclassEquality,
     unsupportedForeignType,
     unsupportedForeignEntity,
   )
@@ -298,6 +302,8 @@ data Type
   | OrderDependentUsage
   | CyclicalImports
   | UnificationError
+  | RepresentationError
+  | VaryingRepresentation
   | NonUniqueConstraints
   | ConstraintError
   | EscapingType
@@ -333,10 +339,13 @@ data Type
   | StrictDeclaration
   | NestedStrictness
   | StrictValueForm
+  | StrictRecursive
+  | ConstrainedLevity
   | LazyUnboxed
   | NonLinear
   | LinearPattern
   | InvalidInline
+  | SuperclassEquality
   deriving (Show, Eq, Enum, Bounded)
 
 types :: Map String Type
@@ -483,6 +492,28 @@ unificationError position left right =
         fromString "`"
       ]
 
+-- |
+-- Two kinds of types whose values are kept in different ways.
+representationError :: Position -> Builder -> Builder -> a
+representationError position left right =
+  errorAt RepresentationError position $ mconcat builders
+  where
+    builders =
+      [ fromString "kind error: couldn't match `",
+        left,
+        fromString "` with `",
+        right,
+        fromString "`: the values of these types are kept in different ways. An ordinary type variable, a list, a tuple or a class is only given types of kind Type, whose values are boxed, and not Int#, Double# or a struct. Box the value first, as boxInt and boxDouble do, or hold it in a strict field of a data type"
+      ]
+
+-- |
+-- A value whose type does not say how it is kept, where that has to be
+-- known.
+varyingRepresentation :: Position -> a
+varyingRepresentation position =
+  errorAt VaryingRepresentation position $
+    fromString "how a value of this type is kept varies with a type variable, so the value cannot be bound, held or given to a function that takes it evaluated: it can only be what a function gives"
+
 nonUniqueConstraints :: Position -> a
 nonUniqueConstraints position =
   errorAt NonUniqueConstraints position $
@@ -600,7 +631,7 @@ mismatchedConstructorArguments position =
 invalidStruct :: Position -> a
 invalidStruct position =
   errorAt InvalidStruct position $
-    fromString "a struct has one constructor, written as data's is, and each of its fields is an Int# or a Double#"
+    fromString "a struct has one constructor, written as data's is"
 
 invalidNewtype :: Position -> a
 invalidNewtype position = errorAt InvalidNewtype position $ fromString "Invalid newtype definition"
@@ -651,6 +682,16 @@ strictValueForm :: Position -> a
 strictValueForm position =
   errorAt StrictValueForm position $
     fromString "a strict definition at the top of a module must already be a value: a lambda, a function with arguments, a literal of a built-in type, or a constructor; without the ! it is lazy"
+
+strictRecursive :: Position -> a
+strictRecursive position =
+  errorAt StrictRecursive position $
+    fromString "a strict local definition is evaluated where its let or where is entered, so it cannot use itself, directly or through other definitions of the same let or where, except inside a lambda or a function with arguments; without the ! it is lazy"
+
+constrainedLevity :: Position -> a
+constrainedLevity position =
+  errorAt ConstrainedLevity position $
+    fromString "a field of a type that requires something, as in forall a. Num a => a, is held as a function of the evidence for it, which is always a value, so it cannot be held at a levity as in ~!s (forall a. Num a => a): leave out the ~!s"
 
 lazyUnboxed :: Position -> a
 lazyUnboxed position =
@@ -715,8 +756,6 @@ constraintedTypeDefaulting = fromString "constrained type defaulting"
 
 runST = fromString "runST"
 
-equalityConstraints = fromString "equality constraints"
-
 unsupportedFeature :: Builder -> Position -> a
 unsupportedFeature feature position =
   errorAt UnsupportedFeature position $ fromString "unsupported feature: " <> feature
@@ -750,5 +789,10 @@ unsupportedForeignType =
 unsupportedForeignEntity :: Position -> a
 unsupportedForeignEntity = unsupportedFeature (fromString "a foreign import of other than a C function by name")
 
-unsupportedFeatureEqualityConstraints :: Position -> a
-unsupportedFeatureEqualityConstraints = unsupportedFeature equalityConstraints
+-- | A class whose context says two types are the same. A class has one
+-- parameter, and nothing else may be in its context, so this could only
+-- say what that parameter is.
+superclassEquality :: Position -> a
+superclassEquality position =
+  errorAt SuperclassEquality position $
+    fromString "a class's context cannot say that two types are the same: it could only fix the class's one parameter to one type"

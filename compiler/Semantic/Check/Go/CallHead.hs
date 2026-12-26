@@ -9,7 +9,6 @@ import Control.Monad.ST (ST)
 import qualified Core.Builtin as Builtin
 import qualified Core.Tree.Class as Class
 import Core.Tree.Class (EvidenceInfo (..))
-import Core.Tree.Type ((-#>))
 import Core.Tree.TypeDeclaration (assumeClass, assumeData)
 import qualified Data.Vector.Strict as Strict.Vector
 import qualified Semantic.Check.Instanciate.Class as ClassInstance
@@ -90,7 +89,7 @@ check
     Simple.Data.agree context selectorPosition datax instancex selectorIndex
     let selectorInfo = DataInstance.selectorInfo instancex selectorIndex
     (selected, applied) <- EntryInstance.takenWith context selectorPosition (DataInstance.selectorEntry instancex selectorIndex)
-    let typex' = DataInstance.selected instancex typeIndex selectorIndex -#> selected
+    let typex' = DataInstance.selecting instancex typeIndex selectorIndex selected
     Unify.unify context selectorPosition typex typex'
     pure $ do
       selectorInfo <- SelectorInfo.solve context selectorInfo

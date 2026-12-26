@@ -287,6 +287,28 @@ inline' time find once self producer = do
   producerx (0 :: Int) producer
 
 -- |
+-- Whether forcing a definition of the shape 'dictionary' takes is certain
+-- to give its value: whether each definition it forces on the way is of that
+-- shape too, and so on down. An instance that needs nothing is: what it
+-- forces are the instances of its superclasses. A constructor at the top of
+-- a module with strict fields has the same shape, but what it forces may
+-- fail, as in @s = S undefined@ with @data S = S !Int@, and forcing it then
+-- has to fail even where its value is not used. A definition that forces
+-- itself on the way, which strict fields can make, is not certain either.
+settled :: (Global.Global -> Maybe Producer) -> Global.Global -> Bool
+settled find = go Set.empty
+  where
+    go seen global
+      | Set.member global seen = False
+      | otherwise = case find global of
+          Just (Thunk covariable body) -> forcing (Set.insert global seen) covariable body
+          _ -> False
+    forcing seen covariable = \case
+      Cut (Global other) (Force (MuTilde _ rest)) -> go seen other && forcing seen covariable rest
+      Cut (Constructor _ _) (Covariable given) -> given == covariable
+      _ -> False
+
+-- |
 -- What forcing an instance that needs nothing gives: its fields, each a
 -- definition, or another such instance forced.
 data Field
@@ -413,7 +435,7 @@ specialize find = producer Known {instances = Map.empty, integers = Map.empty, w
       Cut (Global global) (Force (MuTilde binder@Binder {name} body))
         | Just fields <- dictionary find global ->
             let body' = statement known {instances = Map.insert name fields (instances known)} body
-             in if Set.member name (free body')
+             in if Set.member name (free body') || not (settled find global)
                   then Cut (Global global) (Force (MuTilde binder body'))
                   else body'
       Primitive (Field index) [Variable name] result

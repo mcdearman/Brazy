@@ -18,7 +18,7 @@ import Core.Tree.Type (TypeF (Logical, Variable))
 import qualified Core.Tree.Type as Type (lazy, strict)
 import qualified Core.Tree.TypeLambda as Simple (TypeLambdaOver (..))
 import qualified Core.Type.Substitute as Type.Substitute
-import Data.Foldable (toList, traverse_)
+import Data.Foldable (for_, toList, traverse_)
 import qualified Data.Kind as Kind
 import Data.List (nub)
 import qualified Data.Map as Map
@@ -46,14 +46,14 @@ import qualified Semantic.Unify.Evidence as Evidence (unify)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Semantic.Unify.Generalizable (Collected (..), Collector (..), Generalizable (..))
 import Semantic.Unify.Instanciation (Instanciation)
-import Semantic.Unify.Solve (Solve (..), solve)
+import Semantic.Unify.Solve (Solve (..), solve, solveWith)
 import Semantic.Unify.Type
   ( Box (..),
     Delay (..),
     Logical (..),
-    Type (..),
-    fresh,
     mark,
+    telescope,
+    unify,
     unshift,
   )
 import Semantic.Unify.Type1 (constrainWith)
@@ -81,8 +81,12 @@ instanciate ::
   Position ->
   ForallOver typef (Logical s scope) scope ->
   ST s (typef (Logical s scope) scope, Instanciation s scope)
-instanciate context position ForallOver {parameters, constraints, result} = do
-  fresh <- traverse fresh parameters
+instanciate context position ForallOver {parameters, constraints, equations, result} = do
+  fresh <- telescope (\kind -> Unsolved {kind, constraints = Map.empty, erasure = Mask.Erased}) parameters
+  -- What the scheme says are the same type are made the same for this use,
+  -- as anything else that has to be the same is.
+  for_ equations $ \(left, right) ->
+    unify context position (substitute fresh left) (substitute fresh right)
   strategy <- case constraints of
     Constraints constraints -> do
       evidence <- for constraints $ \Constraint {classx, head, arguments} -> do
@@ -174,10 +178,11 @@ generalizeBody position context requiring varying (Generalize run) = do
     ForallOver
       { parameters,
         constraints,
+        equations = Strict.Vector.empty,
         result
       }
       ::: do
-        parameters <- traverse (solve context position) parameters
+        parameters <- traverse (solveWith context Shift0.Shift position) parameters
         constraints <- solve context position constraints
         result <- term
         pure
@@ -237,10 +242,12 @@ generalizeBody position context requiring varying (Generalize run) = do
           Solved {} -> pure Nothing
           Skolem {} -> pure Nothing
       Reach {} -> pure Nothing
-    parameter :: STRef s (Box s (scope' ':+ scope)) -> ST s (Type s scope)
+    -- The kind of a variable made here is of the types outside, and names
+    -- none of the variables made with it.
+    parameter :: STRef s (Box s (scope' ':+ scope)) -> ST s (TypeF (Logical s scope) (Scope.Local ':+ scope))
     parameter reference =
       readSTRef reference >>= \case
-        Unsolved {kind} -> unshift fail fail kind
+        Unsolved {kind} -> Shift.shift <$> unshift fail fail kind
           where
             fail :: a
             fail = error "parameter can't fail"
@@ -261,9 +268,10 @@ mapForall ::
   MapForall typef typef' ->
   ForallOver typef (Logical s scope) scope ->
   ForallOver typef' (Logical s scope) scope
-mapForall (MapForall map) ForallOver {parameters, constraints, result} =
+mapForall (MapForall map) ForallOver {parameters, constraints, equations, result} =
   ForallOver
     { parameters,
       constraints,
+      equations,
       result = map result
     }

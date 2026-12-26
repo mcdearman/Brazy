@@ -6,6 +6,8 @@
 -- program are made into matches on one constructor at a time.
 module Core.Tree.Statements where
 
+import Core.Representation (Representation)
+import qualified Core.Representation as Representation (ofLevity)
 import qualified Core.Substitute as Substitute
 import {-# SOURCE #-} Core.Tree.Declarations (Declarations)
 import {-# SOURCE #-} qualified Core.Tree.Declarations as Declarations
@@ -37,6 +39,7 @@ import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check)
 import qualified Semantic.Tree.Body as Semantic (Body (..))
 import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
+import qualified Semantic.Tree.Expression as Semantic.Expression (Expression (..))
 import qualified Semantic.Tree.Declarations as Semantic.Declarations
 import qualified Semantic.Tree.Info.Constructor as Semantic (ConstructorInfo (..))
 import qualified Semantic.Tree.Info.Constructor as Semantic.ConstructorInfo
@@ -67,7 +70,9 @@ data Statements scope
   | -- | A name for what something is once it is evaluated, which it is
     -- before what follows: what a bang pattern on a name makes.
     LetStrict
-      { forced :: !(Expression scope),
+      { -- | How it is kept.
+        representation :: !Representation,
+        forced :: !(Expression scope),
         body :: !(Statements (Scope.SimpleDeclaration ':+ scope))
       }
   | Branch
@@ -107,9 +112,10 @@ instance Substitute.Functor Statements where
         { declaration = Substitute.map category declaration,
           body = Substitute.map (Substitute.over category) body
         }
-    LetStrict {forced, body} ->
+    LetStrict {representation, forced, body} ->
       LetStrict
-        { forced = Substitute.map category forced,
+        { representation,
+          forced = Substitute.map category forced,
           body = Substitute.map (Substitute.over category) body
         }
     Let {declarations, letBody} ->
@@ -151,7 +157,8 @@ bind Pattern.Wildcard {forced = True, typex = Solved ForallOver {parameters, con
   | null parameters,
     Value {levity} <- constraints =
       LetStrict
-        { forced = Expression.monoVariable levity check,
+        { representation = Representation.ofLevity levity,
+          forced = Expression.monoVariable levity check,
           body = Shift.map Shift.ReplaceWildcard thenx
         }
 bind Pattern.Wildcard {forced = True} _ _ = error "a bang pattern on something with a forall"
@@ -361,6 +368,12 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
                     (Expression.character_ character),
                 thenx = shift thenx
               }
+    Pattern.Integer {integer, unboxed = True}
+      | Solved instanciation <- instanciation ->
+          number instanciation (`Expression.eqWhole` integer)
+    Pattern.Float {float, unboxed = True}
+      | Solved instanciation <- instanciation ->
+          number instanciation (`Expression.eqFraction` float)
     Pattern.Integer {integer, evidence = Solved evidence, equal = Solved equal}
       | Solved instanciation <- instanciation ->
           bind
@@ -401,6 +414,23 @@ bind Pattern.Match {typex, match, instanciation} check thenx =
                     (Expression.float_ float evidence),
                 thenx = shift thenx
               }
+  where
+    -- A number of an unboxed type is compared as one.
+    number instanciation same =
+      bind
+        Pattern.Wildcard
+          { startPosition = (),
+            typex,
+            names = Map.empty,
+            forced = False
+          }
+        check
+        Bind
+          { constructor = Constructor.true,
+            levities = Strict.Vector.empty,
+            check = same (Expression1.patternVariable instanciation),
+            thenx = shift thenx
+          }
 
 replace ::
   [Bounded scope] ->
@@ -508,6 +538,16 @@ instance (guard ~ Semantic.Guard) => Simplify (Semantic.Statements guard) where
         true
         (TypeLambda.monoStrict $ Expression.simplify effect)
         (shift $ simplify after)
+    Semantic.Bind {patternx, effect = Semantic.Expression.Evaluated {representation, evaluated}, thenx} ->
+      LetStrict
+        { representation,
+          forced = Expression.simplify evaluated,
+          body =
+            bind
+              (shift $ Pattern.anonymize patternx)
+              Term.SimpleDeclaration
+              (Shift.map (Shift.Over Shift.Shift) (simplify thenx))
+        }
     Semantic.Bind {patternx, effect, thenx} ->
       letBind
         (Pattern.anonymize patternx)
@@ -515,7 +555,7 @@ instance (guard ~ Semantic.Guard) => Simplify (Semantic.Statements guard) where
         (simplify thenx)
     Semantic.Let {declarations = Semantic.Declarations.Local declarations, body} ->
       Let
-        { declarations = Declarations.simplify declarations,
+        { declarations = Declarations.local declarations,
           letBody = simplify body
         }
 
@@ -546,9 +586,10 @@ call statements argument = case statements of
       { declaration,
         body = call body (shift argument)
       }
-  LetStrict {forced, body} ->
+  LetStrict {representation, forced, body} ->
     LetStrict
-      { forced,
+      { representation,
+        forced,
         body = call body (shift argument)
       }
   Branch {left, right} ->

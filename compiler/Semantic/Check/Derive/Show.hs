@@ -12,6 +12,7 @@ import qualified Core.Tree.Class as Class
 import Core.Tree.Data (Data)
 import Core.Tree.Evidence (Evidence)
 import Core.Tree.Expression (Expression)
+import qualified Core.Representation as Representation (Representation (Boxed))
 import qualified Core.Tree.Expression as Expression
 import qualified Core.Tree.Instanciation as Instanciation
 import qualified Core.Tree.Statements as Statements
@@ -102,13 +103,13 @@ showConstructor syntax name evidence numberVariable constructorVariable
   | null evidence = show [] []
   | otherwise = show [bracket '('] [bracket ')']
   where
-    letter character = Expression.Lambda $ before character
+    letter character = Expression.lambda $ before character
     -- A bracket, which is written when the constructor is where it needs
     -- brackets. Each of the two finds that out for itself, so that what is
     -- between them is written once: it was written twice, with brackets and
     -- without, and that was half of every instance.
     bracket character =
-      Expression.Lambda $
+      Expression.lambda $
         Expression.ifx
           ( Expression.lessThenEqualInt
               (shift numberVariable)
@@ -188,7 +189,8 @@ showConstructor syntax name evidence numberVariable constructorVariable
       Constructor.Record {} -> 10
     show start end =
       Expression.Lambda
-        { body =
+        { representation = Representation.Boxed,
+          body =
             let main = map shift (sections start end)
              in foldr Expression.call Expression.lambdaVariable main
         }
@@ -257,9 +259,11 @@ showsPrec context position typeIndex datax = do
     let branch left right = Statements.Branch {left, right}
         body =
           Expression.Lambda
-            { body =
+            { representation = Representation.Boxed,
+              body =
                 Expression.Lambda
-                  { body =
+                  { representation = Representation.Boxed,
+                    body =
                       Expression.Join
                         { statements =
                             if null definitions

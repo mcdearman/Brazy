@@ -13,6 +13,7 @@ import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Type (TypeF (..))
 import Data.Traversable (for)
+import qualified Data.Strict.Maybe as Strict (Maybe (..))
 import qualified Data.Vector.Strict as Strict.Vector (imap)
 import Semantic.Tree.Combinators.Inferred (Inferred (Inferred))
 import qualified Semantic.Tree.Constraint as Semantic.Constraint (Constraint (..))
@@ -28,6 +29,7 @@ import Error
     escapingType,
     maskError,
     occurenceError,
+    representationError,
     unificationError,
   )
 import Semantic.Check.Context (Context)
@@ -49,7 +51,7 @@ import Semantic.Tree.Type (Synonym (NoSynonym))
 import qualified Semantic.Tree.Type as Semantic (Type (..))
 import Semantic.Unify.Generalizable (Collected (..), Collector (..))
 import qualified Semantic.Unify.Generalizable as Generalizable
-import Semantic.Unify.Type (Box (..), Logical (..), Type)
+import Semantic.Unify.Type (Box (..), Logical (..), Type, shallow)
 import qualified Syntax.Lexer as Lexer
 import Syntax.Position (Position)
 import qualified Syntax.Printer as Syntax (build)
@@ -71,12 +73,17 @@ data Error s where
 abort :: Position -> Error s -> ST s a
 abort position = \case
   Unify context term1 term2 -> do
+    -- Two kinds of types are told apart only by how their values are kept.
+    small1 <- small term1
+    small2 <- small term2
     unsolved <- nub <$> liftM2 (++) (collect term1) (collect term2)
     let labeled = zip unsolved [Local.Local i | i <- [0 ..]]
         temporary = temporaries (length unsolved) context
     term1 <- Syntax.build . Syntax.print . Semantic.label temporary <$> fabricate Shift.Shift labeled term1
     term2 <- Syntax.build . Syntax.print . Semantic.label temporary <$> fabricate Shift.Shift labeled term2
-    unificationError position term1 term2
+    if small1 && small2
+      then representationError position term1 term2
+      else unificationError position term1 term2
   Occurs context reference term -> do
     unsolved <- nub <$> collect term
     let labeled = zip unsolved [Local.Local i | i <- [0 ..]]
@@ -128,6 +135,14 @@ abort position = \case
     term <- Syntax.build . Syntax.print . Semantic.label temporary <$> fabricate Shift.Shift labeled term
     escapingType position term
   where
+    small :: Type s scope -> ST s Bool
+    small typex =
+      shallow typex >>= \case
+        Type universe ->
+          shallow universe >>= \case
+            Small _ -> pure True
+            _ -> pure False
+        _ -> pure False
     temporaries :: Int -> Context s scopes -> Label.Context (Scope.Local ':+ scopes)
     temporaries length context = case Context.label context of
       Label.Context {terms, locals, types} ->
@@ -226,12 +241,18 @@ abort position = \case
             }
       SchemeFunction ForallOver {parameters, constraints, result = held} result -> do
         let under = fabricateUnder category names (Shift.Over indexes) (Shift.Shift Shift.:. placed)
-            bound index _ =
-              TypePattern
-                { position = (),
-                  name = Lexer.variableIdentifier (Text.pack $ "__bound_" ++ show index),
-                  typex = Inferred
-                }
+            bound index kind = do
+              kind <- under kind
+              pure
+                TypePattern
+                  { position = (),
+                    name = Lexer.variableIdentifier (Text.pack $ "__bound_" ++ show index),
+                    kind = case kind of
+                      Semantic.SmallType {} -> Strict.Nothing
+                      _ -> Strict.Just kind,
+                    typex = Inferred
+                  }
+        parameters <- sequence $ Strict.Vector.imap bound parameters
         constraints <- case constraints of
           Value {levity = Constructor Type2.Lazy} -> pure Semantic.Lazy
           Value {levity = Constructor Type2.Strict} -> pure Semantic.Strict
@@ -250,13 +271,18 @@ abort position = \case
                 Semantic.Scheme
                   { startPosition = (),
                     implicit = False,
-                    parameters = Strict.Vector.imap bound parameters,
+                    parameters,
                     constraints,
                     result = held
                   },
               operatorPosition = (),
               result
             }
+      Type (Small representation) -> do
+        representation <- go representation
+        pure $ case representation of
+          Semantic.Constructor {constructor = Type2.Boxed} -> Semantic.SmallType {startPosition = ()}
+          _ -> Semantic.Represented {startPosition = (), representation}
       Type universe -> do
         universe <- go universe
         pure $
@@ -266,9 +292,10 @@ abort position = \case
               unsupported = Refl
             }
       Constraint -> pure $ Semantic.Constraint {startPosition = ()}
-      Small -> pure $ Semantic.Small {startPosition = (), unsupported = Refl}
+      Small _ -> pure $ Semantic.Small {startPosition = (), unsupported = Refl}
       Large -> pure $ Semantic.Large {startPosition = (), unsupported = Refl}
       Universe -> pure $ Semantic.Universe {startPosition = (), unsupported = Refl}
       Levity -> pure $ Semantic.Levity {startPosition = ()}
+      Representation -> pure $ Semantic.Representation {startPosition = ()}
       where
         go = fabricateUnder category names indexes placed

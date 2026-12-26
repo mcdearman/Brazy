@@ -5,6 +5,7 @@
 -- "Semantic.Tree.Info.Selector".
 module Semantic.Check.Temporary.SelectorInfo where
 
+import Core.Representation (Representation)
 import qualified Data.Vector.Strict as Strict (Vector)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import qualified Semantic.Tree.Info.Selector as Solved
@@ -15,7 +16,8 @@ data SelectorInfo s scope
   = Newtype
   | Uniform
       { position :: !Position,
-        levity :: !(Unify.Type s scope)
+        levity :: !(Unify.Type s scope),
+        whole :: !Representation
       }
   | Disjoint
       { position :: !Position,
@@ -35,9 +37,9 @@ data Select s scope
 solve :: Context s scope -> SelectorInfo s scope -> Unify.Solve s (Solved.SelectorInfo scope)
 solve context = \case
   Newtype -> pure Solved.Newtype
-  Uniform {position, levity} -> do
+  Uniform {position, levity, whole} -> do
     levity <- Unify.solve context position levity
-    pure Solved.Uniform {levity}
+    pure Solved.Uniform {levity, whole}
   Disjoint {position, select} -> do
     select <- traverse (solveSelect context position) select
     pure Solved.Disjoint {select}

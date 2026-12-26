@@ -8,6 +8,7 @@
 -- "Semantic.Check.Temporary.SelectorInfo".
 module Semantic.Tree.Info.Selector where
 
+import Core.Representation (Representation (Boxed))
 import qualified Core.Tree.Instanciation as Simple (Instanciation)
 import qualified Core.Tree.Type as Simple (Type)
 import qualified Data.Vector.Strict as Strict (Vector)
@@ -18,7 +19,9 @@ import qualified Semantic.Shift0 as Shift0
 data SelectorInfo scope
   = Newtype
   | Uniform
-      { levity :: !(Simple.Type scope)
+      { levity :: !(Simple.Type scope),
+        -- | How what it is a field of is kept: a struct is not boxed.
+        whole :: !Representation
       }
   | Disjoint
       { select :: !(Strict.Vector (Select scope))
@@ -39,6 +42,13 @@ data SelectorInfo scope
 instance Scope.Show SelectorInfo where
   showsPrec = showsPrec
 
+-- |
+-- How what a field is selected from is kept.
+from :: SelectorInfo scope -> Representation
+from = \case
+  Uniform {whole} -> whole
+  _ -> Boxed
+
 data Select scope
   = Select
       { entryCount :: !Int,
@@ -56,7 +66,7 @@ instance Shift0.Functor SelectorInfo where
 instance Shift.Functor SelectorInfo where
   map category = \case
     Newtype -> Newtype
-    Uniform {levity} -> Uniform {levity = Shift.map category levity}
+    Uniform {levity, whole} -> Uniform {levity = Shift.map category levity, whole}
     Disjoint {select} -> Disjoint {select = Shift.map category <$> select}
     Constrained {instanciation} -> Constrained {instanciation = Shift.map category instanciation}
     ConstrainedNewtype {instanciation} -> ConstrainedNewtype {instanciation = Shift.map category instanciation}

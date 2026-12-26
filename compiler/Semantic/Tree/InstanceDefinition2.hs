@@ -91,10 +91,10 @@ instance Traversable2 (Annotation origin) where
 data Header stage scope = Header
   { parameters :: !(Strict.Vector (TypePattern Position stage scope)),
     prerequisites :: !(Constraints Position stage scope),
-    -- | The parameters that are required to be particular types, once the
-    -- instance is checked: see 'Core.Tree.Forall.Instance'. Before that they are
-    -- among what is required.
-    equated :: !(Strict.Vector (Int, Semantic.Type Position stage (Local ':+ scope))),
+    -- | The types that are required to be the same, once the instance is
+    -- checked: see 'Core.Tree.Forall.Instance'. Before that they are among
+    -- what is required.
+    equated :: !(Strict.Vector (Semantic.Type Position stage (Local ':+ scope), Semantic.Type Position stage (Local ':+ scope))),
     -- | What the instance requires with evidence, once it is checked. For
     -- most instances this is what was written. For one from a @deriving@
     -- clause nothing was written, and it is worked out.
@@ -114,6 +114,6 @@ instance Shift.Functor (Header stage) where
       { parameters = Shift.map category <$> parameters,
         prerequisites = Shift.map category prerequisites,
         needed = Shift.map category needed,
-        equated = fmap (\(index, typex) -> (index, Shift.map (Shift.Over category) typex)) equated,
+        equated = fmap (\(left, right) -> (Shift.map (Shift.Over category) left, Shift.map (Shift.Over category) right)) equated,
         lenient
       }

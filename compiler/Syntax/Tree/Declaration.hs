@@ -467,7 +467,8 @@ parse =
         unnamed index =
           TypePattern.TypePattern
             { position = typePosition,
-              name = Lexer.variableIdentifier (Text.pack ("t" ++ show index))
+              name = Lexer.variableIdentifier (Text.pack ("t" ++ show index)),
+              kind = Strict.Nothing
             }
     -- The calling convention and the safety are those of a C call, and are
     -- not kept.

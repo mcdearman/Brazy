@@ -2,6 +2,8 @@
 
 module Core.Tree.Declaration where
 
+import {-# SOURCE #-} Core.Tree.Expression (Expression)
+import {-# SOURCE #-} Core.Tree.Forall (Forall)
 import Core.Tree.TypeLambda (TypeLambdaOver)
 import Data.Kind (Type)
 import Semantic.Layout (Normal)
@@ -17,6 +19,8 @@ type Declaration :: Environment -> Type
 data Declaration scope
 
 instance Shift0.Functor Declaration
+
+made :: TypeLambdaOver Expression scope -> Forall scope -> Declaration scope
 
 annotation ::
   TypeLambdaOver (Semantic.Expression Normal Check) scope ->
