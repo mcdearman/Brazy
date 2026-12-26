@@ -85,6 +85,8 @@ kind pure typex constructor = \case
     Type2.Word32 -> dataKind
     Type2.Word64 -> dataKind
     Type2.RealWorld -> Type.typex
+    Type2.AnonymousForall -> Type.typex -#> Type.typex
+    Type2.AnonymousExists -> Type.typex -#> Type.typex
     Type2.Char -> Type.typex
     Type2.ST -> Type.typex -#> Type.typex -#> Type.typex
     Type2.Arrow -> Type.typex -#> Type.typex -#> Type.typex

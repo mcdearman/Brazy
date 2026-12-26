@@ -2514,7 +2514,7 @@ is one that nothing else holds. Reuse wants the second.
   `STRef` is; arrays in a region; and Aith's direct ST arrows, which run
   their effects when applied rather than giving an action.
 - **First-class polymorphism** beyond polymorphic components: see the
-  next section.
+  next section (P1 to P4, and anonymous newtypes, F1).
 
 ### First-class polymorphism and subsumption
 
@@ -2645,6 +2645,52 @@ newtypes and even more with PTIAT".
       a context is accepted and changes nothing, as in GHC (Freddy: "not
       allowed (or slightly ignored)"); Brazy ignores it rather than refuse
       it, since GHC code writes it.
+- [x] F1. Anonymous newtypes, as QML has them ("QML: Explicit First-Class
+      Polymorphism for ML", Russo and Vytiniotis; Freddy: "Aith
+      implemented QML which is just anonymous newtypes"). `newtype t` is a
+      type of its own around `t`, made with the expression `newtype e` and
+      taken apart with the pattern `newtype p`:
+
+      ```haskell
+      type Identity = newtype (forall a. a -> a)
+      pair :: Identity -> (Int, Bool)
+      pair (newtype f) = (f 1, f True)
+      ids = [newtype id, newtype (\x -> x)] :: [Identity]
+
+      type Counter = newtype (exists s. (s, s -> s, s -> Int))
+      counter = newtype (0 :: Int, (+ 1), id) :: Counter
+      run (newtype (start, step, out)) = out (step (step start))
+      ```
+
+      QML's universal type `∀α.τ` is `newtype (forall a. t)`, and its
+      existential `∃α.τ` is `newtype (exists a. t)`; its introduction
+      `{σ} e` is `newtype e` where the type is known (from a signature, a
+      constructor's field, or `newtype (e :: forall a. t)`), and its
+      elimination `e {σ}` and `open {∃..} x = u in e` are the pattern
+      `newtype p`. Where nothing says which newtype is wanted, one is made
+      around the type found, monomorphic, as QML never infers a quantified
+      type: `newtype 'c' :: newtype Char`. Matching a universal one names
+      the scheme, as a polymorphic field's pattern does (QML needs the
+      annotation at elimination too; Brazy takes it from the type of what
+      is matched, which is always known there or an error). Matching an
+      existential one makes the types it hides stand for themselves alone,
+      as a GADT constructor's hidden types do, so they may not escape
+      (EscapingType) and a binding may not open one (RefiningBinding).
+
+      Choices made here. The syntax uses the keyword `newtype`, which no
+      Haskell 2010 expression, pattern or type can hold, so it needs no
+      pragma; `exists` is a keyword only right after `newtype (`. Two
+      anonymous newtypes are the same type if what they hold is: schemes
+      are compared up to the names of their variables, as QML compares
+      them. Nothing is left of the newtype where the program runs: a
+      universal one is the polymorphic value (a function of its evidence
+      if it has a context), and an existential one is what it holds.
+      An existential cannot require anything of what it hides
+      (`exists a. Show a => t`): that would hold evidence beside the value,
+      as a GADT constructor's context does, and is left out to keep the
+      newtype nothing at run time. In Core the types are the builtins
+      `AnonymousForall t` and `AnonymousExists (forall a. t)`, so the
+      unifier needs nothing new.
 
 ## Open questions
 

@@ -195,6 +195,11 @@ abort position = \case
                 constructor,
                 synonym = NoSynonym
               }
+      -- An anonymous newtype is written as it is written in a signature.
+      Call (Constructor anonymous) argument
+        | Just existential <- anonymity anonymous -> do
+            inner <- go argument
+            pure $ Semantic.Anonymous {startPosition = (), existential, inner}
       Call function argument -> do
         function <- go function
         argument <- go argument
@@ -255,6 +260,10 @@ abort position = \case
       Levity -> pure $ Semantic.Levity {startPosition = ()}
       where
         go = fabricateUnder category names indexes placed
+        anonymity = \case
+          Type2.AnonymousForall -> Just False
+          Type2.AnonymousExists -> Just True
+          _ -> Nothing
         fabricateScheme ForallOver {parameters, constraints, result = held} = do
           let under = fabricateUnder category names (Shift.Over indexes) (Shift.Shift Shift.:. placed)
               bound index _ =

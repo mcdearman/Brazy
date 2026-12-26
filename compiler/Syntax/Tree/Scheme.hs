@@ -79,6 +79,27 @@ parseForall = do
   parseWith (const (scheme startPosition)) (pure (Just parameters)) (Just parameters) Type.parse Type.parse3
 
 -- |
+-- What an anonymous newtype that hides types holds: @exists a. t@. Nothing
+-- can be required of what it hides.
+parseExists :: Parser (Scheme Position)
+parseExists = make <$> position <* token "exists" <*> (Strict.Vector.fromList <$> many TypePattern.parse) <* token "." <*> Type.parse
+  where
+    make startPosition parameters result = Explicit {startPosition, parameters, constraints = Lazy, result}
+
+-- |
+-- An existential as it is written, with @exists@.
+printExists :: Scheme unit -> Printed
+printExists = \case
+  Explicit {parameters, result} ->
+    mconcat
+      [ Printer.token "exists",
+        foldMap (\TypePattern.TypePattern {name} -> Variable.print name) parameters,
+        Printer.token ".",
+        Type.print result
+      ]
+  Implicit {result} -> Type.print result
+
+-- |
 -- A scheme with a context and no @forall@: @Num a => a@.
 parseConstrained :: Parser (Scheme Position)
 parseConstrained =

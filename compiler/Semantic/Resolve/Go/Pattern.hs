@@ -99,6 +99,8 @@ selections patternx = Map.map single (selections patternx)
             List {items} -> select (toList items)
           -- What says its type is matched against the same.
           Signature {patternx} -> selections patternx
+          -- What an anonymous newtype holds is matched against the same.
+          Unwrap {patternx} -> selections patternx
 
 resolve :: Context scope -> Syntax.Pattern Position -> Pattern Position Resolve scope
 resolve context = \case
@@ -145,6 +147,12 @@ resolve context = \case
   -- The type a pattern says is resolved as a signature's is. A type
   -- variable that is not in scope is one of its own, so a pattern may say
   -- only part of its type.
+  Syntax.Unwrap {startPosition, patternx} ->
+    Unwrap
+      { names = Map.empty,
+        patternx = resolve context patternx,
+        startPosition
+      }
   Syntax.Signature {startPosition, patternx, signature} ->
     Signature
       { names = Map.empty,

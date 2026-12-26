@@ -207,6 +207,7 @@ executable hazy
     Semantic.Tree.Info.Method
     Semantic.Tree.Info.Selector
     Semantic.Tree.Info.Update
+    Semantic.Check.Anonymous
     Semantic.Check.Arrow
     Semantic.Check.ValueForm
     Semantic.Check.Binding.Local

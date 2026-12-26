@@ -1062,6 +1062,7 @@ instance Simplify Semantic.Expression where
     Semantic.Do {dox} -> simplify dox
     Semantic.RunST {imperative} -> Run {imperative = simplify imperative}
     Semantic.RunSTAlone {} -> error "runST with no action is checked away"
+    Semantic.Wrap {} -> error "an anonymous newtype is checked away"
     -- Away from a call, what is to be evaluated first is only what it is.
     Semantic.Evaluated {evaluated} -> simplify evaluated
     Semantic.Generalized {expression = Known TypeLambdaOver {parameters, constraints, result}} ->

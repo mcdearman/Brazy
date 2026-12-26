@@ -76,6 +76,14 @@ data Type position stage scope
       { startPosition :: !position,
         scheme :: !(Scheme position stage scope)
       }
+  | -- | An anonymous newtype, as QML's quantified types are, around a
+    -- type. One that hides types holds a 'Quantified' with the types it
+    -- hides as its variables.
+    Anonymous
+      { startPosition :: !position,
+        existential :: !Prelude.Bool,
+        inner :: !(Type position stage scope)
+      }
   | LiftedList
       { startPosition :: !position,
         items :: !(Strict.Vector1 (Type position stage scope))
@@ -165,6 +173,8 @@ instance Shift.Functor (Type stage position) where
         { startPosition,
           scheme = Shift.map category scheme
         }
+    Anonymous {startPosition, existential, inner} ->
+      Anonymous {startPosition, existential, inner = Shift.map category inner}
     LiftedList {startPosition, items} ->
       LiftedList
         { startPosition,
@@ -210,6 +220,7 @@ instance FreeTypeVariables (Type position) where
           freeTypeVariables target result
         ]
     Quantified {scheme} -> freeTypeVariables target scheme
+    Anonymous {inner} -> freeTypeVariables target inner
     LiftedList {items} -> foldMap (freeTypeVariables target) items
     Type {universe} -> freeTypeVariables target universe
     SmallType {} -> []
@@ -304,6 +315,8 @@ anonymize = \case
       { startPosition = (),
         scheme = Scheme.anonymize scheme
       }
+  Anonymous {existential, inner} ->
+    Anonymous {startPosition = (), existential, inner = anonymize inner}
   LiftedList {items} ->
     LiftedList
       { startPosition = (),

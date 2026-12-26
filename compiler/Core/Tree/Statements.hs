@@ -131,6 +131,7 @@ solvedType = \case
   Pattern.Wildcard {typex = Solved typex} -> typex
   Pattern.Match {typex = Solved typex} -> typex
   Pattern.Signature {} -> error "a pattern the checker does not leave"
+  Pattern.Unwrap {} -> error "a pattern the checker does not leave"
 
 letBind :: Pattern () Check scope -> TypeLambda scope -> Statements (Scope.Pattern ':+ scope) -> Statements scope
 letBind patternx check thenx =
@@ -142,6 +143,7 @@ letBind patternx check thenx =
 bind :: Pattern () Check scope -> Term.Index scope -> Statements (Scope.Pattern ':+ scope) -> Statements scope
 -- The checker reads what a pattern says of its type and leaves the pattern.
 bind Pattern.Signature {} _ _ = error "a pattern the checker does not leave"
+bind Pattern.Unwrap {} _ _ = error "a pattern the checker does not leave"
 bind Pattern.Wildcard {forced = False} check thenx =
   Shift.map (Shift.Rename check Shift.:. Shift.ReplaceWildcard) thenx
 -- A bang pattern on a name: what is matched is evaluated, and the name is

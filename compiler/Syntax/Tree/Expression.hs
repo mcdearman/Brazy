@@ -227,6 +227,14 @@ data Expression position
         tail :: !(Infix position)
       }
   | -- |
+    -- > newtype e
+    --
+    -- What an anonymous newtype holds, made into one.
+    Wrap
+      { startPosition :: !position,
+        wrapped :: !(Expression position)
+      }
+  | -- |
     -- > - e
     Negate
       { startPosition :: !position,
@@ -375,9 +383,11 @@ parse4 =
       float False <$> position <*> decimal,
       float True <$> position <*> Parser.unboxedDecimal,
       character <$> position <*> char,
-      string <$> position <*> text
+      string <$> position <*> text,
+      wrap <$> position <* token "newtype" <*> parse4
     ]
   where
+    wrap startPosition wrapped = Wrap {startPosition, wrapped}
     variable variable = Variable {variable}
     constructor constructor = Constructor {constructor}
     cons startPosition = Cons {startPosition}

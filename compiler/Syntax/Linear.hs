@@ -166,6 +166,7 @@ whole = \case
   Pattern.Tuple {elements} -> foldr (seq . whole) () elements
   Pattern.List {items} -> foldr (seq . whole) () items
   Pattern.Signature {patternx} -> whole patternx
+  Pattern.Unwrap {patternx} -> whole patternx
   Pattern.Strict {patternx} -> whole patternx
   Pattern.Cons {head, tail} -> whole head `seq` whole tail
   Pattern.Infix {left, right} -> whole left `seq` whole (PatternInfix.toPattern right)
@@ -330,6 +331,7 @@ uses environment = \case
   Expression.Infix {left, operator, right} -> chain [left] [Just operator] right
   Expression.InfixCons {head, tail} -> chain [head] [Nothing] tail
   Expression.Negate {negative} -> many (infixed negative)
+  Expression.Wrap {wrapped} -> go wrapped
   Expression.LeftSection {leftSection, operator} -> calling (operatorHead operator) [Just (infixed leftSection)]
   Expression.LeftSectionCons {leftSection} -> infixed leftSection
   Expression.RightSection {operator, rightSection} -> calling (operatorHead operator) [Nothing, Just (infixed rightSection)]

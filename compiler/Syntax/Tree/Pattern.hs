@@ -137,6 +137,14 @@ data Pattern position
         patternx :: !(Pattern position)
       }
   | -- |
+    -- > newtype p
+    --
+    -- What an anonymous newtype holds, matched.
+    Unwrap
+      { startPosition :: !position,
+        patternx :: !(Pattern position)
+      }
+  | -- |
     -- > (x :: t)
     Signature
       { startPosition :: !position,
@@ -193,6 +201,7 @@ instance TermBindingVariables Pattern where
     List {items} -> foldMap termBindingVariables items
     Irrefutable {patternx} -> termBindingVariables patternx
     Signature {patternx} -> termBindingVariables patternx
+    Unwrap {patternx} -> termBindingVariables patternx
     Strict {patternx} -> termBindingVariables patternx
     Cons {head, tail} -> termBindingVariables head ++ termBindingVariables tail
     Infix {left, right} -> termBindingVariables left ++ termBindingVariables right
@@ -281,6 +290,7 @@ parse2 =
       string <$> position <*> text,
       wildcard <$> position <* token "_",
       irrefutable <$> position <*> (token "~" *> parse2),
+      unwrap <$> position <*> (token "newtype" *> parse2),
       strict <$> position <*> (Parser.token' Lexer.Bang *> parse2)
     ]
   where
@@ -325,6 +335,7 @@ parse2 =
         }
 
     list startPosition items = List {startPosition, items}
+    unwrap startPosition patternx = Unwrap {startPosition, patternx}
 
     integer unboxed startPosition integer = Integer {startPosition, integer, unboxed}
 

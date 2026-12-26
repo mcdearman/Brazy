@@ -151,6 +151,20 @@ data Type position
         scheme :: !(Scheme position)
       }
   | -- |
+    -- > newtype (forall a. t)
+    -- > newtype (exists a. t)
+    --
+    -- An anonymous newtype, as QML's quantified types are: a type of its
+    -- own around what it holds, which is made and taken apart by saying
+    -- @newtype@, never by itself. What it holds is any type; one with a
+    -- forall is first-class polymorphism, and one with an @exists@ hides
+    -- the types it names. An existential's inner type is a 'Quantified'.
+    Anonymous
+      { startPosition :: !position,
+        existential :: !Bool,
+        inner :: !(Type position)
+      }
+  | -- |
     -- > 'C
     Lifted
       { startPosition :: !position,
@@ -222,6 +236,7 @@ instance FreeTypeVariables Type where
       freeTypeVariables parameter ++ freeTypeVariables region ++ freeTypeVariables result
     SchemeFunction {parameterScheme, result} -> Scheme.free parameterScheme ++ freeTypeVariables result
     Quantified {scheme} -> Scheme.free scheme
+    Anonymous {inner} -> freeTypeVariables inner
     Lifted {} -> mempty
     LiftedCons {} -> mempty
     LiftedList {items} -> foldMap freeTypeVariables items
@@ -301,6 +316,9 @@ parse2 = typex <$ token "type" <*> position <*> parse3 <|> foldl1 call <$> some 
 
 print2 :: Type unit -> Printed
 print2 = \case
+  Anonymous {existential = True, inner = Quantified {scheme}} ->
+    mconcat [Printer.token "newtype", Printer.token "(", Scheme.printExists scheme, Printer.token ")"]
+  Anonymous {inner} -> mconcat [Printer.token "newtype", print3 inner]
   Type {universe} -> mconcat [Printer.token "type", print3 universe]
   Call {function, argument} -> mconcat [print2 function, print3 argument]
   typex -> print3 typex
@@ -322,6 +340,7 @@ parse3 =
       listing <$> position <* try (betweenBrackets (pure ())),
       list <$> position <*> betweenBrackets parse,
       star <$> position <* token "*",
+      anonymous <$> position <* token "newtype" <*> asum [try (betweenParens existential), (,) False <$> parse3],
       try $
         token "'"
           *> asum
@@ -346,6 +365,8 @@ parse3 =
     tuple startPosition (Right (e : e1 : es)) = Tuple {startPosition, elements = Strict.fromList'' e e1 es}
     star startPosition = Star {startPosition}
     quantified startPosition scheme = Quantified {startPosition, scheme}
+    anonymous startPosition (existential, inner) = Anonymous {startPosition, existential, inner}
+    existential = (,) True <$> (quantified <$> position <*> Scheme.parseExists)
 
 print3 :: Type unit -> Printed
 print3 = \case

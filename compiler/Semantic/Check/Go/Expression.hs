@@ -46,6 +46,8 @@ import qualified Semantic.Check.Go.Body as Body
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.Simple.Data as Simple.Data
 import qualified Semantic.Check.QuickLook as QuickLook
+import qualified Semantic.Check.Anonymous as Anonymous
+import Semantic.Unify.Type (instanced)
 import qualified Semantic.Check.Subsume as Subsume
 import Semantic.Check.Scheme (instanciate)
 import qualified Semantic.Check.Scheme as Rigid (augmentAnonymous)
@@ -662,6 +664,31 @@ rho context typex Semantic.Annotation {expression = Explicit expression, operato
 -- > forall s. ST s a
 --
 -- for the type @a@ that is wanted.
+-- What an anonymous newtype holds is checked against what it is around:
+-- whatever its variables are, if it has a forall of its own, and at types
+-- yet to be found for those it hides, if it hides some. Nothing is left of
+-- the newtype where the program runs. A newtype whose type is not known is
+-- one around the type the expression is found to have, or the type it is
+-- said to have, as in @newtype (e :: forall a. a -> a)@.
+rho context typex Semantic.Wrap {startPosition, wrapped} =
+  Anonymous.wanted typex >>= \case
+    Just (Prelude.False, inner) -> check context inner wrapped
+    Just (Prelude.True, inner) ->
+      Unify.quantified inner >>= \case
+        Just ForallOver {parameters, result} -> do
+          witnesses <- traverse Unify.fresh parameters
+          check context (instanced witnesses result) wrapped
+        Nothing -> check context inner wrapped
+    Nothing -> case wrapped of
+      Semantic.Annotation {annotation} -> do
+        annotation <- Annotation.checkAnnotation context annotation
+        let inner = Type.Substitute.logical (Forall.quantified (Forall.simplify annotation))
+        Unify.unify context startPosition typex (Anonymous.around inner)
+        check context inner wrapped
+      _ -> do
+        inner <- Unify.fresh Core.typex
+        Unify.unify context startPosition typex (Anonymous.around inner)
+        check context inner wrapped
 rho _ _ Semantic.RunSTAlone {startPosition} = badRunSTCall startPosition
 rho context typex Semantic.RunST {startPosition, imperative} = do
   let state = Core.Variable (Local.Local 0)

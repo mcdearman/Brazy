@@ -134,6 +134,8 @@ resolve context = \case
         operatorPosition,
         result = resolve context result
       }
+  Syntax.Anonymous {startPosition, existential, inner} ->
+    Anonymous {startPosition, existential, inner = resolve context inner}
   Syntax.Quantified {startPosition, scheme} ->
     Quantified
       { startPosition,

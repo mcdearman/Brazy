@@ -18,6 +18,11 @@ data Index scope
   | ST
   | IO
   | RealWorld
+  | -- | An anonymous newtype, @newtype t@, around the type it is given.
+    AnonymousForall
+  | -- | An anonymous newtype that hides types, @newtype (exists a. t)@,
+    -- around the scheme of what it holds.
+    AnonymousExists
   | Arrow
   | List
   | NonEmpty
@@ -100,6 +105,8 @@ split = \case
   ST -> Builtin ST
   IO -> Builtin IO
   RealWorld -> Builtin RealWorld
+  AnonymousForall -> Builtin AnonymousForall
+  AnonymousExists -> Builtin AnonymousExists
   Arrow -> Builtin Arrow
   List -> Builtin List
   NonEmpty -> Builtin NonEmpty
