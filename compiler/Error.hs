@@ -105,6 +105,8 @@ module Error
     strictDeclaration,
     nestedStrictness,
     strictValueForm,
+    strictRecursive,
+    constrainedLevity,
     lazyUnboxed,
     lazyUnboxedField,
     linearUnused,
@@ -333,6 +335,8 @@ data Type
   | StrictDeclaration
   | NestedStrictness
   | StrictValueForm
+  | StrictRecursive
+  | ConstrainedLevity
   | LazyUnboxed
   | NonLinear
   | LinearPattern
@@ -651,6 +655,16 @@ strictValueForm :: Position -> a
 strictValueForm position =
   errorAt StrictValueForm position $
     fromString "a strict definition at the top of a module must already be a value: a lambda, a function with arguments, a literal of a built-in type, or a constructor; without the ! it is lazy"
+
+strictRecursive :: Position -> a
+strictRecursive position =
+  errorAt StrictRecursive position $
+    fromString "a strict local definition is evaluated where its let or where is entered, so it cannot use itself, directly or through other definitions of the same let or where, except inside a lambda or a function with arguments; without the ! it is lazy"
+
+constrainedLevity :: Position -> a
+constrainedLevity position =
+  errorAt ConstrainedLevity position $
+    fromString "a field of a type that requires something, as in forall a. Num a => a, is held as a function of the evidence for it, which is always a value, so it cannot be held at a levity as in ~!s (forall a. Num a => a): leave out the ~!s"
 
 lazyUnboxed :: Position -> a
 lazyUnboxed position =

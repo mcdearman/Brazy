@@ -1,0 +1,6 @@
+s: Prelude.undefined
+strictPair: Prelude.undefined
+lazyPair: fine
+lazyResult: fine
+strictResult: Prelude.undefined
+fine: fine

@@ -515,7 +515,7 @@ instance (guard ~ Semantic.Guard) => Simplify (Semantic.Statements guard) where
         (simplify thenx)
     Semantic.Let {declarations = Semantic.Declarations.Local declarations, body} ->
       Let
-        { declarations = Declarations.simplify declarations,
+        { declarations = Declarations.local declarations,
           letBody = simplify body
         }
 

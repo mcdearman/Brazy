@@ -16,7 +16,7 @@ import qualified Core.Foreign as Foreign
 import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Declaration (Declaration (..))
 import Core.Tree.Declarations (Declarations (..))
-import qualified Core.Tree.Declarations as Declarations (none)
+import qualified Core.Tree.Declarations as Declarations (forced, none)
 import Core.Tree.Evidence (Evidence)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Core.Tree.EvidenceSet (EvidenceSet (..))
@@ -1109,7 +1109,7 @@ generateDeclarations ::
   Context s scope ->
   Declarations (Scope.Declaration ':+ scope) ->
   ST s (Context s (Scope.Declaration ':+ scope), [(Text, Producer)], [Text])
-generateDeclarations context Declarations {terms, classInstances, dataInstances} = do
+generateDeclarations context declarations@Declarations {terms, classInstances, dataInstances} = do
   -- A local definition is called what the program calls it, with a name of
   -- the compiler's after it to keep it apart from any other of that name.
   variables <- for terms $ \Declaration {name} -> do
@@ -1133,13 +1133,9 @@ generateDeclarations context Declarations {terms, classInstances, dataInstances}
   classBindings <- instanceBindings classVariables classInstances
   dataBindings <- instanceBindings dataVariables dataInstances
   -- A definition whose scheme is strict is evaluated where the
-  -- declarations are entered, in the order they are written.
-  let stricts =
-        [ name
-        | (name, Declaration {definition = TypeLambdaOver {constraints = Value {levity}}}) <-
-            zip (toList variables) (toList terms),
-          Info.strict levity
-        ]
+  -- declarations are entered, each after the ones it uses (see
+  -- 'Declarations.forced').
+  let stricts = [variables Vector.! index | index <- Declarations.forced declarations]
   pure (context, termBindings ++ concat classBindings ++ concat dataBindings, stricts)
 
 -- |
