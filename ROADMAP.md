@@ -1685,6 +1685,25 @@ of the time in all but `integer` and `set`. A `Double` is a block of its
 own, where GHC keeps one in a register or in the constructor that holds it
 strictly; that is most of what is left in `nbody` and `spectral`
 
+### Building the library faster
+
+A build spent nearly all of its time in clang. On one machine (x86-64, with
+one core at work) `hazy-internal` took it 600 seconds and `base` 490, for
+123 MB and 90 MB of LLVM made from about 500 KB of source.
+
+- [x] Write each function once. More than half of what was written was the
+      same functions over again: the last body of a function of several
+      arguments was written for each way into it, a small function put where
+      it is called made the same objects there each time, and derived
+      instances are made of the same steps. Each function counts its names
+      from the start, so two that do the same are written the same, and the
+      second is not written: what is made with it is told the first one's
+      name, and what is seen from outside under its own name is an alias
+      (`once` in `LLVM.FromAxCut`). `tools/test.sh` checks that no function
+      comes twice. The packages' LLVM went from 6.6 million lines to 2.6
+      million, and clang takes 220 seconds for `hazy-internal` and 145 for
+      `base`
+
 ## Track A: Hazy's own list
 
 Fixed as the milestones above run into them. Anything still open after M6 is

@@ -130,6 +130,24 @@ if grep -q '^define .*@"\(Main\.\(square\|sumSquares\|twice\|shown\|spread\)\|Ar
     exit 1
 fi
 
+# Two functions that do the same are written once, whatever they are called.
+# Each function that nothing outside can see is put on one line without its
+# name, and then no line may come twice. The instances that are derived and
+# the lists that are gone through make many such functions.
+echo "Checking that no function is written twice"
+for run in derive-read fusion lend; do
+    $HAZY -q "test/run/$run" --debug-llvm > ".test/native/$run.ll"
+    awk '/^define internal/ { sub(/@("[^"]*"|[^(]*)\(/, "@("); text = ""; inside = 1 }
+         inside { text = text $0 "|" }
+         /^}/ && inside { print text; inside = 0 }' ".test/native/$run.ll" \
+        | LC_ALL=C sort | uniq -d > ".test/native/$run.twice"
+    if [ -s ".test/native/$run.twice" ]; then
+        echo "$(wc -l < ".test/native/$run.twice") functions of $run are written more than once, the first of them:"
+        head -n 1 ".test/native/$run.twice" | tr '|' '\n'
+        exit 1
+    fi
+done
+
 # Run one test natively as a whole program, with the packages compiled again
 echo "=== Execution (native, whole program) ==="
 echo "Running hello"

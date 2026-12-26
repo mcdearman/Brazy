@@ -57,7 +57,7 @@ import Data.STRef (STRef, modifySTRef', newSTRef, readSTRef, writeSTRef)
 import Data.Text (Text, unpack)
 import qualified Data.Text as Text
 import qualified Data.Text.Lazy as Lazy.Text (Text, toStrict, unpack)
-import Data.Text.Lazy.Builder (Builder, fromString, toLazyText)
+import Data.Text.Lazy.Builder (Builder, fromString, fromText, toLazyText)
 import Data.Traversable (for)
 import qualified Core.Foreign as Foreign
 import Generate.Global (Global)
@@ -203,6 +203,9 @@ data State s = State
     unique :: !(STRef s Int),
     -- | The functions and constants made along the way.
     extra :: !(STRef s Builder),
+    -- | What each function and constant that was written is called, by what
+    -- is written of it after its name: see 'once'.
+    written :: !(STRef s (Map Text Builder)),
     -- | The definitions that have been mentioned.
     mentioned :: !(STRef s (Set Global)),
     -- | The whole path to the code being generated: the definition it is
@@ -254,6 +257,7 @@ generate' shape target defined shared start = do
   counter <- newSTRef 0
   unique <- newSTRef 0
   extra <- newSTRef mempty
+  written <- newSTRef Map.empty
   mentioned <- newSTRef Set.empty
   -- A definition's own name is not free for the code of an object inside
   -- another, which is called by the path to it and may come to the same.
@@ -277,6 +281,7 @@ generate' shape target defined shared start = do
             counter,
             unique,
             extra,
+            written,
             mentioned,
             scope = Scope "entry" [],
             taken,
@@ -289,15 +294,14 @@ generate' shape target defined shared start = do
             joins
           }
       global linkage (name, object@Object {kind}) = do
-        function
+        _ <- function
           state {scope = scopeOf name}
-          (symbol name <> fromString ".code")
-          (comment name)
-          Nothing
-          []
           -- The code is seen from wherever the definition is: a call of
           -- the definition from there goes to it.
-          linkage
+          (Seen linkage (comment name))
+          (symbol name <> fromString ".code")
+          Nothing
+          []
           object
         -- A package cannot tell who calls the second entry.
         if shape == Package then entry linkage (name, object) else pure ()
@@ -307,14 +311,14 @@ generate' shape target defined shared start = do
         -- the header says how many arguments it takes.
         case object of
           Object {whole = Just Wholly {wholeParameters, wholeBody}} -> do
-            function
-              state {scope = scopeOf name}
-              (symbol name <> fromString ".whole")
-              (comment name)
-              Nothing
-              []
-              "internal "
-              object {parameters = wholeParameters, body = wholeBody, method = Apply, whole = Nothing}
+            wholeName <-
+              function
+                state {scope = scopeOf name}
+                Unseen
+                (symbol name <> fromString ".whole")
+                Nothing
+                []
+                object {parameters = wholeParameters, body = wholeBody, method = Apply, whole = Nothing}
             pure $
               mconcat
                 [ quoted (symbol name),
@@ -325,7 +329,7 @@ generate' shape target defined shared start = do
                   fromString ", ptr ",
                   quoted (symbol name <> fromString ".code"),
                   fromString ", i64 ptrtoint (ptr getelementptr (i8, ptr ",
-                  quoted (symbol name <> fromString ".whole"),
+                  quoted wholeName,
                   fromString ", i64 1) to i64) }, align 8\n"
                 ]
           _ ->
@@ -345,15 +349,16 @@ generate' shape target defined shared start = do
       entry linkage (name, object@Object {parameters}) = case lends target name of
         Just lent
           | or lent,
-            length lent + 1 == length parameters ->
-              function
-                state {scope = scopeOf name}
-                (symbol name <> fromString ".lent")
-                (comment name)
-                Nothing
-                lent
-                linkage
-                object
+            length lent + 1 == length parameters -> do
+              _ <-
+                function
+                  state {scope = scopeOf name}
+                  (Seen linkage (comment name))
+                  (symbol name <> fromString ".lent")
+                  Nothing
+                  lent
+                  object
+              pure ()
         _ -> pure ()
       -- In a program the second entry of a definition is made when
       -- something calls it. It is the whole definition over again, and
@@ -1091,19 +1096,13 @@ safepoint state roots
 -- Some of the parameters may be lent and not owned, which is said for each
 -- in turn. What keeps those alive is the consumer of the function's result,
 -- the last parameter: the caller saw to it that it holds them.
-function :: State s -> Builder -> Builder -> Maybe Int -> [Bool] -> String -> Object -> ST s ()
-function outer@State {target = Target {registers}, extra} name comment husk lent linkage object = do
+--
+-- It gives back what the function is called, which is another function's
+-- name if that one does the same: see 'once'.
+function :: State s -> Sight -> Builder -> Maybe Int -> [Bool] -> Object -> ST s Builder
+function outer@State {target = Target {registers}} sight name husk lent object = do
   let Object {kind, captured, parameters, body} = object
-  -- The names of a function are its own, and so is what is known of them.
-  -- The functions made for its consumers go on with both: see
-  -- 'continuation'. Its join points are its own too: a function made for an
-  -- object it builds is written while it is, and counts its names from the
-  -- start again, so a join point there can have the same name as one here.
-  counting <- newSTRef 0
-  holding <- newSTRef Set.empty
-  capturing <- newSTRef Map.empty
-  joining <- newSTRef Map.empty
-  let state = outer {counter = counting, holders = holding, captures = capturing, joins = joining}
+  state <- afresh outer
   self <- local state
   arguments <- for (zip parameters (lent ++ repeat False)) $ \(_, only) ->
     if only then lentLocal state else local state
@@ -1132,26 +1131,121 @@ function outer@State {target = Target {registers}, extra} name comment husk lent
   -- lent it is reached through the consumer.
   check <- safepoint state (filter (not . lentValue) arguments ++ map snd captures ++ map fst carried)
   body <- statement state token (zip parameters arguments ++ zip captured (map snd captures)) body
-  modifySTRef' extra $ \known ->
+  once state sight name (self : passed) $
     mconcat
-      [ known,
-        fromString "\n",
-        comment,
-        fromString "define ",
-        fromString linkage,
-        fromString "tailcc void ",
-        quoted name,
-        fromString "(",
-        commas [fromString "i64 " <> argument | argument <- self : passed],
-        fromString ") {\n",
-        unspill,
+      [ unspill,
         if null captured && null carried then mempty else code <> foldMap fst captures <> carrying,
         taken,
         check,
         foldMap snd carried,
-        body,
-        fromString "}\n"
+        body
       ]
+
+-- |
+-- The names of a function are its own, and so is what is known of them.
+-- Its join points are its own too. Each function counts its names from the
+-- start, so two that do the same are written the same.
+afresh :: State s -> ST s (State s)
+afresh state = do
+  counter <- newSTRef 0
+  holders <- newSTRef Set.empty
+  captures <- newSTRef Map.empty
+  joins <- newSTRef Map.empty
+  pure state {counter, holders, captures, joins}
+
+-- |
+-- Who a function is seen by.
+data Sight
+  = -- | Only what is generated with it, which calls it whatever it is told
+    -- the function is called.
+    Unseen
+  | -- | Whatever calls it by its name, which it has to have. It is given
+    -- what LLVM calls its linkage, and what to say of it.
+    Seen String Builder
+
+-- |
+-- Write a function, given its name, its parameters and what it does, unless
+-- one that does the same was written before. It gives back what the function
+-- is called.
+--
+-- More than half of a package would otherwise be the same functions over
+-- again: the last body of a function of several arguments is written for each
+-- way into it, a small function that is put where it is called makes the
+-- same objects there each time, and derived instances are made of the same
+-- steps. What is inside a function was written before it, so where two are
+-- the same all the way down, the names in them are the same by then.
+--
+-- A function that is seen by its name and does what another does is another
+-- name for that one. One that other units may have made as well is written
+-- out every time, and is never what another name stands for: the linker may
+-- keep some other unit's and leave this one out.
+once :: State s -> Sight -> Builder -> [Builder] -> Builder -> ST s Builder
+once State {extra, written} sight name parameters body = do
+  known <- readSTRef written
+  let text =
+        Lazy.Text.toStrict $
+          toLazyText $
+            mconcat
+              [ fromString "(",
+                commas [fromString "i64 " <> parameter | parameter <- parameters],
+                fromString ") {\n",
+                body,
+                fromString "}\n"
+              ]
+      write before linkage = do
+        modifySTRef' extra $ \others ->
+          mconcat
+            [ others,
+              fromString "\n",
+              before,
+              fromString "define ",
+              fromString linkage,
+              fromString "tailcc void ",
+              quoted name,
+              fromText text
+            ]
+        pure name
+      kept before linkage = do
+        modifySTRef' written (Map.insert text name)
+        write before linkage
+  case (sight, Map.lookup text known) of
+    (Unseen, Just same) -> pure same
+    (Unseen, Nothing) -> kept mempty "internal "
+    (Seen linkage before, _) | linkage `notElem` ["", "internal "] -> write before linkage
+    (Seen linkage before, Nothing) -> kept before linkage
+    (Seen linkage before, Just same) -> do
+      modifySTRef' extra $ \others ->
+        mconcat
+          [ others,
+            fromString "\n",
+            before,
+            quoted name,
+            fromString " = ",
+            fromString linkage,
+            fromString "alias void (",
+            commas (map (const (fromString "i64")) parameters),
+            fromString "), ptr ",
+            quoted same,
+            fromString "\n"
+          ]
+      pure name
+
+-- |
+-- Write a constant of the program, given what kind it is and what LLVM is
+-- told it is, unless it was written before. It gives back its name.
+constant :: State s -> String -> Builder -> ST s Builder
+constant State {extra, written, unique} kind value = do
+  known <- readSTRef written
+  let text = Lazy.Text.toStrict $ toLazyText $ fromString " = private unnamed_addr constant " <> value <> fromString "\n"
+  case Map.lookup text known of
+    Just same -> pure same
+    Nothing -> do
+      next <- readSTRef unique
+      writeSTRef unique $! next + 1
+      let name = fromString ("@" ++ kind ++ "." ++ show next)
+      modifySTRef' written (Map.insert text name)
+      modifySTRef' extra $ \others -> mconcat [others, name, fromText text]
+      pure name
 
 -- |
 -- A function for an object that is made as the program runs, and its name,
@@ -1159,8 +1253,7 @@ function outer@State {target = Target {registers}, extra} name comment husk lent
 anonymous :: State s -> Text -> Maybe Int -> Object -> ST s Builder
 anonymous state hint husk object = do
   (name, scope) <- named state hint
-  function state {scope} name mempty husk [] "internal " object
-  pure name
+  function state {scope} Unseen name husk [] object
 
 -- |
 -- Make an object, apart from what it captures.
@@ -1172,15 +1265,15 @@ object' state hint husk object@Object {kind, captured} = do
   (code', place) <- slot state block codeAt
   entry <- case (husk, object) of
     (Nothing, Object {whole = Just Wholly {wholeParameters, wholeBody}}) -> do
-      (wholeName, scope) <- named state (Text.pack "whole")
-      function
-        state {scope}
-        wholeName
-        mempty
-        Nothing
-        []
-        "internal "
-        object {parameters = wholeParameters, body = wholeBody, method = Apply, whole = Nothing}
+      (wholeHint, scope) <- named state (Text.pack "whole")
+      wholeName <-
+        function
+          state {scope}
+          Unseen
+          wholeHint
+          Nothing
+          []
+          object {parameters = wholeParameters, body = wholeBody, method = Apply, whole = Nothing}
       (code'', place') <- slot state block (capturesAt + length captured)
       pure $
         code''
@@ -1369,18 +1462,17 @@ isWord value = case Lazy.Text.unpack (toLazyText value) of
 -- the last thing given back.
 continuation ::
   State s -> Text -> Maybe Int -> Builder -> [Builder] -> Object -> ST s (Builder, Builder, Maybe Builder)
-continuation outer@State {target = Target {registers}, extra} hint husk forced outside object = do
+continuation outer@State {target = Target {registers}} hint husk forced outside object = do
   let Object {captured, parameters, body} = object
   (entry, scope) <- named outer hint
   keeping <- readSTRef (holders outer)
-  let direct = entry <> fromString ".direct"
-      names = parameters ++ captured
-      state = outer {scope}
+  let names = parameters ++ captured
       lent = map lentValue (forced : outside)
       kept' value = Set.member (toLazyText value) keeping
       -- The function that is entered with the value and what was captured,
       -- given which of those it takes lent.
       entered name only = do
+        state <- afresh outer {scope}
         named' <- for (zip names (only ++ repeat False)) $ \(_, flag) ->
           if flag then lentLocal state else local state
         made <- readSTRef (captures outer)
@@ -1390,16 +1482,16 @@ continuation outer@State {target = Target {registers}, extra} hint husk forced o
                 ++ [toLazyText value | text == toLazyText forced, value <- take 1 named']
         for_ inside $ \(old, new) -> do
           case Map.lookup (toLazyText old) made of
-            Just held -> modifySTRef' (captures outer) (Map.insert new (concatMap here held))
+            Just held -> modifySTRef' (captures state) (Map.insert new (concatMap here held))
             Nothing -> pure ()
           if or only && kept' old
-            then modifySTRef' (holders outer) (Set.insert new)
+            then modifySTRef' (holders state) (Set.insert new)
             else pure ()
           -- What was lent outside is kept alive by whatever kept it alive
           -- there, whether it comes in lent or owned.
           if kept' old
             then
-              modifySTRef' (captures outer) $
+              modifySTRef' (captures state) $
                 Map.insertWith (++) new $
                   [toLazyText value | (value, was) <- zip named' (forced : outside), lentValue was]
             else pure ()
@@ -1413,27 +1505,13 @@ continuation outer@State {target = Target {registers}, extra} hint husk forced o
               pure $ line [argument, fromString " = load i64, ptr ", spill index]
         check <- safepoint state (filter (not . lentValue) arguments)
         body <- statement state kept (zip names named') body
-        modifySTRef' extra $ \known ->
-          mconcat
-            [ known,
-              fromString "\ndefine internal tailcc void ",
-              quoted name,
-              fromString "(",
-              commas [fromString "i64 " <> argument | argument <- passed],
-              fromString ") {\n",
-              unspill,
-              check,
-              body,
-              fromString "}\n"
-            ]
-  entered direct []
+        once state Unseen name passed (unspill <> check <> body)
+  direct <- entered (entry <> fromString ".direct") []
   borrowed <-
     if or lent && any kept' outside
-      then do
-        let name = direct <> fromString ".lent"
-        entered name lent
-        pure (Just name)
+      then Just <$> entered (entry <> fromString ".direct.lent") lent
       else pure Nothing
+  state <- afresh outer {scope}
   self <- local state
   given <- for parameters $ \_ -> local state
   (code, pointer) <- address state self
@@ -1446,21 +1524,15 @@ continuation outer@State {target = Target {registers}, extra} hint husk forced o
     if null captured && null carried
       then pure (open self)
       else opened state self pointer (map snd captures ++ [held | (_, _, (held, _)) <- carried])
-  modifySTRef' extra $ \known ->
-    mconcat
-      [ known,
-        fromString "\ndefine internal tailcc void ",
-        quoted entry,
-        fromString "(",
-        commas [fromString "i64 " <> argument | argument <- self : given],
-        fromString ") {\n",
-        if null captured && null carried then mempty else code <> foldMap fst captures,
-        mconcat [loading | (loading, _, _) <- carried],
-        giving,
-        mconcat [unpacking | (_, unpacking, _) <- carried],
-        enter state (quoted direct) (given ++ map snd captures ++ [block | (_, _, (_, block)) <- carried]),
-        fromString "}\n"
-      ]
+  entry <-
+    once state Unseen entry (self : given) $
+      mconcat
+        [ if null captured && null carried then mempty else code <> foldMap fst captures,
+          mconcat [loading | (loading, _, _) <- carried],
+          giving,
+          mconcat [unpacking | (_, unpacking, _) <- carried],
+          enter state (quoted direct) (given ++ map snd captures ++ [block | (_, _, (_, block)) <- carried])
+        ]
   pure (entry, direct, borrowed)
 
 -- |
@@ -2186,62 +2258,50 @@ wanted state token environment = \case
 -- of the program: a block that is never counted, which holds the number, as
 -- the runtime keeps a small one.
 smallInteger :: State s -> Integer -> ST s Builder
-smallInteger State {extra, unique} integer = do
-  next <- readSTRef unique
-  writeSTRef unique $! next + 1
-  let name = fromString "@integer." <> fromString (show next)
-      head = header integerKind smallIntegerTag 0 + immortal
-  modifySTRef' extra $ \known ->
-    mconcat
-      [ known,
-        name,
-        fromString " = private unnamed_addr constant [2 x i64] [i64 ",
-        number head,
-        fromString ", i64 ",
-        number integer,
-        fromString "], align 8\n"
-      ]
+smallInteger state integer = do
+  let head = header integerKind smallIntegerTag 0 + immortal
+  name <-
+    constant state "integer" $
+      mconcat
+        [ fromString "[2 x i64] [i64 ",
+          number head,
+          fromString ", i64 ",
+          number integer,
+          fromString "], align 8"
+        ]
   pure $ fromString "ptrtoint (ptr " <> name <> fromString " to i64)"
 
 -- |
 -- A @Double@ written in the program, as a constant of the program: a block
 -- that is never counted, which holds the bits of the number.
 constantDouble :: State s -> Double -> ST s Builder
-constantDouble State {extra, unique} double = do
-  next <- readSTRef unique
-  writeSTRef unique $! next + 1
-  let name = fromString "@double." <> fromString (show next)
-  modifySTRef' extra $ \known ->
-    mconcat
-      [ known,
-        name,
-        fromString " = private unnamed_addr constant [2 x i64] [i64 ",
-        number (header floatKind 0 0 + immortal),
-        fromString ", i64 ",
-        fromString (show (fromIntegral (castDoubleToWord64 double) :: Int64)),
-        fromString "], align 8\n"
-      ]
+constantDouble state double = do
+  name <-
+    constant state "double" $
+      mconcat
+        [ fromString "[2 x i64] [i64 ",
+          number (header floatKind 0 0 + immortal),
+          fromString ", i64 ",
+          fromString (show (fromIntegral (castDoubleToWord64 double) :: Int64)),
+          fromString "], align 8"
+        ]
   pure $ fromString "ptrtoint (ptr " <> name <> fromString " to i64)"
 
 -- |
 -- Some text as a constant of the program, and how many bytes it is.
 bytes :: State s -> String -> ST s (Builder, Int)
-bytes State {extra, unique} string = do
-  next <- readSTRef unique
-  writeSTRef unique $! next + 1
-  let name = fromString "@bytes." <> fromString (show next)
-      encoded = concatMap utf8 string
+bytes state string = do
+  let encoded = concatMap utf8 string
       size = length encoded
-  modifySTRef' extra $ \known ->
-    mconcat
-      [ known,
-        name,
-        fromString " = private unnamed_addr constant [",
-        fromString (show size),
-        fromString " x i8] c\"",
-        fromString (concat ["\\" ++ hex byte | byte <- encoded]),
-        fromString "\"\n"
-      ]
+  name <-
+    constant state "bytes" $
+      mconcat
+        [ fromString "[",
+          fromString (show size),
+          fromString " x i8] c\"",
+          fromString (concat ["\\" ++ hex byte | byte <- encoded]),
+          fromString "\""
+        ]
   pure (name, size)
 
 -- |
