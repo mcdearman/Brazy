@@ -69,7 +69,7 @@ arguments' context position function = \case
 peek :: Context s scope -> Semantic.Expression Group Resolve scope -> ST s (Maybe (Unify.Type s scope))
 peek Context {termEnvironment} = \case
   Semantic.CallHead {callHead = Head.Variable {variable, arguments}} -> do
-    let TermBinding binding = termEnvironment Term.! variable
+    let TermBinding {typex = binding} = termEnvironment Term.! variable
     ForallOver {parameters, result} <-
       binding >>= \case
         TermBinding.Wobbly scheme -> pure scheme

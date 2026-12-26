@@ -10,6 +10,7 @@ import qualified Core.Tree.Type as Type
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.Declarations as Declarations
 import {-# SOURCE #-} qualified Semantic.Check.Go.Expression as Expression
+import qualified Semantic.Check.Linear as Linear
 import qualified Semantic.Check.Temporary.Pattern as Pattern
 import Semantic.Layout (Group)
 import Semantic.Stage (Check, Resolve)
@@ -31,7 +32,9 @@ check context typex = \case
       done <- done
       pure Solved.Done {startPosition, done}
   Semantic.Run {startPosition, effect, after} -> do
-    effect <- Expression.check context Core.bool effect
+    -- A guard may not be looked at, or be looked at where another branch
+    -- is taken.
+    effect <- Expression.check (Linear.scaledMany context) Core.bool effect
     after <- check context typex after
     pure $ do
       effect <- effect
@@ -45,7 +48,7 @@ check context typex = \case
           }
   Semantic.Bind {startPosition, patternx, effect, thenx, fail} -> do
     binder <- Unify.fresh Core.typex
-    effect <- Expression.check context binder effect
+    effect <- Expression.check (Linear.scaledMany context) binder effect
     patternx <- Pattern.check context Type.lazy binder patternx
     thenx <- check (Pattern.augment patternx context) (Type.Substitute.shift typex) thenx
     Pattern.sealed context patternx [binder, typex]
@@ -63,8 +66,9 @@ check context typex = \case
             fail
           }
   Semantic.Let {startPosition, declarations, body} -> do
-    context Declarations.:& declarations <- Declarations.check context declarations
-    body <- check context (Type.Substitute.shift typex) body
+    Declarations.Checked {Declarations.inner, Declarations.checked = declarations, Declarations.closing} <- Declarations.check context declarations
+    body <- check inner (Type.Substitute.shift typex) body
+    closing
     pure $ do
       declarations <- declarations
       body <- body

@@ -36,6 +36,7 @@ module Semantic.Check.Subsume
   )
 where
 
+import Semantic.Unify.Region (atMost)
 import Control.Monad (when)
 import Control.Monad.ST (ST)
 import qualified Core.Substitute as Substitute
@@ -157,12 +158,18 @@ subsume context position expected actual = do
     (Nothing, Just found) | not open -> taken context position found expected
     _ -> functions context position expected actual
 
+-- |
+-- A function where another is wanted. A function that uses what it is given
+-- once may be used where one that may use it more than once is wanted: the
+-- multiplicity of the arrow found has to be at most that of the one wanted
+-- (see "Semantic.Check.Linear").
 functions :: Context s scope -> Position -> Unify.Type s scope -> Unify.Type s scope -> ST s (Made s scope)
 functions context position expected actual = do
-  expectedArrow <- Unify.function expected
-  actualArrow <- Unify.function actual
+  expectedArrow <- Unify.arrow expected
+  actualArrow <- Unify.arrow actual
   case (expectedArrow, actualArrow) of
-    (Just (offered, expectedResult), Just (wanted, actualResult)) -> do
+    (Just (expectedMultiplicity, offered, expectedResult), Just (actualMultiplicity, wanted, actualResult)) -> do
+      atMost context position (Unify.Error.abort position (Unify.Error.Unify context expected actual)) actualMultiplicity expectedMultiplicity
       strictness context position expected actual offered wanted
       argument <- given context position offered wanted
       result <- subsume context position expectedResult actualResult

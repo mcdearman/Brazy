@@ -11,6 +11,7 @@ import qualified Core.Tree.Type as Type
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.Declarations as Declarations
 import {-# SOURCE #-} qualified Semantic.Check.Go.Expression as Expression
+import qualified Semantic.Check.Linear as Linear
 import qualified Semantic.Check.Temporary.Pattern as Pattern
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Layout (Group)
@@ -39,8 +40,10 @@ check context typex = \case
     ignore <- Unify.fresh Core.typex
     kept <- Unify.fresh Core.typex
     Unify.unify context startPosition (monad # kept) typex
-    effect <- Expression.check context (monad # ignore) effect
-    after <- check context typex after
+    -- What is done with what comes before and after is done by the
+    -- monad, which may do it more than once.
+    effect <- Expression.check (Linear.scaledMany context) (monad # ignore) effect
+    after <- check (Linear.scaledMany context) typex after
     pure $ do
       evidence <- Unify.solveEvidence context startPosition evidence
       effectType <- Unify.solve context startPosition ignore
@@ -64,9 +67,9 @@ check context typex = \case
           | otherwise = Type2.MonadFail
     evidence <- Unify.constrain context startPosition classx monad
     Unify.unify context startPosition (monad # output) typex
-    effect <- Expression.check context (monad # input) effect
+    effect <- Expression.check (Linear.scaledMany context) (monad # input) effect
     patternx <- Pattern.check context Type.lazy input patternx
-    thenx <- check (Pattern.augment patternx context) (Type.Substitute.shift $ monad # output) thenx
+    thenx <- check (Linear.scaledMany (Pattern.augment patternx context)) (Type.Substitute.shift $ monad # output) thenx
     Pattern.sealed context patternx [input, monad # output]
     pure $ do
       patternx <- Pattern.solve context patternx
@@ -85,8 +88,9 @@ check context typex = \case
             fail = not neverFail
           }
   Semantic.Let {startPosition, declarations, body} -> do
-    context Declarations.:& declarations <- Declarations.check context declarations
-    body <- check context (Type.Substitute.shift typex) body
+    Declarations.Checked {Declarations.inner, Declarations.checked = declarations, Declarations.closing} <- Declarations.check context declarations
+    body <- check inner (Type.Substitute.shift typex) body
+    closing
     pure $ do
       declarations <- declarations
       body <- body

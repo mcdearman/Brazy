@@ -7,6 +7,7 @@
 -- wait for those very types.
 module Semantic.Check.Go.Type where
 
+import qualified Semantic.Check.Binding.Linear as Linearity
 import Control.Monad.ST (ST)
 import Core.Tree.Type ((-#>))
 import qualified Core.Tree.Type as Core
@@ -113,7 +114,7 @@ inside ::
   Strict.Vector (Unsolved.TypePattern s scope) ->
   Context s scope ->
   Context s (Scope.Local ':+ scope)
-inside constructor parameters Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
+inside constructor parameters Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} =
   Context
     { termEnvironment = Term.Table.Local termEnvironment,
       localEnvironment = Local.Table.Local (fmap wobbly (Strict.Vector.toLazy parameters)) localEnvironment,
@@ -122,7 +123,8 @@ inside constructor parameters Context {termEnvironment, localEnvironment, typeEn
       defaulting = shiftDefaulting defaulting,
       generalising,
       warnings,
-      settling
+      settling,
+      linearity = Linearity.shift linearity
     }
   where
     wobbly Unsolved.TypePattern {name, typex} =

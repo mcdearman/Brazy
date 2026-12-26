@@ -8,6 +8,7 @@ import Control.Monad.ST (ST)
 import qualified Semantic.Check.Arrow as Arrow
 import Semantic.Check.Context (Context)
 import {-# SOURCE #-} qualified Semantic.Check.Go.Expression as Expression
+import qualified Semantic.Check.Linear as Linear
 import qualified Semantic.Check.Temporary.Pattern as Pattern
 import Semantic.Layout (Group)
 import Semantic.Stage (Check, Resolve)
@@ -32,6 +33,7 @@ check context typex = \case
     -- at, as for the first parameter of a lambda.
     (parameter, resultType) <- Arrow.bound context boundPosition typex parameter
     body <- check (Pattern.augment parameter context) (Type.Substitute.shift resultType) body
+    Linear.close context parameter
     Pattern.sealed context parameter [typex]
     pure $ do
       parameter <- Pattern.solve context parameter

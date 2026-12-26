@@ -6,6 +6,7 @@
 -- out may be taken to be.
 module Semantic.Check.Go.Module (Module (..), check) where
 
+import qualified Semantic.Check.Binding.Linear as Linearity
 import Control.Monad.ST (ST)
 import Data.Functor.Identity (Identity)
 import qualified Data.Map as Map
@@ -91,11 +92,12 @@ checkModule ::
   Int ->
   Module Identity Group Resolve Global ->
   Module (Topological.Formula (Proper ModuleSet Group Check Global) s) Group Check Global
-checkModule shared warnings written global Module {name, declarations, defaultDeclaration, generalisesConstraints, inlineFunctions} =
+checkModule shared warnings written global Module {name, declarations, defaultDeclaration, generalisesConstraints, countsLinearity, inlineFunctions} =
   Module
     { name,
       defaultDeclaration,
       generalisesConstraints,
+      countsLinearity,
       inlineFunctions,
       declarations =
         Declarations.checkImpl
@@ -107,11 +109,13 @@ checkModule shared warnings written global Module {name, declarations, defaultDe
           lookupType
           (lookupDataInstance global)
           (lookupClassInstance global)
-          (\set -> (globals shared warnings written set) {defaulting = listed, generalising = generalisesConstraints, settling = settleModule (shared Vector.! global) global set})
+          context
+          (const context)
           declarations
     }
 
       where
+        context set = (globals shared warnings written set) {defaulting = listed, generalising = generalisesConstraints, settling = settleModule (shared Vector.! global) global set, linearity = Linearity.start countsLinearity}
         -- The types the module's default declaration lists, or the
         -- report's when it has none.
         listed = case defaultDeclaration of

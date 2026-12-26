@@ -79,8 +79,9 @@ check context typex = \case
             fail = not neverFail
           }
   Semantic.Let {startPosition, declarations, body} -> do
-    context Declarations.:& declarations <- Declarations.check context declarations
-    body <- check context (Type.Substitute.shift typex) body
+    Declarations.Checked {Declarations.inner, Declarations.checked = declarations, Declarations.closing} <- Declarations.check context declarations
+    body <- check inner (Type.Substitute.shift typex) body
+    closing
     pure $ do
       declarations <- declarations
       body <- body

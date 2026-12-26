@@ -20,7 +20,7 @@ import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono, levity))
 import qualified Core.Tree.Data as Data
 import qualified Core.Tree.Forall as Forall
-import Core.Tree.Type ((#), (-#>))
+import Core.Tree.Type ((#))
 import qualified Core.Tree.Type as Core
 import Core.Tree.TypeDeclaration (assumeData)
 import qualified Core.Tree.TypeLambda as Simple
@@ -42,6 +42,8 @@ import qualified Semantic.Check.Go.Declarations as Declarations
 import qualified Semantic.Check.Go.Definition4 as Definition4
 import qualified Semantic.Check.Go.Do as Do
 import qualified Semantic.Check.Go.Lambda as Lambda
+import qualified Semantic.Check.Linear as Linear
+import qualified Data.Strict.Vector1 as Strict.Vector1
 import qualified Semantic.Check.Go.Body as Body
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.Simple.Data as Simple.Data
@@ -168,7 +170,7 @@ holding
     applies <- case through of
       Nothing -> pure Prelude.True
       Just (_, variable) -> do
-        let TermBinding.TermBinding binding = termEnvironment Term.! variable
+        let TermBinding.TermBinding {TermBinding.typex = binding} = termEnvironment Term.! variable
         applying <$> binding
     if any Core.Tree.Entry.quantified held && applies
       then do
@@ -180,7 +182,8 @@ holding
             (filled, rest) = splitAt (length arguments) entries
         when (length arguments > length entries) $ mismatchedConstructorArguments constructorPosition
         ConstructorInstance.mark context instancex
-        Unify.unify context constructorPosition resultType (foldr EntryInstance.holding base rest)
+        made <- Linear.weakened context (foldr EntryInstance.holding base rest)
+        Unify.unify context constructorPosition resultType made
         arguments <- zipWithM (fill context) filled arguments
         constructorInfo <- ConstructorInstance.built context instancex
         let made given = do
@@ -267,9 +270,10 @@ given context function = \case
       [] -> error "an argument"
       argument : rest -> do
         let position = expressionPosition argument
-        (parameter, result) <- Arrow.parameter context position function
+        (parameter, multiplicity, result) <- Arrow.parameter context position function
         Unify.mark context position Mask.Known (EntryInstance.levity parameter)
-        argument <- fill context parameter argument
+        -- What the argument uses is used as often as the function uses it.
+        argument <- fill (Linear.scaled multiplicity context) parameter argument
         let marked = do
               argument <- argument
               levity <- Unify.solve context position (EntryInstance.levity parameter)
@@ -406,7 +410,7 @@ rho context@Context {termEnvironment} typex call@Semantic.CallHead {callHead} = 
     -- such a function could evaluate first is the action, and running it
     -- evaluates that.
     (Head.Variable {variable}, [Semantic.RunSTAlone {startPosition}, imperative]) -> do
-      let TermBinding.TermBinding binding = termEnvironment Term.! variable
+      let TermBinding.TermBinding {TermBinding.typex = binding} = termEnvironment Term.! variable
       applies <- applying <$> binding
       if applies
         then Just <$> check context typex Semantic.RunST {startPosition, imperative}
@@ -504,23 +508,27 @@ rho context resultType call@Semantic.Call {function, argument} = do
           [] -> function
           _ -> error "one argument"
 rho context typex Semantic.Let {declarations, letBody} = do
-  context Declarations.:& declarations <- Declarations.check context declarations
-  letBody <- check context (Type.Substitute.shift typex) letBody
+  Declarations.Checked {Declarations.inner, Declarations.checked = declarations, Declarations.closing} <- Declarations.check context declarations
+  letBody <- check inner (Type.Substitute.shift typex) letBody
+  closing
   pure $ do
     declarations <- declarations
     letBody <- letBody
     pure Solved.Let {declarations, letBody}
 rho context typex Semantic.If {condition, thenx, elsex} = do
   condition <- check context Core.bool condition
-  thenx <- check context typex thenx
-  elsex <- check context typex elsex
+  branched <- Linear.branches context [check context typex thenx, check context typex elsex]
+  let (thenx, elsex) = case branched of
+        [thenx, elsex] -> (thenx, elsex)
+        _ -> error "two branches"
   pure $ do
     condition <- condition
     thenx <- thenx
     elsex <- elsex
     pure Solved.If {condition, thenx, elsex}
 rho context typex Semantic.MultiwayIf {branches} = do
-  branches <- traverse (Body.check context typex) branches
+  branches <- Linear.branches context (Body.check context typex <$> toList branches)
+  branches <- pure (Strict.Vector1.fromList' (head branches) (drop 1 branches))
   pure $ do
     branches <- sequence branches
     pure Solved.MultiwayIf {branches}
@@ -553,7 +561,8 @@ rho context typex Semantic.Tuple {startPosition, elements} = do
     elements <- sequence elements
     pure Solved.Tuple {startPosition, elements}
 rho context typex Semantic.Comprehension {startPosition, statements} = do
-  statements <- Comprehension.check context typex statements
+  -- What a comprehension holds is used once for each item.
+  statements <- Comprehension.check (Linear.scaledMany context) typex statements
   pure $ do
     statements <- statements
     pure Solved.Comprehension {startPosition, statements}
@@ -583,7 +592,9 @@ rho
             field <- field
             pure Solved.Field {index, field}
     Unify.unify context updatePosition typex typex'
-    base <- check context typex base
+    -- What is not put in again is left, so the value is used where it may
+    -- be used more than once.
+    base <- check (Linear.scaledMany context) typex base
     updates <- sequence $ flip fmap updates checkSelect
     pure $ do
       base <- base
@@ -600,8 +611,12 @@ rho
           }
 rho context typex Semantic.Case {startPosition, scrutinee, cases} = do
   binder <- Unify.fresh Core.typex
-  scrutinee <- check context binder scrutinee
-  cases <- traverse (Alternative.check context typex binder) cases
+  -- What is taken apart is used as often as what its patterns name is,
+  -- which is worked out from their uses.
+  multiplicity <- Linear.arrowMultiplicity context
+  scrutinee <- check (Linear.scaled multiplicity context) binder scrutinee
+  cases <- Linear.branches context (Alternative.check context multiplicity typex binder <$> toList cases)
+  cases <- pure (Strict.Vector.fromList cases)
   pure $ do
     scrutinee <- scrutinee
     cases <- sequence cases
@@ -617,6 +632,7 @@ rho context typex Semantic.Lambda {startPosition, parameter, body} = do
   -- of a type that is not known yet.
   (parameter, resultType) <- Arrow.bound context startPosition typex parameter
   body <- Lambda.check (Pattern.augment parameter context) (Type.Substitute.shift resultType) body
+  Linear.close context parameter
   Pattern.sealed context parameter [typex]
   pure $ do
     parameter <- Pattern.solve context parameter
@@ -624,9 +640,11 @@ rho context typex Semantic.Lambda {startPosition, parameter, body} = do
     pure Solved.Lambda {startPosition, parameter, body}
 rho context typex Semantic.LambdaCase {startPosition, cases} = do
   parameterType <- Unify.fresh Core.typex
+  multiplicity <- Linear.arrowMultiplicity context
   resultType <- Unify.fresh Core.typex
-  Unify.unify context startPosition typex (parameterType -#> resultType)
-  cases <- traverse (Alternative.check context resultType parameterType) cases
+  Unify.unify context startPosition typex (Core.Function multiplicity parameterType resultType)
+  cases <- Linear.branches context (Alternative.check context multiplicity resultType parameterType <$> toList cases)
+  cases <- pure (Strict.Vector.fromList cases)
   pure $ do
     cases <- sequence cases
     pure Solved.LambdaCase {startPosition, cases}
@@ -634,10 +652,12 @@ rho context typex Semantic.RightSection {left, operatorPosition, right} = do
   argumentType1 <- Unify.fresh Core.typex
   argumentType2 <- Unify.fresh Core.typex
   result <- Unify.fresh Core.typex
-  let target = argumentType1 -#> argumentType2 -#> result
+  multiplicity1 <- Linear.arrowMultiplicity context
+  multiplicity2 <- Linear.arrowMultiplicity context
+  let target = Core.Function multiplicity1 argumentType1 (Core.Function multiplicity2 argumentType2 result)
   left <- CallHead.check context target left
-  right <- check context argumentType2 right
-  Unify.unify context operatorPosition typex (argumentType1 -#> result)
+  right <- check (Linear.scaled multiplicity2 context) argumentType2 right
+  Unify.unify context operatorPosition typex (Core.Function multiplicity1 argumentType1 result)
   pure $ do
     left <- left
     right <- right
@@ -646,10 +666,12 @@ rho context typex Semantic.LeftSection {operator, operatorPosition, operand} = d
   argumentType1 <- Unify.fresh Core.typex
   argumentType2 <- Unify.fresh Core.typex
   result <- Unify.fresh Core.typex
-  let target = argumentType1 -#> argumentType2 -#> result
+  multiplicity1 <- Linear.arrowMultiplicity context
+  multiplicity2 <- Linear.arrowMultiplicity context
+  let target = Core.Function multiplicity1 argumentType1 (Core.Function multiplicity2 argumentType2 result)
   operator <- CallHead.check context target operator
-  operand <- check context argumentType1 operand
-  Unify.unify context operatorPosition typex (argumentType2 -#> result)
+  operand <- check (Linear.scaled multiplicity1 context) argumentType1 operand
+  Unify.unify context operatorPosition typex (Core.Function multiplicity2 argumentType2 result)
   pure $ do
     operator <- operator
     operand <- operand

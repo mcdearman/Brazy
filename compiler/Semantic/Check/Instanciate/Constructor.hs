@@ -8,6 +8,7 @@ module Semantic.Check.Instanciate.Constructor where
 
 import Control.Monad.ST (ST)
 import Core.Tree.Type (TypeF (Constructor))
+import qualified Core.Tree.Type as Core (many)
 import Data.Foldable (for_, traverse_)
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict
@@ -92,8 +93,16 @@ types ConstructorInstance {entries} = entry <$> entries
 levities :: ConstructorInstance s scope -> Strict.Vector (Unify.Type s scope)
 levities ConstructorInstance {entries} = EntryInstance.levity <$> entries
 
+-- |
+-- The type of a constructor as a function, which is linear in what it
+-- holds.
 function :: ConstructorInstance s scope -> Unify.Type s scope -> Unify.Type s scope
 function ConstructorInstance {entries} base = foldr EntryInstance.holding base entries
+
+-- |
+-- The kind of a constructor made a type, whose arrows are plain.
+kind :: ConstructorInstance s scope -> Unify.Type s scope -> Unify.Type s scope
+kind ConstructorInstance {entries} base = foldr (EntryInstance.holdingAt Core.many) base entries
 
 mark :: Context s scope -> ConstructorInstance s scope -> ST s ()
 mark context ConstructorInstance {entries} =

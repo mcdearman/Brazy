@@ -43,7 +43,7 @@ baseType DataInstance {types} typeIndex = foldl (#) (Core.constructor typeIndex)
 
 constructorFunction :: DataInstance s scope -> Constructor.Index scope -> Unify.Type s scope
 constructorFunction DataInstance {constructors} Constructor.Index {typeIndex, constructorIndex} =
-  ConstructorInstance.function constructor (constructed constructor typeIndex)
+  ConstructorInstance.kind constructor (constructed constructor typeIndex)
   where
     constructor = constructors Strict.Vector.! constructorIndex
 

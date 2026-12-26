@@ -115,6 +115,7 @@ module Error
     linearUsedMore,
     linearBranches,
     linearPattern,
+    linearUnder,
     inlineUnknown,
     inlineRecursive,
     unsupportedFeatureRunST,
@@ -703,13 +704,21 @@ linearUnused position name =
   errorAt NonLinear position $
     name <> fromString " is linear, so it has to be used exactly once, but it is never used"
 
--- | A linear name that is used more than once, or where it may be.
+-- | A linear name that is used more than once.
 linearUsedMore :: Position -> Builder -> a
 linearUsedMore position name =
   errorAt NonLinear position $
+    name <> fromString " is linear, so it has to be used exactly once, but it is used more than once"
+
+-- |
+-- A linear name used where it may be used more than once: in what is given
+-- to a function that is not linear in it, or in something that is.
+linearUnder :: Position -> Builder -> a
+linearUnder position name =
+  errorAt NonLinear position $
     name
       <> fromString
-        " is linear, so it has to be used exactly once, but it is used more than once, or where it may be: in a lambda, a local definition, a guard, a do block or a comprehension, or given to a function or operator that is not known to be linear in it (only a signature in the same module says so)"
+        " is linear, so it has to be used exactly once, but it is used where it may be used more than once: in what is given to a function that is not linear in what it is given (or in a local definition, a guard, a do block or a comprehension, which may be run more than once)"
 
 -- | A linear name that one branch uses and another does not.
 linearBranches :: Position -> Builder -> a
@@ -721,7 +730,7 @@ linearBranches position name =
 linearPattern :: Position -> a
 linearPattern position =
   errorAt LinearPattern position $
-    fromString "what is linear has to be used whole: its pattern may take it apart with constructors and name what it holds, but not leave any of it with _, be lazy with ~, or name it twice with @"
+    fromString "what is linear has to be used whole: its pattern may take it apart with constructors and name what it holds, but not leave any of it with _ or out of a record pattern, be lazy with ~, or name it twice with @"
 
 -- | An inline declaration of something that is not a function of the module.
 inlineUnknown :: Position -> a

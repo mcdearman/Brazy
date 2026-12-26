@@ -53,6 +53,9 @@ data Module = Module
     declarations :: Declarations Global,
     defaulting :: Maybe (Position, [Type2.Index Global]),
     generalisesConstraints :: !Bool,
+    -- | Whether linear names are counted, where @LinearTypes@ is on: see
+    -- "Semantic.Check.Linear".
+    countsLinearity :: !Bool,
     inlineFunctions :: [(Position, Variable.Variable)]
   }
 
@@ -100,6 +103,7 @@ resolve modules = mfix $ \main ->
                   declarations = foldr (seq . defined) () inlineFunctions `seq` declarations,
                   defaulting,
                   generalisesConstraints = constrainedGeneralisation extensions,
+                  countsLinearity = linearTypes extensions,
                   inlineFunctions
                 }
             -- The functions the module declares inline, which have to be
@@ -164,10 +168,11 @@ resolve modules = mfix $ \main ->
 -- |
 -- A type a default declaration can list: a builtin type of numbers.
 shrink :: Module -> Real.Module Identity Normal Resolve Global
-shrink Module {name, declarations, defaulting, generalisesConstraints, inlineFunctions} =
+shrink Module {name, declarations, defaulting, generalisesConstraints, countsLinearity, inlineFunctions} =
   Real.Module
     { name,
       generalisesConstraints,
+      countsLinearity,
       inlineFunctions,
       declarations = Declarations.shrink declarations,
       defaultDeclaration = defaulting

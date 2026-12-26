@@ -7,6 +7,7 @@
 -- context a pattern's variables are bound in.
 module Semantic.Check.Temporary.Pattern where
 
+import qualified Semantic.Check.Binding.Linear as Linearity
 import Control.Monad (foldM, unless, when, zipWithM)
 import Control.Monad.ST (ST)
 import Data.STRef (modifySTRef)
@@ -54,6 +55,9 @@ import Semantic.Check.Mask (Erasure (Known))
 import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import Semantic.Check.Binding.Term (TermBinding (TermBinding), Type (..))
+import qualified Semantic.Check.Binding.Term as TermBinding
+import qualified Semantic.Shift0 as Shift0
+import Semantic.Check.Binding.Linear (Counted (..))
 import qualified Semantic.Check.Binding.Type as TypeBinding
 import qualified Semantic.Index.Constructor as Constructor
 import qualified Semantic.Index.Table.Local as Local
@@ -87,14 +91,17 @@ data Pattern s scope
         typex :: !(Unify.Type s scope),
         -- | Whether what it is matched against is evaluated first: a bang
         -- pattern.
-        forced :: !Prelude.Bool
+        forced :: !Prelude.Bool,
+        -- | How the uses of its name are counted, if it is linear.
+        counted :: !(Maybe (Counted s scope))
       }
   | -- | A name for something a constructor holds whose type has a @forall@
     -- of its own. Nothing else can be matched against such a thing.
     Polymorphic
       { position :: !Position,
         scheme :: !(Unify.Forall s scope),
-        names :: !(Map Variable Position)
+        names :: !(Map Variable Position),
+        counted :: !(Maybe (Counted s scope))
       }
   | -- | What an anonymous newtype that hides types holds, matched: the
     -- pattern for it, matched with those types standing for themselves
@@ -266,7 +273,7 @@ under index known Place {path} = Place {path = path . Bound.Select index, known}
 -- what holds of types is read from it: nothing the pattern names may be
 -- looked up yet, since the pattern is not all checked.
 inside :: Place s scope -> Context s scope -> Context s (Scope.Pattern ':+ scope)
-inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
+inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} =
   Context
     { termEnvironment = Term.Pattern unchecked termEnvironment,
       localEnvironment = Local.Pattern localEnvironment,
@@ -275,12 +282,13 @@ inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment
       defaulting = shiftDefaulting defaulting,
       generalising,
       warnings,
-      settling
+      settling,
+      linearity = Linearity.shift linearity
     }
   where
     unchecked =
       Term.Bound
-        { at = TermBinding (pure (error "a name of a pattern looked up before it is checked")),
+        { at = TermBinding {TermBinding.typex = pure (error "a name of a pattern looked up before it is checked"), TermBinding.counted = Nothing},
           select = Strict.Vector.empty
         }
 
@@ -361,7 +369,7 @@ levityOf = \case
   Opened {inner} -> levityOf inner
 
 augment :: Pattern s scope -> Context s scope -> Context s (Scope.Pattern ':+ scope)
-augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
+augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} =
   Context
     { termEnvironment = Term.Pattern (augmentPattern Prelude.False patternx) termEnvironment,
       localEnvironment = Local.Pattern localEnvironment,
@@ -370,8 +378,25 @@ augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, eq
       defaulting = shiftDefaulting defaulting,
       generalising,
       warnings,
-      settling
+      settling,
+      linearity = Linearity.shift linearity {Linearity.active = [use | Counted {use} <- counters patternx] ++ Linearity.active linearity}
     }
+
+-- |
+-- The names of a pattern that are counted.
+counters :: Pattern s scope -> [Counted s scope]
+counters = \case
+  Wildcard {counted} -> toList counted
+  Polymorphic {counted} -> toList counted
+  Opened {inner} -> counters inner
+  Match {match} -> case match of
+    Constructor {patterns} -> foldMap counters patterns
+    Record {fields} -> foldMap (\Field {field} -> counters field) fields
+    List {items} -> foldMap counters items
+    Integer {} -> []
+    Float {} -> []
+    Character {} -> []
+    String {} -> []
 
 -- |
 -- Everything that matching a pattern tells of type variables, from the
@@ -401,10 +426,17 @@ augmentPattern lazy patternx = Term.Bound {at, select}
     visible
       | lazy = Type.lazy
       | otherwise = levityOf patternx
-    at = TermBinding $ pure $ Wobbly $ case patternx of
-      Polymorphic {scheme} -> Type.Substitute.shift scheme
-      Opened {} -> error "opened before"
-      _ -> Type.Substitute.shift (Core.mono visible $ typex patternx)
+    at =
+      TermBinding
+        { TermBinding.typex = pure $ Wobbly $ case patternx of
+            Polymorphic {scheme} -> Type.Substitute.shift scheme
+            Opened {} -> error "opened before"
+            _ -> Type.Substitute.shift (Core.mono visible $ typex patternx),
+          TermBinding.counted = case patternx of
+            Wildcard {counted} -> Shift0.shift <$> counted
+            Polymorphic {counted} -> Shift0.shift <$> counted
+            _ -> Nothing
+        }
     select = case patternx of
       Wildcard {} -> Strict.Vector.empty
       Polymorphic {} -> Strict.Vector.empty
@@ -585,14 +617,14 @@ apart context position datax typeIndex instancex = do
 -- |
 -- A context in which more is known of type variables.
 knowing :: [Equality s scope] -> Context s scope -> Context s scope
-knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
-  Context {termEnvironment, localEnvironment, typeEnvironment, equalities = found ++ equalities, defaulting, generalising, warnings, settling}
+knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} =
+  Context {termEnvironment, localEnvironment, typeEnvironment, equalities = found ++ equalities, defaulting, generalising, warnings, settling, linearity}
 
 -- |
 -- Check the pattern for something a constructor holds.
 held :: Place s scope -> Context s scope -> EntryInstance s scope -> Semantic.Pattern Position Resolve scope -> ST s (Pattern s scope)
 held place context EntryInstance {quantified = Prelude.False, entry, levity} patternx = checkAt place context levity entry patternx
-held _ _ EntryInstance {position, scheme} Semantic.Wildcard {names} = pure Polymorphic {position, scheme, names}
+held _ _ EntryInstance {position, scheme} Semantic.Wildcard {names} = pure Polymorphic {position, scheme, names, counted = Nothing}
 -- A match inside what has a @forall@ of its own matches it taken at types
 -- yet to be found, as a use of it would be.
 held place context instancex@EntryInstance {position, levity} patternx = do
@@ -666,7 +698,7 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
     Unify.unify context startPosition typex said
     patternx <- checkAt place context levity typex patternx
     pure (named outer patternx)
-  Semantic.Wildcard {startPosition, names, forced} -> pure Wildcard {startPosition, typex, levity, names, forced}
+  Semantic.Wildcard {startPosition, names, forced} -> pure Wildcard {startPosition, typex, levity, names, forced, counted = Nothing}
   -- What an anonymous newtype holds is matched as what a constructor holds
   -- with that scheme, or with the types it hides standing for themselves
   -- alone. The newtype is nothing where the program runs, so the pattern

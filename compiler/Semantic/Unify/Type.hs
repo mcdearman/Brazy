@@ -644,16 +644,23 @@ within context equality typex = part typex
 -- lazy type, and that of one given its argument evaluated, @!a -> b@, is a
 -- strict one.
 function :: Type s scope -> ST s (Maybe (ForallOver TypeF (Logical s scope) scope, Type s scope))
-function typex =
+function typex = fmap (\(_, scheme, result) -> (scheme, result)) <$> arrow typex
+
+-- |
+-- What a type is known to be so far, if that is a function: its
+-- multiplicity, the scheme of its parameter, and what it gives, as
+-- 'function' has them.
+arrow :: Type s scope -> ST s (Maybe (Type s scope, ForallOver TypeF (Logical s scope) scope, Type s scope))
+arrow typex =
   known typex >>= \case
-    arrow | Just expanded <- stArrow arrow -> function expanded
-    Function _ parameter result -> lazily parameter result
-    SchemeFunction _ scheme result -> pure (Just (scheme, result))
+    found | Just expanded <- stArrow found -> arrow expanded
+    Function multiplicity parameter result -> lazily multiplicity parameter result
+    SchemeFunction multiplicity scheme result -> pure (Just (multiplicity, scheme, result))
     Call head result ->
       known head >>= \case
         Call head parameter ->
           known head >>= \case
-            Constructor Type2.Arrow -> lazily parameter result
+            Constructor Type2.Arrow -> lazily (Constructor Type2.MultiplicityMany) parameter result
             _ -> pure Nothing
         _ -> pure Nothing
     _ -> pure Nothing
@@ -666,10 +673,10 @@ function typex =
       typex -> pure typex
     -- A parameter whose type is known to have a forall of its own has that
     -- scheme.
-    lazily parameter result =
+    lazily multiplicity parameter result =
       known parameter >>= \case
-        Quantified scheme -> pure (Just (scheme, result))
-        _ -> pure (Just (Forall.mono Levity.lazy parameter, result))
+        Quantified scheme -> pure (Just (multiplicity, scheme, result))
+        _ -> pure (Just (multiplicity, Forall.mono Levity.lazy parameter, result))
 
 -- |
 -- What a type is known to be so far, if that is a type with a @forall@ of

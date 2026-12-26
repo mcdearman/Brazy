@@ -5,6 +5,7 @@
 -- to have.
 module Semantic.Check.Temporary.TypePattern where
 
+import qualified Semantic.Check.Binding.Linear as Linearity
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
@@ -29,7 +30,7 @@ data TypePattern s scope = TypePattern
   }
 
 augment :: Strict.Vector (TypePattern s scope) -> Context s scope -> Context s (Local ':+ scope)
-augment scheme Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling}
+augment scheme Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity}
   | scheme <- Strict.Vector.toLazy scheme =
       Context
         { termEnvironment = Term.Local termEnvironment,
@@ -39,7 +40,8 @@ augment scheme Context {termEnvironment, localEnvironment, typeEnvironment, equa
           defaulting = shiftDefaulting defaulting,
           generalising,
           warnings,
-          settling
+          settling,
+          linearity = Linearity.shift linearity
         }
   where
     wobbly

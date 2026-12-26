@@ -23,6 +23,8 @@ import qualified Data.Vector as Vector
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import qualified Semantic.Check.Monomorphic as Monomorphic
 import Semantic.Check.Warning (Warning)
+import Semantic.Check.Binding.Linear (Counted (..), Linearity)
+import qualified Semantic.Check.Binding.Linear as Linearity
 import Semantic.Check.Binding.Local (Equality (Expanding, Grouping, Late), LocalBinding, shiftEquality)
 import qualified Semantic.Check.Binding.Local as LocalBinding
 import Semantic.Check.Simple.Data as Simple.Data (instanciateMark)
@@ -80,7 +82,10 @@ data Context s scope = Context
     -- | What is done before a type variable of the top of the module is
     -- defaulted: every definition of the module is checked, that is not
     -- being checked already (see "Semantic.Check.Monomorphic").
-    settling :: ST s ()
+    settling :: ST s (),
+    -- | How the uses of linear names are counted here: see
+    -- "Semantic.Check.Linear".
+    linearity :: !(Linearity s scope)
   }
 
 -- |
@@ -116,7 +121,7 @@ postponed Context {equalities} = case [waiting | Late waiting <- equalities] of
 -- |
 -- Check something that definitions inside it may be put off to the end of.
 postponing :: Context s scope -> (Context s scope -> ST s a) -> ST s a
-postponing Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} check = do
+postponing Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} check = do
   waiting <- newSTRef []
   result <-
     check
@@ -128,7 +133,8 @@ postponing Context {termEnvironment, localEnvironment, typeEnvironment, equaliti
           defaulting,
           generalising,
           warnings,
-          settling
+          settling,
+          linearity
         }
   let finish =
         readSTRef waiting >>= \case
@@ -149,7 +155,7 @@ instance Shift0.ContraFunctor (Context s) where
 -- |
 -- The context one scope further out.
 outward :: Context s (scope ':+ scopes) -> Context s scopes
-outward Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
+outward Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} =
     Context
       { termEnvironment = Shift0.unshift termEnvironment,
         localEnvironment = Shift0.unshift localEnvironment,
@@ -161,7 +167,8 @@ outward Context {termEnvironment, localEnvironment, typeEnvironment, equalities,
         defaulting = map (fromMaybe (error "bad default") . Type2.partialUnshift Nothing) defaulting,
         generalising,
         warnings,
-        settling
+        settling,
+        linearity = Linearity.outward linearity
       }
 
 globalBindings ::
@@ -183,7 +190,8 @@ globalBindings warnings shared sources modules =
       defaulting = Default.standard,
       generalising = True,
       warnings,
-      settling = pure ()
+      settling = pure (),
+      linearity = Linearity.start False
     }
   where
     -- A definition of a group that is being solved is seen at the type it
@@ -219,6 +227,9 @@ localBindings ::
   forall s scope.
   -- | The names for types as they were written.
   Vector (Maybe (Synonym.Synonym Resolve (Scope.Declaration ':+ scope))) ->
+  -- | How the uses of each term are counted, if they are (see
+  -- "Semantic.Check.Linear").
+  Vector (Maybe (Counted s scope)) ->
   Context s scope ->
   Declarations
     (Unify.Solve s)
@@ -231,7 +242,8 @@ localBindings ::
   Context s (Scope.Declaration ':+ scope)
 localBindings
   sources
-  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling}
+  counted
+  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity}
   Declarations {terms, types, typeExtras, dataInstances, classInstances} =
     Context
       { termEnvironment = Term.Declaration termBindings termEnvironment,
@@ -241,10 +253,14 @@ localBindings
         defaulting = shiftDefaulting defaulting,
         generalising,
         warnings,
-        settling
+        settling,
+        linearity =
+          (Linearity.shift linearity)
+            { Linearity.active = [use | Just Counted {use} <- Vector.toList counted] ++ Linearity.active linearity
+            }
       }
     where
-      termBindings = TermBinding.local <$> terms
+      termBindings = Vector.zipWith (\counted term -> (TermBinding.local term) {TermBinding.counted = Shift0.shift <$> counted}) counted terms
       typeBindings = Vector.zipWith5 (TypeBinding.local lookup) types typeExtras dataInstances classInstances sources
       lookup ::
         Type.Link Locality.Local ->
@@ -260,7 +276,7 @@ groupTermBindings ::
   Vector (Unify.Type s scope) ->
   Context s scope ->
   Context s (Scope.GroupTerm ':+ scope)
-groupTermBindings used declarations Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
+groupTermBindings used declarations Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} =
   Context
     { termEnvironment = Term.GroupTerm termBindings termEnvironment,
       localEnvironment = Local.GroupTerm localEnvironment,
@@ -269,7 +285,8 @@ groupTermBindings used declarations Context {termEnvironment, localEnvironment, 
       defaulting = shiftDefaulting defaulting,
       generalising,
       warnings,
-      settling
+      settling,
+      linearity = Linearity.shift linearity
     }
   where
     termBindings = TermBinding.group used <$> declarations
@@ -287,7 +304,7 @@ groupTypeBindings
   positions
   labels
   declarations
-  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
+  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} =
     Context
       { termEnvironment = Term.GroupType termEnvironment,
         localEnvironment = Local.GroupType localEnvironment,
@@ -296,7 +313,8 @@ groupTypeBindings
         defaulting = shiftDefaulting defaulting,
         generalising,
         warnings,
-        settling
+        settling,
+        linearity = Linearity.shift linearity
       }
   where
     typeBindings = Vector.zipWith3 TypeBinding.group positions labels declarations

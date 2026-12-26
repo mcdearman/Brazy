@@ -4,6 +4,7 @@
 -- with what its constraints and their superclasses say is known of them.
 module Semantic.Check.Scheme where
 
+import qualified Semantic.Check.Binding.Linear as Linearity
 import Control.Monad (foldM, when, zipWithM)
 import Control.Monad.ST (ST)
 import {-# SOURCE #-} qualified Core.Builtin as Builtin
@@ -64,7 +65,7 @@ augmentGeneral ::
   Mask ->
   Context s scope ->
   ST s (Context s (Local ':+ scope))
-augmentGeneral written name position parameters constraints equations mask Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling}
+augmentGeneral written name position parameters constraints equations mask Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity}
   | parameters <- Strict.Vector.toLazy parameters = do
       let entailed classx arguments evidence = do
             Class.Class {constraints} <- do
@@ -110,7 +111,8 @@ augmentGeneral written name position parameters constraints equations mask Conte
                 defaulting = shiftDefaulting defaulting,
                 generalising,
                 warnings,
-                settling
+                settling,
+                linearity = Linearity.shift linearity
               }
           -- What the scheme says are the same type are known to be the
           -- same inside it: each is taken apart, as a match on a

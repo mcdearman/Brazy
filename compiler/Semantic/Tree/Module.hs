@@ -51,6 +51,9 @@ data Module loeb layout stage scope = Module
     -- | Whether a definition with no signature that requires something of
     -- a type may be generalized over it: see @ConstrainedGeneralisation@.
     generalisesConstraints :: !Bool,
+    -- | Whether linear names are counted, where @LinearTypes@ is on: see
+    -- "Semantic.Check.Linear".
+    countsLinearity :: !Bool,
     -- | The functions of the module that are declared inline, each with
     -- where it is declared so.
     inlineFunctions :: [(Position, Variable)]
@@ -58,10 +61,10 @@ data Module loeb layout stage scope = Module
   deriving (Show)
 
 instance Traversable2 Module where
-  traverse2 f Module {name, declarations, defaultDeclaration, generalisesConstraints, inlineFunctions} =
+  traverse2 f Module {name, declarations, defaultDeclaration, generalisesConstraints, countsLinearity, inlineFunctions} =
     modulex <$> traverse2 f declarations
     where
-      modulex declarations = Module {name, declarations, defaultDeclaration, generalisesConstraints, inlineFunctions}
+      modulex declarations = Module {name, declarations, defaultDeclaration, generalisesConstraints, countsLinearity, inlineFunctions}
 
 labelContext :: Vector (Module Identity Normal Resolve Global) -> Label.Context Global
 labelContext modules =
@@ -79,11 +82,12 @@ labelContext modules =
 connect :: Vector (Module Identity Normal Resolve Global) -> Vector (Module Identity Group Resolve Global)
 connect modules = Vector.imap go modules
   where
-    go index Module {name, declarations, defaultDeclaration, generalisesConstraints, inlineFunctions} =
+    go index Module {name, declarations, defaultDeclaration, generalisesConstraints, countsLinearity, inlineFunctions} =
       Module
         { name,
           defaultDeclaration,
           generalisesConstraints,
+          countsLinearity,
           inlineFunctions,
           declarations =
             Declarations.group
@@ -151,11 +155,12 @@ connect modules = Vector.imap go modules
 seperate :: Vector (Module Identity Group Check Global) -> Vector (Module Identity Normal Check Global)
 seperate modules = go <$> modules
   where
-    go Module {name, declarations, defaultDeclaration, generalisesConstraints, inlineFunctions} =
+    go Module {name, declarations, defaultDeclaration, generalisesConstraints, countsLinearity, inlineFunctions} =
       Module
         { name,
           defaultDeclaration,
           generalisesConstraints,
+          countsLinearity,
           inlineFunctions,
           declarations =
             Declarations.ungroup

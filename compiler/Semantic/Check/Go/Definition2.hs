@@ -10,7 +10,7 @@ import Control.Monad.ST (ST)
 import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono, levity))
 import qualified Data.Vector.Strict as Strict.Vector (empty)
 import qualified Core.Tree.Type as Type
-import Semantic.Check.Binding.Term (TermBinding (TermBinding), Type (..))
+import Semantic.Check.Binding.Term (TermBinding (..), Type (..))
 import Semantic.Check.Context (Context (..))
 import qualified Semantic.Check.Go.Definition as Definition
 import qualified Semantic.Check.Go.RightHandSide as RightHandSide
@@ -52,7 +52,7 @@ checkManual _ context typex (Semantic.Scoped definition) = do
   pure $ Solved.Definition <$> definition
 checkManual outer context@Context {termEnvironment} typex declaration = case declaration of
   Semantic.Piece Semantic.Choice {position, index, patternx, bound} -> do
-    let TermBinding binding = termEnvironment Term.! shift index
+    let TermBinding {typex = binding} = termEnvironment Term.! shift index
     (full, instanciation) <-
       binding >>= \case
         Wobbly typex -> Unify.instanciate context position typex
@@ -80,7 +80,7 @@ checkAuto _ context typex (Semantic.Shared definition) = do
   pure $ Solved.Shared <$> definition
 checkAuto outer context@Context {termEnvironment} typex declaration = case declaration of
   Semantic.Piece Semantic.Choice {position, index, patternx, bound} -> do
-    let TermBinding binding = termEnvironment Term.! index
+    let TermBinding {typex = binding} = termEnvironment Term.! index
     (full, instanciation) <-
       binding >>= \case
         Wobbly typex -> Unify.instanciate context position typex
