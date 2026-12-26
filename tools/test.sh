@@ -121,11 +121,11 @@ $HAZY -q "test/run/cycles" --native ".test/native/cycles" --checked 2> ".test/na
 grep -q "refers to itself" ".test/native/cycles.warnings"
 
 # An inline function is put where it is used, and leaves no definition of
-# its own in the LLVM
+# its own in the LLVM, nor another name for one
 echo "Checking that an inline function leaves nothing behind"
 $HAZY -q "test/run/inline-functions" --debug-llvm > ".test/native/inline-functions.ll"
 grep -q '^define i32 @main' ".test/native/inline-functions.ll"
-if grep -q '^define .*@"\(Main\.\(square\|sumSquares\|twice\|shown\|spread\)\|Area\.area\)' ".test/native/inline-functions.ll"; then
+if grep -Eq '^(define .*)?@"(Main\.(square|sumSquares|twice|shown|spread)|Area\.area)' ".test/native/inline-functions.ll"; then
     echo "An inline function has a definition of its own"
     exit 1
 fi
