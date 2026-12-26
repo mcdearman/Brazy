@@ -686,6 +686,7 @@ main'' args = case getOpt order options args of
           all <- stage1 debug all
           all <- stage2 debug all
           all <- checkWarned all
+          checkOwn all
           all <- stage4 debug all
           pure $ Sequent.complete Runtime.main all
         -- The modules that are not a package's, as a unit to be linked with
@@ -694,6 +695,7 @@ main'' args = case getOpt order options args of
           all <- stage1 debug all
           all <- stage2 debug all
           all <- checkWarned all
+          checkOwn all
           all <- stage4 debug all
           pure $ Sequent.unit [length system .. length all - 1] all
         -- What native code is generated for.
@@ -752,6 +754,13 @@ main'' args = case getOpt order options args of
             for_ faults $ \finding -> hPutStrLn stderr $ "cycle: " ++ Cycles.describe finding
             hPutStrLn stderr $ Prelude.show (length faults) ++ " places where a value could come to hold itself"
             exitFailure
+        -- Check every declaration of the program's own modules, as --check
+        -- does, and not only what the program reaches: a type that nothing
+        -- uses is still refused if it is wrong. What is checked is only
+        -- worked out when it is wanted, so it is wanted here, by showing
+        -- it. The packages' modules were checked when they were packed.
+        checkOwn all = for_ (Vector.drop split all) $ \checked ->
+          pure $! seq (length (Prelude.show checked)) ()
         -- Check the modules, keeping what checking warns of to say once
         -- they are checked through.
         checkWarned all = do
