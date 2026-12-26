@@ -158,9 +158,9 @@ atMost context position failure lesser greater = do
       Just made -> made
       Nothing ->
         open greater >>= \case
-        -- A multiplicity not worked out yet is at least another if it is
-        -- the product of that one and any: that is the most general
-        -- answer, and the plainest to read.
+          -- A multiplicity not worked out yet is at least another if it is
+          -- the product of that one and any: that is the most general
+          -- answer, and the plainest to read.
           Just reference -> do
             mentioned <- mentions reference lesser
             if mentioned

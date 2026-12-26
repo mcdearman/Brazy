@@ -32,6 +32,13 @@
 -- uses in different branches is the greatest of them, which is their
 -- product too, and it is at most the bound multiplicity if each is.
 --
+-- A constructor is linear in its fields, unless a field's declaration says
+-- otherwise, and what a pattern names of a field is bound at the product of
+-- what the constructor is bound at and the field's multiplicity. A use of a
+-- function, a constructor among them, may take its arrows to be of more
+-- than they are ('weakened'): what uses its argument once may be given
+-- where what may use it more often is wanted.
+--
 -- Nothing is made of any of this once the program is checked: the code is
 -- what it would be without the multiplicities.
 module Semantic.Check.Linear
@@ -54,25 +61,25 @@ where
 import Control.Monad (foldM, zipWithM_)
 import Control.Monad.ST (ST)
 import qualified Core.Tree.Type as Core
+import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (traverse_)
 import Data.List (transpose)
 import qualified Data.Map as Map
 import Data.STRef (modifySTRef', newSTRef, readSTRef, writeSTRef)
 import Data.Traversable (for)
-import Error (linearBranches, linearPattern, linearUnder, linearUnused, linearUsedMore)
 import Data.Vector (Vector)
 import qualified Data.Vector as Vector
 import qualified Data.Vector.Strict as Vector.Strict
-import qualified Core.Type.Substitute as Type.Substitute
+import Error (linearBranches, linearPattern, linearUnder, linearUnused, linearUsedMore)
 import Semantic.Check.Binding.Linear (Counted (..), Linearity (..), Use (..))
 import Semantic.Check.Context (Context (..))
+import Semantic.Check.Temporary.Pattern (Bindings (..), Field (..), Pattern (..), counters)
 import qualified Semantic.Index.Link.Term as Term.Link
+import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment (..))
 import qualified Semantic.Scope as Scope
 import Semantic.Tree.Declaration (Declaration (..), Key (..))
 import Semantic.Tree.Definition4 (Definition4 (..))
-import Semantic.Check.Temporary.Pattern (Bindings (..), Field (..), Pattern (..), counters)
-import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Unify as Unify
 import Semantic.Unify.Region (atMost, times)
 import Syntax.Position (Position)
