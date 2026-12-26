@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- The check of linear functions, where the @LinearTypes@ extension is on. A
 -- function whose signature has an arrow written @a %1 -> b@ is linear in

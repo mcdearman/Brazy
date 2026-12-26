@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- What the checker says of a program that is not wrong, but that is likely
 -- not what was meant, as GHC warns of it. A check cannot stop to say it: it

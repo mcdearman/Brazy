@@ -2266,6 +2266,11 @@ Planned toggles and TODOs:
       `headerless-module`, which agrees with GHC)
 - [x] Top-level documentation for every module. Each module of the
       compiler says, above its header, what it is for and where it sits
+      (Dec 26: `Verbose`, `Core.Tree.Expression1` and
+      `Semantic.Check.Go.Constraints` had none, or a plain comment, and
+      have it now; `Syntax.Linear`, `Sequent.Common` and
+      `Semantic.Check.Warning`, which came later, have `UnorderedRecords`
+      for their records)
 - [x] `forall` is an ordinary name of a term (Dec 26, audit). Hazy's lexer
       reserved it everywhere, so `let forall = 3` did not parse; Haskell
       2010 reserves it nowhere, and GHC only in types. It is now lexed as a
