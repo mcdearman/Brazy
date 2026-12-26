@@ -5,6 +5,7 @@
 -- checking is done.
 module Semantic.Unify.Solve where
 
+import Data.Foldable (for_)
 import Data.Traversable (for)
 import Control.Monad (ap, liftM)
 import Control.Monad.ST (ST)
@@ -22,7 +23,7 @@ import qualified Data.Kind as Kind
 import Data.STRef (readSTRef)
 import Data.Void (Void)
 import Error (Position, unsupportedFeatureConstraintedTypeDefaulting)
-import {-# SOURCE #-} Semantic.Check.Context (Context)
+import {-# SOURCE #-} Semantic.Check.Context (Context, settle)
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment)
 import qualified Semantic.Shift0 as Shift0
@@ -79,6 +80,15 @@ instance SolveType TypeF where
           -- Classes are asked of it: what it is taken to be has to be an
           -- instance of each.
           | not (null constraints) -> do
+              -- One of the top of a module is first worked out by the uses
+              -- of the module's definitions (see "Semantic.Check.Monomorphic").
+              Solve $ settle context
+              Solve (readSTRef reference) >>= \case
+                Type.Solved typex -> Shift0.map category <$> solve context position typex
+                _ -> defaulting
+          | otherwise -> Solve $ defaultFrom position (Type.Substitute.shiftWith category kind)
+          where
+            defaulting = do
               taken <- Solve $ defaulted context position (Type.Logical (Type.Box reference))
               if taken
                 then
@@ -86,7 +96,6 @@ instance SolveType TypeF where
                     Type.Solved typex -> Shift0.map category <$> solve context position typex
                     _ -> error "a type that was defaulted is not worked out"
                 else Solve $ unsupportedFeatureConstraintedTypeDefaulting position
-          | otherwise -> Solve $ defaultFrom position (Type.Substitute.shiftWith category kind)
         -- There is no type to say for it, and none is needed: nothing is
         -- done with types once they are checked. Any type will do.
         Type.Skolem {} -> pure $ Type.Constructor (Type2.Tuple 0)
@@ -185,13 +194,21 @@ instance SolveEvidence EvidenceF where
         -- taken to be one of the types the module's @default@ declaration
         -- lists, this is the evidence of that type's instance.
         Evidence.Unsolved {subject} -> do
-          taken <- Solve $ maybe (pure False) (defaulted context position) subject
-          if taken
-            then
-              Solve (readSTRef reference) >>= \case
-                Evidence.Solved evidence -> Shift0.map category <$> solveEvidence context position evidence
-                Evidence.Unsolved {} -> error "evidence of a type that was defaulted is not worked out"
-            else Solve $ unsupportedFeatureConstraintedTypeDefaulting position
+          -- The type is solved first, which may work it out (see
+          -- 'solveWith'), and so the evidence.
+          for_ subject (solve context position)
+          Solve (readSTRef reference) >>= \case
+            Evidence.Solved evidence -> Shift0.map category <$> solveEvidence context position evidence
+            Evidence.Unsolved {} -> defaulting
+          where
+            defaulting = do
+              taken <- Solve $ maybe (pure False) (defaulted context position) subject
+              if taken
+                then
+                  Solve (readSTRef reference) >>= \case
+                    Evidence.Solved evidence -> Shift0.map category <$> solveEvidence context position evidence
+                    Evidence.Unsolved {} -> error "evidence of a type that was defaulted is not worked out"
+                else Solve $ unsupportedFeatureConstraintedTypeDefaulting position
 
 instance SolveEvidence InstanciationF where
   solveEvidenceWith context category position (parameters ::<> strategy) = do

@@ -2266,6 +2266,42 @@ Planned toggles and TODOs:
       `headerless-module`, which agrees with GHC)
 - [x] Top-level documentation for every module. Each module of the
       compiler says, above its header, what it is for and where it sits
+- [x] `forall` is an ordinary name of a term (Dec 26, audit). Hazy's lexer
+      reserved it everywhere, so `let forall = 3` did not parse; Haskell
+      2010 reserves it nowhere, and GHC only in types. It is now lexed as a
+      variable, and a type takes it as the start of a scheme and never as a
+      type variable (`Syntax.Variable.parseTypeVariable`). Tests: run test
+      `haskell2010-names` (a top-level function, a parameter, a `let` and a
+      generator named `forall`), `test/bad/parse/ForallTypeVariable.hs`
+- [x] The monomorphism restriction's second rule (Dec 26, audit). A
+      definition at the top of a module that the first rule keeps from
+      being generalized, as `x = 1 + 2` is, was defaulted as soon as it was
+      checked, so a use at `Int` elsewhere in the module was refused. The
+      report (4.5.5, rule 2) works out such type variables from the whole
+      module first. Declarations here are checked when they are first
+      needed, so there is no moment when a module is done; what stands for
+      it is the moment a type variable of the top of a module would be
+      defaulted (`Semantic.Check.Context.settle`, called from
+      `Semantic.Unify.Solve`): every definition of the module that is not
+      being checked already is checked first, and while a group of
+      definitions at the top is solved, the others see it at the types it
+      is being solved at, as definitions in a `let` see each other's
+      (`Semantic.Check.Monomorphic`). Only a type variable of the top of a
+      module does this, and those exist only while the group they belong
+      to is solved, so nothing else is checked in another order. Another
+      module sees the type after defaulting, as the report says of what a
+      module exports. Tests: run test `monomorphism-module` (an `x` that a
+      later signature makes an `Int` though `show` and an instance use it
+      first, a `Double` worked out the same way, and ones that are
+      defaulted), `test/bad/check/MonomorphicTwoTypes.hs` (uses at `Int`
+      and `Double`).
+
+      Alternatives: checking each module's declarations in the order of
+      their dependencies and defaulting at its end, as GHC does, would
+      undo the lazy table that lets declarations of every module be checked
+      as they are needed; giving the restricted definition's type to its
+      users unsolved, without defaulting until Core is made, would let
+      another module work it out too, which the report does not.
 
 ## Track B: further experiments
 

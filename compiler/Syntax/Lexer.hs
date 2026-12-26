@@ -136,7 +136,6 @@ data Lexeme
   | Then
   | Type
   | Underscore
-  | Forall
   | Let
   | Where
   | Do
@@ -339,7 +338,6 @@ instance Format Lexeme where
     Then -> pack "then"
     Type -> pack "type"
     Underscore -> pack "_"
-    Forall -> pack "forall"
     Let -> pack "let"
     Where -> pack "where"
     Do -> pack "do"
@@ -483,7 +481,6 @@ reservedIdRelation = sortOn (Down . Text.length . fst) $ [(formatText token, tok
         Newtype,
         Then,
         Type,
-        Forall,
         Underscore,
         Let,
         Where,

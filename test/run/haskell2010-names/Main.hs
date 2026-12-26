@@ -25,6 +25,11 @@ struct :: Bool -> Int
 struct True = 1
 struct False = 0
 
+-- forall is reserved only in types, as GHC has it: Haskell 2010 reserves it
+-- nowhere, so it is an ordinary name of a term.
+forall :: Int -> Int
+forall n = n + 1
+
 -- In an expression, a ! is the operator however it is written.
 (!) :: [Int] -> Int -> Int
 xs ! n = xs !! n
@@ -38,3 +43,6 @@ main = do
   print (True \/ False, True /\ False, False \/ True /\ False)
   print (struct True, struct False)
   print (xs !1, xs ! 2, xs!0, map (xs !) [2, 1], map (!1) [xs, [8, 9]])
+  let forall' = forall 2
+      twice forall = forall + forall
+  print (forall', twice 4, let forall = 3 :: Int in forall, [forall | forall <- [9 :: Int]])

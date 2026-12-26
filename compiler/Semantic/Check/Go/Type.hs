@@ -113,7 +113,7 @@ inside ::
   Strict.Vector (Unsolved.TypePattern s scope) ->
   Context s scope ->
   Context s (Scope.Local ':+ scope)
-inside constructor parameters Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
+inside constructor parameters Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
   Context
     { termEnvironment = Term.Table.Local termEnvironment,
       localEnvironment = Local.Table.Local (fmap wobbly (Strict.Vector.toLazy parameters)) localEnvironment,
@@ -121,7 +121,8 @@ inside constructor parameters Context {termEnvironment, localEnvironment, typeEn
       equalities = LocalBinding.Expanding (Shift0.map Shift0.Shift constructor) : (LocalBinding.shiftEquality <$> equalities),
       defaulting = shiftDefaulting defaulting,
       generalising,
-      warnings
+      warnings,
+      settling
     }
   where
     wobbly Unsolved.TypePattern {name, typex} =

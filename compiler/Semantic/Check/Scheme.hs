@@ -64,7 +64,7 @@ augmentGeneral ::
   Mask ->
   Context s scope ->
   ST s (Context s (Local ':+ scope))
-augmentGeneral written name position parameters constraints equations mask Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings}
+augmentGeneral written name position parameters constraints equations mask Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling}
   | parameters <- Strict.Vector.toLazy parameters = do
       let entailed classx arguments evidence = do
             Class.Class {constraints} <- do
@@ -109,7 +109,8 @@ augmentGeneral written name position parameters constraints equations mask Conte
                 equalities = shiftEquality <$> equalities,
                 defaulting = shiftDefaulting defaulting,
                 generalising,
-                warnings
+                warnings,
+                settling
               }
           -- What the scheme says are the same type are known to be the
           -- same inside it: each is taken apart, as a match on a

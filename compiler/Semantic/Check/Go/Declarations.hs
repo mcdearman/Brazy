@@ -90,7 +90,7 @@ checkImpl
   Declarations {terms, types, typeExtras, dataInstances, classInstances} =
     Declarations
       { terms =
-          let check index = Declaration.check (termLink index) solve reflection1 information
+          let check index = Declaration.check index (termLink index) solve reflection1 information
            in Vector.imap check terms,
         types =
           let check index = TypeDeclaration.check typeIndexLink (typeLink index) reflection2 information

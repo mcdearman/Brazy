@@ -14,11 +14,14 @@ import qualified Core.Tree.Type as Core
 import Core.Tree.TypeDeclaration (assumeData)
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Kind
+import Data.Functor.Identity (Identity)
 import Data.Maybe (fromMaybe, mapMaybe)
+import Data.Void (Void)
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Vector (Vector)
 import qualified Data.Vector as Vector
 import qualified Semantic.Check.Instanciate.Data as DataInstance
+import qualified Semantic.Check.Monomorphic as Monomorphic
 import Semantic.Check.Warning (Warning)
 import Semantic.Check.Binding.Local (Equality (Expanding, Grouping, Late), LocalBinding, shiftEquality)
 import qualified Semantic.Check.Binding.Local as LocalBinding
@@ -28,6 +31,7 @@ import qualified Semantic.Check.Binding.Term as TermBinding
 import Semantic.Check.Binding.Type (TypeBinding (..))
 import qualified Semantic.Check.Binding.Type as TypeBinding
 import qualified Semantic.Index.Constructor as Constructor
+import qualified Semantic.Index.Link.Term as Term.Link (Link (..))
 import qualified Semantic.Index.Link.Type as Type (Link)
 import qualified Semantic.Index.Link.Type as Type.Link
 import qualified Semantic.Index.Table.Local as Local
@@ -43,7 +47,9 @@ import Semantic.Scope (Environment (..))
 import qualified Semantic.Scope as Scope (Declaration, Global, GroupTerm, GroupType)
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check, Resolve)
+import qualified Semantic.Tree.Declaration as Declaration (Declaration (..))
 import Semantic.Tree.Declarations (Declarations (..))
+import qualified Semantic.Tree.Definition4 as Definition4 (Definition4 (..))
 import Semantic.Tree.Module (Module (..))
 import qualified Semantic.Tree.Synonym as Synonym (Synonym)
 import qualified Semantic.Tree.Type as Type (Synonym (..))
@@ -70,8 +76,22 @@ data Context s scope = Context
     generalising :: !Bool,
     -- | Where what is warned of is kept, for the whole program: see
     -- "Semantic.Check.Warning".
-    warnings :: !(STRef s [Warning])
+    warnings :: !(STRef s [Warning]),
+    -- | What is done before a type variable of the top of the module is
+    -- defaulted: every definition of the module is checked, that is not
+    -- being checked already (see "Semantic.Check.Monomorphic").
+    settling :: ST s ()
   }
+
+-- |
+-- What is done before a type variable is defaulted, given the context of
+-- the scope it was made in. One of the top of a module is one that a
+-- definition there could not be generalized over: its uses in the module
+-- are checked first (see "Semantic.Check.Monomorphic").
+settle :: Context s scope -> ST s ()
+settle Context {localEnvironment, settling} = case localEnvironment of
+  Local.Global -> settling
+  _ -> pure ()
 
 -- |
 -- The types to default to, from inside a scope that the context goes into.
@@ -96,7 +116,7 @@ postponed Context {equalities} = case [waiting | Late waiting <- equalities] of
 -- |
 -- Check something that definitions inside it may be put off to the end of.
 postponing :: Context s scope -> (Context s scope -> ST s a) -> ST s a
-postponing Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} check = do
+postponing Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} check = do
   waiting <- newSTRef []
   result <-
     check
@@ -107,7 +127,8 @@ postponing Context {termEnvironment, localEnvironment, typeEnvironment, equaliti
           equalities = Late waiting : equalities,
           defaulting,
           generalising,
-          warnings
+          warnings,
+          settling
         }
   let finish =
         readSTRef waiting >>= \case
@@ -128,7 +149,7 @@ instance Shift0.ContraFunctor (Context s) where
 -- |
 -- The context one scope further out.
 outward :: Context s (scope ':+ scopes) -> Context s scopes
-outward Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
+outward Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
     Context
       { termEnvironment = Shift0.unshift termEnvironment,
         localEnvironment = Shift0.unshift localEnvironment,
@@ -139,30 +160,46 @@ outward Context {termEnvironment, localEnvironment, typeEnvironment, equalities,
         -- They are types of the module's, which are there further out too.
         defaulting = map (fromMaybe (error "bad default") . Type2.partialUnshift Nothing) defaulting,
         generalising,
-        warnings
+        warnings,
+        settling
       }
 
 globalBindings ::
   forall s.
   -- | Where what is warned of is kept.
   STRef s [Warning] ->
+  -- | For each module, what its declarations share.
+  Vector (Monomorphic.Shared s) ->
   -- | For each module, the names for types as they were written.
   Vector (Vector (Maybe (Synonym.Synonym Resolve Scope.Global))) ->
   Vector (Module (ST s) Group Check Scope.Global) ->
   Context s Scope.Global
-globalBindings warnings sources modules =
+globalBindings warnings shared sources modules =
   Context
-    { termEnvironment = Term.Global $ termBindings <$> modules,
+    { termEnvironment = Term.Global $ Vector.zipWith termBindings shared modules,
       localEnvironment = Local.Global,
       typeEnvironment = Type.Global $ Vector.zipWith typeBindings sources modules,
       equalities = [],
       defaulting = Default.standard,
       generalising = True,
-      warnings
+      warnings,
+      settling = pure ()
     }
   where
-    termBindings Module {declarations = Declarations {terms}} =
-      TermBinding.global <$> terms
+    -- A definition of a group that is being solved is seen at the type it
+    -- is being solved at.
+    termBindings :: Monomorphic.Shared s -> Module (ST s) Group Check Scope.Global -> Vector (TermBinding s Scope.Global)
+    termBindings shared Module {declarations = Declarations {terms}} =
+      Vector.imap (termBinding shared) terms
+    termBinding ::
+      Monomorphic.Shared s ->
+      Int ->
+      Declaration.Declaration Identity Void Locality.Global (ST s) Group Check Scope.Global ->
+      TermBinding s Scope.Global
+    termBinding shared index declaration = case Declaration.definition declaration of
+      Definition4.Group _ -> TermBinding.showing (Monomorphic.shown shared index 0) declaration
+      Definition4.Link (Term.Link.Global _ first) place -> TermBinding.showing (Monomorphic.shown shared first place) declaration
+      _ -> TermBinding.global declaration
     typeBindings
       written
       Module {declarations = Declarations {types, typeExtras, dataInstances, classInstances}} =
@@ -194,7 +231,7 @@ localBindings ::
   Context s (Scope.Declaration ':+ scope)
 localBindings
   sources
-  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings}
+  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling}
   Declarations {terms, types, typeExtras, dataInstances, classInstances} =
     Context
       { termEnvironment = Term.Declaration termBindings termEnvironment,
@@ -203,7 +240,8 @@ localBindings
         equalities = shiftEquality <$> equalities,
         defaulting = shiftDefaulting defaulting,
         generalising,
-        warnings
+        warnings,
+        settling
       }
     where
       termBindings = TermBinding.local <$> terms
@@ -222,7 +260,7 @@ groupTermBindings ::
   Vector (Unify.Type s scope) ->
   Context s scope ->
   Context s (Scope.GroupTerm ':+ scope)
-groupTermBindings used declarations Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
+groupTermBindings used declarations Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
   Context
     { termEnvironment = Term.GroupTerm termBindings termEnvironment,
       localEnvironment = Local.GroupTerm localEnvironment,
@@ -230,7 +268,8 @@ groupTermBindings used declarations Context {termEnvironment, localEnvironment, 
       equalities = shiftEquality <$> equalities,
       defaulting = shiftDefaulting defaulting,
       generalising,
-      warnings
+      warnings,
+      settling
     }
   where
     termBindings = TermBinding.group used <$> declarations
@@ -248,7 +287,7 @@ groupTypeBindings
   positions
   labels
   declarations
-  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
+  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
     Context
       { termEnvironment = Term.GroupType termEnvironment,
         localEnvironment = Local.GroupType localEnvironment,
@@ -256,7 +295,8 @@ groupTypeBindings
         equalities = shiftEquality <$> (Grouping (zip (Vector.toList outside) (Vector.toList declarations)) : equalities),
         defaulting = shiftDefaulting defaulting,
         generalising,
-        warnings
+        warnings,
+        settling
       }
   where
     typeBindings = Vector.zipWith3 TypeBinding.group positions labels declarations

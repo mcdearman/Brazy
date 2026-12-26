@@ -39,6 +39,17 @@ global Declaration {typex} = TermBinding $ do
   pure $ Rigid $ case typex of
     Solved typex -> typex
 
+-- |
+-- A definition at the top of a module that may be seen at the type it is
+-- being solved at, while its group is solved (see
+-- "Semantic.Check.Monomorphic").
+showing :: ST s (Maybe (Unify.Forall s scope)) -> Declaration solve Void locality (ST s) layout Check scope -> TermBinding s scope
+showing shown declaration = TermBinding $ do
+  shown >>= \case
+    Just typex -> pure (Wobbly typex)
+    Nothing -> case global declaration of
+      TermBinding rigid -> rigid
+
 local :: Declaration solve (Unify.Logical s scope) locality (ST s) layout Check scope -> TermBinding s scope
 local Declaration {typex} = TermBinding $ do
   typex <- typex

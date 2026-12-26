@@ -30,7 +30,7 @@ import Syntax.Position (Position)
 import Syntax.Printer (Printed)
 import qualified Syntax.Printer as Printer
 import Syntax.Tree.Marked (Marked ((:@)))
-import qualified Syntax.Variable as Variable (parseTypeOperator)
+import qualified Syntax.Variable as Variable (parseTypeOperator, parseTypeVariable)
 import qualified Syntax.Tree.Marked as Marked
 import {-# SOURCE #-} Syntax.Tree.Scheme (Scheme)
 import {-# SOURCE #-} qualified Syntax.Tree.Scheme as Scheme
@@ -327,7 +327,7 @@ print2 = \case
 parse3 :: Parser (Type Position)
 parse3 =
   asum
-    [ variable <$> Marked.parse,
+    [ variable <$> ((:@) <$> position <*> Variable.parseTypeVariable),
       constructor <$> Marked.parse,
       -- A type operator written alone, in brackets.
       constructor <$> try (betweenParens ((:@) <$> position <*> Variable.parseTypeOperator)),

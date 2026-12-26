@@ -213,6 +213,7 @@ executable hazy
     Semantic.Check.ValueForm
     Semantic.Check.Binding.Local
     Semantic.Check.Mask
+    Semantic.Check.Monomorphic
     Semantic.Check.Simple.Constructor
     Semantic.Check.Simple.Data
     Semantic.Check.Subsume

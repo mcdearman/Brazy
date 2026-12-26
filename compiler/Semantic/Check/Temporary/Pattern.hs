@@ -266,7 +266,7 @@ under index known Place {path} = Place {path = path . Bound.Select index, known}
 -- what holds of types is read from it: nothing the pattern names may be
 -- looked up yet, since the pattern is not all checked.
 inside :: Place s scope -> Context s scope -> Context s (Scope.Pattern ':+ scope)
-inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
+inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
   Context
     { termEnvironment = Term.Pattern unchecked termEnvironment,
       localEnvironment = Local.Pattern localEnvironment,
@@ -274,7 +274,8 @@ inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment
       equalities = fmap shiftEquality equalities ++ known,
       defaulting = shiftDefaulting defaulting,
       generalising,
-      warnings
+      warnings,
+      settling
     }
   where
     unchecked =
@@ -360,7 +361,7 @@ levityOf = \case
   Opened {inner} -> levityOf inner
 
 augment :: Pattern s scope -> Context s scope -> Context s (Scope.Pattern ':+ scope)
-augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
+augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
   Context
     { termEnvironment = Term.Pattern (augmentPattern Prelude.False patternx) termEnvironment,
       localEnvironment = Local.Pattern localEnvironment,
@@ -368,7 +369,8 @@ augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, eq
       equalities = fmap shiftEquality (learnt patternx ++ equalities) ++ given id patternx,
       defaulting = shiftDefaulting defaulting,
       generalising,
-      warnings
+      warnings,
+      settling
     }
 
 -- |
@@ -583,8 +585,8 @@ apart context position datax typeIndex instancex = do
 -- |
 -- A context in which more is known of type variables.
 knowing :: [Equality s scope] -> Context s scope -> Context s scope
-knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
-  Context {termEnvironment, localEnvironment, typeEnvironment, equalities = found ++ equalities, defaulting, generalising, warnings}
+knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling} =
+  Context {termEnvironment, localEnvironment, typeEnvironment, equalities = found ++ equalities, defaulting, generalising, warnings, settling}
 
 -- |
 -- Check the pattern for something a constructor holds.

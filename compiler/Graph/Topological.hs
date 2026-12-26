@@ -10,6 +10,8 @@ module Graph.Topological
     loeb,
     Collecting (..),
     loebCollecting,
+    CollectingWith (..),
+    loebCollectingWith,
     loebST,
     Formula1 (Formula1),
     Loeb1 (..),
@@ -27,6 +29,7 @@ import Control.Monad.ST (RealWorld, ST, stToIO)
 import Data.Bifunctor (Bifunctor (..))
 import Data.Bitraversable (Bitraversable (..))
 import Data.Functor.Compose (Compose (..))
+import Data.Functor.Const (Const (..))
 import Data.Functor.Identity (Identity (..))
 import Data.Functor2 (Functor2 (..), fmap2)
 import Data.NaturalTransformation (NaturalTransformation (..))
@@ -150,9 +153,20 @@ newtype Collecting f w = Collecting (forall s. STRef s [w] -> f (Formula f s))
 -- it holds what the cells that have been worked out by then put there: it is
 -- to be looked at after every cell that matters is.
 loebCollecting :: (Traversable2 f) => Collecting f w -> (f Identity, [w])
-loebCollecting (Collecting spreadsheet) = unsafePerformIO $ do
+loebCollecting (Collecting spreadsheet) =
+  loebCollectingWith (pure (Const ())) (CollectingWith (const spreadsheet))
+
+newtype CollectingWith state f w = CollectingWith (forall s. state s -> STRef s [w] -> f (Formula f s))
+
+-- |
+-- The same as 'loebCollecting', where the cells also share what is made
+-- before any of them is worked out, such as references that some of them
+-- write and others read.
+loebCollectingWith :: (Traversable2 f) => (forall s. ST s (state s)) -> CollectingWith state f w -> (f Identity, [w])
+loebCollectingWith made (CollectingWith spreadsheet) = unsafePerformIO $ do
+  shared <- stToIO made
   collected <- stToIO $ newSTRef []
-  table <- loebIO (spreadsheet collected)
+  table <- loebIO (spreadsheet shared collected)
   found <- unsafeInterleaveIO $ reverse <$> stToIO (readSTRef collected)
   pure (table, found)
 
