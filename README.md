@@ -32,10 +32,6 @@ As of now the project is in a very early stages. The compiler currently unable
 to bootstrap itself, the standard library isn't implemented yet, some major
 Haskell features are missing, only a test Javascript backend is implemented.
 
-# Missing
-
-- Some Builtin Instances
-
 # Milestones Checklist
 
 - [ ] Standard Library
@@ -1094,8 +1090,11 @@ main = do
 * Pragma: `ScopedTypeVariables`
 * Toggleable: False
 
-Hazy only implements the scoped type variables with type signaturues.
-It does not implement pattern type signatures.
+A signature's `forall` brings its type variables into scope in the
+definition. A pattern may have a signature too, `(x :: t)`, wherever a
+pattern goes: a type variable in it that a `forall` brought into scope is
+that one, and any other is the signature's own, which, unlike GHC's, is not
+in scope in what follows.
 
 ### Polymorphic Components
 * Toggleable: False, since Haskell 2010 has no `forall` in a field

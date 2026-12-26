@@ -2268,10 +2268,10 @@ Missing:
 - [x] Strict functions. In Hazy's README this is the type `!a -> b`, a
       function that is given its argument evaluated. It is one case of a
       parameter with a scheme of its own: the parameter's scheme is `!a`
-      (see "First-class polymorphism and subsumption" in Track B), and
-      subsumption lets a strict function be used where a lazy one is
-      wanted and the other way round (tests `strict-functions`,
-      `subsumption`)
+      (see "First-class polymorphism and subsumption" in Track B). A
+      strict function is not used where a lazy one is wanted, nor the other
+      way round, as Freddy asked on Dec 26 (P2 in Track B; tests
+      `strict-functions`, `subsumption`)
 - [x] Remaining builtin instances. Programs that use the standard classes
       on the standard types (tuples to twelve, functions, `Maybe`,
       `Either`, `Ordering`, `()`, the numbers, words and `Int`s of each
