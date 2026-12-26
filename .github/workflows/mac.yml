@@ -1,0 +1,72 @@
+name: Mac build
+
+# The Mac build of a release, made from its tag and added to it. The Release
+# workflow starts this once a release is out. When GitHub has no Mac free it
+# cancels the job, and retry.yml starts it again. A build or a test that
+# fails is a failure, and is left for someone to look at.
+#
+# It can be run by hand, with the tag of a release that is out.
+run-name: ${{ inputs.tag && format('Mac build of {0}', inputs.tag) || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to build for, as in v0.1.0.0
+        required: true
+  # A pull request that changes this builds, and adds to no release.
+  pull_request:
+    paths:
+      - .github/actions/package/**
+      - .github/workflows/mac.yml
+      - tools/release.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ inputs.tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mac:
+    name: Package (macos-arm64)
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+
+      - uses: ./.github/actions/package
+        with:
+          target: macos-arm64
+          tag: ${{ inputs.tag || 'test' }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: out/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  attach:
+    name: Add it to the release
+    needs: mac
+    if: inputs.tag
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Add it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: tools/release.sh attach "$TAG" out/*.tar.gz
