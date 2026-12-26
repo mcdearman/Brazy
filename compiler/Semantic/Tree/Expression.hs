@@ -12,6 +12,7 @@ import Core.Representation (Representation)
 import qualified Core.Tree.Evidence as Simple (Evidence)
 import qualified Core.Tree.Forall as Simple (Forall)
 import qualified Core.Tree.Instanciation as Simple (Instanciation (..))
+import qualified Core.Tree.Type as Simple (Type)
 import qualified Core.Tree.TypeLambda as Simple (Map (..), TypeLambdaOver (..), map)
 import Data.Functor.Const (Const)
 import qualified Data.Strict.Vector1 as Strict (Vector1)
@@ -125,11 +126,17 @@ data Expression layout stage scope
       }
   | Lambda
       { startPosition :: !Position,
+        -- | The levity at which the function is given its argument, as its
+        -- type says: strict for @!a -> b@ (see "Semantic.Check.Arrow").
+        levity :: !(Inferred Simple.Type stage scope),
         parameter :: !(Pattern Position stage scope),
         body :: !(Lambda layout stage (Scope.Pattern ':+ scope))
       }
   | LambdaCase
       { startPosition :: !Position,
+        -- | The levity at which the function is given its argument, as for
+        -- 'Lambda'.
+        levity :: !(Inferred Simple.Type stage scope),
         cases :: !(Strict.Vector (Alternative layout stage scope))
       }
   | RightSection
@@ -283,15 +290,17 @@ instance Shift.Functor (Expression layout stage) where
         { startPosition,
           dox = Shift.map category dox
         }
-    Lambda {startPosition, parameter, body} ->
+    Lambda {startPosition, levity, parameter, body} ->
       Lambda
         { startPosition,
+          levity = Shift.map category levity,
           parameter = Shift.map category parameter,
           body = Shift.map (Shift.Over category) body
         }
-    LambdaCase {startPosition, cases} ->
+    LambdaCase {startPosition, levity, cases} ->
       LambdaCase
         { startPosition,
+          levity = Shift.map category levity,
           cases = fmap (Shift.map category) cases
         }
     RightSection {operatorPosition, left, right} ->
@@ -475,15 +484,17 @@ instance Connect Expression where
         { startPosition,
           dox = connect dox
         }
-    Lambda {startPosition, parameter, body} ->
+    Lambda {startPosition, levity, parameter, body} ->
       Lambda
         { startPosition,
+          levity,
           parameter,
           body = connect body
         }
-    LambdaCase {startPosition, cases} ->
+    LambdaCase {startPosition, levity, cases} ->
       LambdaCase
         { startPosition,
+          levity,
           cases = connect <$> cases
         }
     RightSection {operatorPosition, left, right} ->
@@ -589,15 +600,17 @@ instance Connect Expression where
         { startPosition,
           dox = seperate dox
         }
-    Lambda {startPosition, parameter, body} ->
+    Lambda {startPosition, levity, parameter, body} ->
       Lambda
         { startPosition,
+          levity,
           parameter,
           body = seperate body
         }
-    LambdaCase {startPosition, cases} ->
+    LambdaCase {startPosition, levity, cases} ->
       LambdaCase
         { startPosition,
+          levity,
           cases = seperate <$> cases
         }
     RightSection {operatorPosition, left, right} ->

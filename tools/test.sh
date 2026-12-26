@@ -233,6 +233,40 @@ if grep -q 'factor[^ ]* | force' ".test/native/strict-values.sequent"; then
     exit 1
 fi
 
+# A strict parameter holds a value wherever its lambda is: in a method of an
+# instance and in a class's default put in an instance, in a lambda in a let
+# or a where, and in a lambda or a \case given to a function or given back
+# by one. The methods and the local functions of strict-parameters force
+# nothing, and given, cased and returned force only their own parameter,
+# which is lazy: the lambdas in them take theirs by value. Nor is a strict
+# local of a where, in a method or in a function at the top, forced.
+echo "Checking that a strict parameter is never forced, wherever its lambda is"
+$HAZY -q "test/run/strict-parameters" --debug-sequent > ".test/native/strict-parameters.sequent"
+strict_block() {
+    awk -v name="@Main.$1" 'index($0, name) == 1 {p=1; print; next} /^@|^entry/ {p=0} p' \
+        ".test/native/strict-parameters.sequent" > ".test/native/strict-parameters.block"
+    grep -q '^@Main' ".test/native/strict-parameters.block"
+}
+for name in "instance Pick Main.Box #0" "instance Pick Main.Box #1" "instance Chosen Hazy.Strict" inLet.local inWhere.local; do
+    strict_block "$name"
+    if grep -q 'force' ".test/native/strict-parameters.block"; then
+        echo "A strict parameter of $name is forced"
+        exit 1
+    fi
+done
+for name in given cased returned; do
+    strict_block "$name"
+    if [ "$(grep -c 'force' ".test/native/strict-parameters.block")" != 1 ] \
+        || tail -n +2 ".test/native/strict-parameters.block" | grep -q 'fun([a-z]'; then
+        echo "A strict parameter of a lambda in $name is forced, or bound by need"
+        exit 1
+    fi
+done
+if grep -Eq '(scaled|factor)[^ ]* \| force' ".test/native/strict-parameters.sequent"; then
+    echo "A strict local definition in a where is forced"
+    exit 1
+fi
+
 # Two functions that do the same are written once, whatever they are called.
 # Each function that nothing outside can see is put on one line without its
 # name, and then no line may come twice. The instances that are derived and

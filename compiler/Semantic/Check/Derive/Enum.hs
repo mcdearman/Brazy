@@ -181,6 +181,7 @@ enumFrom context position evidence typeIndex datax = do
         body =
           Expression.Lambda
             { representation = Representation.Boxed,
+              parameterLevity = Levity.lazy,
               body =
                 Expression.Method
                   { method = Method.enumFromTo,
@@ -237,9 +238,11 @@ enumFromThen context position evidence typeIndex datax = do
         body =
           Expression.Lambda
             { representation = Representation.Boxed,
+              parameterLevity = Levity.lazy,
               body =
                 Expression.Lambda
                   { representation = Representation.Boxed,
+                    parameterLevity = Levity.lazy,
                     body =
                       Expression.Method
                         { method = Method.enumFromThenTo,

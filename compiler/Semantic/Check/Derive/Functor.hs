@@ -319,10 +319,12 @@ fmap context position typeIndex datax scheme = do
       Definition
         { definition =
             Bound
-              { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
+              { levity = Levity.lazy,
+                patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                 body =
                   Bound
-                    { patternx = shift (matching constructorx),
+                    { levity = Levity.lazy,
+                      patternx = shift (matching constructorx),
                       body = Plain {plain = Done {done = built}}
                     }
               }
@@ -376,13 +378,16 @@ foldr context position typeIndex datax scheme = do
       Definition
         { definition =
             Bound
-              { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
+              { levity = Levity.lazy,
+                patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                 body =
                   Bound
-                    { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
+                    { levity = Levity.lazy,
+                      patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                       body =
                         Bound
-                          { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
+                          { levity = Levity.lazy,
+                            patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                             body = Plain {plain = Done {done = shift (Expression.patternVariable Levity.lazy)}}
                           }
                     }
@@ -392,13 +397,16 @@ foldr context position typeIndex datax scheme = do
       Definition
         { definition =
             Bound
-              { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
+              { levity = Levity.lazy,
+                patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                 body =
                   Bound
-                    { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
+                    { levity = Levity.lazy,
+                      patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                       body =
                         Bound
-                          { patternx = shift (shift (matching constructorx)),
+                          { levity = Levity.lazy,
+                            patternx = shift (shift (matching constructorx)),
                             body = Plain {plain = Done {done = built}}
                           }
                     }
@@ -471,10 +479,12 @@ traverse context position typeIndex datax scheme = do
       Definition
         { definition =
             Bound
-              { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
+              { levity = Levity.lazy,
+                patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                 body =
                   Bound
-                    { patternx = shift (matching constructorx),
+                    { levity = Levity.lazy,
+                      patternx = shift (matching constructorx),
                       body = Plain {plain = Done {done = built}}
                     }
               }

@@ -190,6 +190,7 @@ showConstructor syntax name evidence numberVariable constructorVariable
     show start end =
       Expression.Lambda
         { representation = Representation.Boxed,
+          parameterLevity = Type.lazy,
           body =
             let main = map shift (sections start end)
              in foldr Expression.call Expression.lambdaVariable main
@@ -260,9 +261,11 @@ showsPrec context position typeIndex datax = do
         body =
           Expression.Lambda
             { representation = Representation.Boxed,
+              parameterLevity = Type.lazy,
               body =
                 Expression.Lambda
                   { representation = Representation.Boxed,
+                    parameterLevity = Type.lazy,
                     body =
                       Expression.Join
                         { statements =

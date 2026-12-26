@@ -10,6 +10,7 @@ import Semantic.Resolve.Context (Context (..))
 import {-# SOURCE #-} qualified Semantic.Resolve.Go.Expression as Expression (resolve)
 import qualified Semantic.Resolve.Go.Pattern as Pattern (augment, resolve)
 import Semantic.Stage (Resolve)
+import Semantic.Tree.Combinators.Inferred (Inferred (..))
 import Semantic.Tree.Lambda (Lambda (..))
 import Syntax.Position (Position)
 import qualified Syntax.Tree.Expression as Syntax (Expression (..))
@@ -24,6 +25,7 @@ resolve context patterns expression = case patterns of
     | parameter <- Pattern.resolve context patternx ->
         Bound
           { boundPosition = Syntax.Pattern.startPosition patternx,
+            levity = Inferred,
             parameter,
             body = resolve (Pattern.augment parameter context) patterns expression
           }

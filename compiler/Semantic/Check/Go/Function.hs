@@ -12,6 +12,7 @@ import qualified Semantic.Check.Linear as Linear
 import qualified Semantic.Check.Temporary.Pattern as Pattern
 import Semantic.Layout (Group)
 import Semantic.Stage (Check, Resolve)
+import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import qualified Semantic.Tree.Function as Semantic (Function (..))
 import qualified Semantic.Tree.Function as Solved
 import qualified Semantic.Unify as Unify
@@ -29,11 +30,12 @@ check context typex = \case
       rightHandSide <- rightHandSide
       pure Solved.Plain {rightHandSide}
   Semantic.Bound {functionPosition, patternx, function} -> do
-    (patternx, result) <- Arrow.bound context functionPosition typex patternx
+    (patternx, levity, result) <- Arrow.bound context functionPosition typex patternx
     function <- check (Pattern.augment patternx context) (Type.Substitute.shift result) function
     Linear.close context patternx
     Pattern.sealed context patternx [typex]
     pure $ do
       patternx <- Pattern.solve context patternx
+      levity <- Unify.solve context functionPosition levity
       function <- function
-      pure Solved.Bound {functionPosition, patternx, function}
+      pure Solved.Bound {functionPosition, levity = Solved levity, patternx, function}
