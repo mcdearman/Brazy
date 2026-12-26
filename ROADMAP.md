@@ -2535,6 +2535,17 @@ declaration in a class's default obeys the strict rules.
 - The check for local cycles is where Core is made, not in the checker,
   because only Core has the uses in a form small enough to walk; so
   `--check` alone does not report it, as with `InvalidInline`.
+- Every declaration of a program's own modules is checked when the program
+  is compiled, with `--run-axcut`, `--native` or the debug outputs, as
+  `--check` checks them (Dec 26, recheck; `Main.checkOwn`). Before, only
+  what the program reached was checked there, since checking is worked out
+  when it is wanted: a type nothing used with a kind error,
+  `!(forall x. !x)` in a field, or `~!s` on a constrained field was
+  accepted, while `--check` refused it. The packages a program uses were
+  checked when they were packed and are not checked again. Tests
+  `test/bad/core/UnusedKindError.hs`, `UnusedNestedStrictness.hs` and
+  `UnusedConstrainedLevity.hs`. It costs little: see the PR for the
+  times.
 - [x] Carry strategies through Core into Sequent. Two places, as the
       design above says: what a strict binder holds is never a thunk.
   - A strict local definition that is a group of its own (it uses no
