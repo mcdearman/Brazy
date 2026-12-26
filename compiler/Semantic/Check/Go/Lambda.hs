@@ -12,6 +12,7 @@ import qualified Semantic.Check.Linear as Linear
 import qualified Semantic.Check.Temporary.Pattern as Pattern
 import Semantic.Layout (Group)
 import Semantic.Stage (Check, Resolve)
+import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import qualified Semantic.Tree.Lambda as Semantic
 import qualified Semantic.Tree.Lambda as Solved
 import qualified Semantic.Unify as Unify
@@ -31,11 +32,12 @@ check context typex = \case
   Semantic.Bound {boundPosition, parameter, body} -> do
     -- What the function is to be is said before its parameter is looked
     -- at, as for the first parameter of a lambda.
-    (parameter, resultType) <- Arrow.bound context boundPosition typex parameter
+    (parameter, levity, resultType) <- Arrow.bound context boundPosition typex parameter
     body <- check (Pattern.augment parameter context) (Type.Substitute.shift resultType) body
     Linear.close context parameter
     Pattern.sealed context parameter [typex]
     pure $ do
       parameter <- Pattern.solve context parameter
+      levity <- Unify.solve context boundPosition levity
       body <- body
-      pure Solved.Bound {boundPosition, parameter, body}
+      pure Solved.Bound {boundPosition, levity = Solved levity, parameter, body}

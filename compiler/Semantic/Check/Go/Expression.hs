@@ -387,6 +387,7 @@ expanded count position expression
   | otherwise =
       Semantic.Lambda
         { startPosition = position,
+          levity = Inferred,
           parameter =
             Semantic.Pattern.Wildcard
               { startPosition = position,
@@ -659,24 +660,34 @@ rho context typex Semantic.Lambda {startPosition, parameter, body} = do
   -- What the function is to be is said before its parameter is looked at:
   -- matching on a constructor that says what type it makes tells nothing
   -- of a type that is not known yet.
-  (parameter, resultType) <- Arrow.bound context startPosition typex parameter
+  (parameter, levity, resultType) <- Arrow.bound context startPosition typex parameter
   body <- Lambda.check (Pattern.augment parameter context) (Type.Substitute.shift resultType) body
   Linear.close context parameter
   Pattern.sealed context parameter [typex]
   pure $ do
     parameter <- Pattern.solve context parameter
+    levity <- Unify.solve context startPosition levity
     body <- body
-    pure Solved.Lambda {startPosition, parameter, body}
+    pure Solved.Lambda {startPosition, levity = Solved levity, parameter, body}
 rho context typex Semantic.LambdaCase {startPosition, cases} = do
-  parameterType <- Unify.fresh Core.typex
-  multiplicity <- Linear.arrowMultiplicity context
-  resultType <- Arrow.freshResult
-  Unify.unify context startPosition typex (Core.Function multiplicity parameterType resultType)
+  -- What the function is to be is said first, as for a lambda, so that a
+  -- @\case@ can be a strict function, @!a -> b@. What it matches is then
+  -- taken as what may not have been evaluated, as a lambda's parameter is
+  -- where its levity is not known.
+  (EntryInstance {quantified, entry, levity = parameterLevity}, multiplicity, resultType) <- Arrow.parameter context startPosition typex
+  parameterType <-
+    if quantified
+      then do
+        parameterType <- Unify.fresh Core.typex
+        Unify.unify context startPosition typex (Core.Function multiplicity parameterType resultType)
+        pure parameterType
+      else pure entry
   cases <- Linear.branches context (Alternative.check context multiplicity resultType parameterType <$> toList cases)
   cases <- pure (Strict.Vector.fromList cases)
   pure $ do
     cases <- sequence cases
-    pure Solved.LambdaCase {startPosition, cases}
+    given <- if quantified then pure Core.lazy else Unify.solve context startPosition parameterLevity
+    pure Solved.LambdaCase {startPosition, levity = Solved given, cases}
 rho context typex Semantic.RightSection {left, operatorPosition, right} = do
   argumentType1 <- Unify.fresh Core.typex
   argumentType2 <- Unify.fresh Core.typex

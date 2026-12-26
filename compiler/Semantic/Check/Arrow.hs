@@ -61,12 +61,19 @@ freshResult = do
 -- What the pattern names is bound at the multiplicity of the function's
 -- arrow, and counted if that may be @One@: the scope of what it names
 -- is ended with 'Linear.close'.
+--
+-- The levity the function is given its argument at is given back too, as
+-- the type says it, for code generation: where it is strict, whoever calls
+-- the function evaluates what it gives first, so the parameter is bound to
+-- a value (see 'Core.Tree.Expression.byValue'). Where it is a class's
+-- variable it becomes strict or lazy where the class's default is put in an
+-- instance.
 bound ::
   Context s scope ->
   Position ->
   Unify.Type s scope ->
   Semantic.Pattern Position Resolve scope ->
-  ST s (Pattern.Pattern s scope, Unify.Type s scope)
+  ST s (Pattern.Pattern s scope, Unify.Type s scope, Unify.Type s scope)
 bound context position typex patternx = do
   (given, multiplicity, resultType) <- parameter context position typex
   strict <- Unify.identical (EntryInstance.levity given) Core.strict
@@ -75,4 +82,4 @@ bound context position typex patternx = do
         | otherwise = given {EntryInstance.levity = Core.lazy}
   patternx <- Pattern.held Pattern.top context inside patternx
   patternx <- Linear.bind context multiplicity patternx
-  pure (patternx, resultType)
+  pure (patternx, EntryInstance.levity given, resultType)

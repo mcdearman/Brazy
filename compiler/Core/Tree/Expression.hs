@@ -124,6 +124,14 @@ data Expression scope
   | Lambda
       { -- | How the parameter is kept.
         representation :: !Representation,
+        -- | The levity at which the parameter is given, as the type of the
+        -- function says: strict when it is @!a -> b@, and a class's
+        -- variable in a default until the default is put in an instance.
+        -- Whatever calls a function whose parameter is strict evaluates
+        -- what it gives first (see 'apply'), so where this is strict the
+        -- parameter is bound to a value and is never forced. A lambda the
+        -- compiler makes itself says lazy, which is always safe.
+        parameterLevity :: !(Type scope),
         body :: !(Expression (Scope.SimpleDeclaration ':+ scope))
       }
   | Call
@@ -247,9 +255,10 @@ instance Substitute.Functor Expression where
         { declarations = Substitute.map (Substitute.over category) declarations,
           letBody = Substitute.map (Substitute.over category) letBody
         }
-    Lambda {representation, body} ->
+    Lambda {representation, parameterLevity, body} ->
       Lambda
         { representation,
+          parameterLevity = Substitute.map category parameterLevity,
           body = Substitute.map (Substitute.over category) body
         }
     Call {function, argument} ->
@@ -580,7 +589,7 @@ ifx condition thenx = guard (Statements.ifx condition thenx)
 -- |
 -- A function of something boxed.
 lambda :: Expression (Scope.SimpleDeclaration ':+ scope) -> Expression scope
-lambda body = Lambda {representation = Boxed, body}
+lambda body = Lambda {representation = Boxed, parameterLevity = Type.lazy, body}
 
 infixl 9 `call`
 
@@ -661,6 +670,7 @@ instance (Functor arguments, Foldable arguments) => Simplify (Semantic.CallHead 
         [] ->
           Lambda
             { representation = Semantic.Selector.from selectorInfo,
+              parameterLevity = Type.lazy,
               body = simplifySelector (shift selector) (shift selectorInfo) lambdaVariable
             }
         (argument : arguments) ->
@@ -741,7 +751,7 @@ instance Monadic 'Semantic.Statements.Do where
           statements
             | fail = check <> abort
             | otherwise = check
-          lambda = Lambda {representation = Boxed, body = Join {statements}}
+          lambda = Lambda {representation = Boxed, parameterLevity = Type.lazy, body = Join {statements}}
           monadEvidence
             | fail = Evidence.Super {base = evidence, index = 0}
             | otherwise = evidence
@@ -767,7 +777,7 @@ instance Monadic 'Semantic.Statements.Comprehension where
           statements
             | fail = check <> abort
             | otherwise = check
-          lambda = Lambda {representation = Boxed, body = Join {statements}}
+          lambda = Lambda {representation = Boxed, parameterLevity = Type.lazy, body = Join {statements}}
        in bind evidence effectType afterType action lambda
   simplifyPure _ = singleton
 
@@ -798,9 +808,11 @@ comprehension statements =
   helper "build"
     `call` Lambda
       { representation = Boxed,
+        parameterLevity = Type.lazy,
         body =
           Lambda
             { representation = Boxed,
+              parameterLevity = Type.lazy,
               body = made (shift (shift statements)) (shift lambdaVariable) lambdaVariable
             }
       }
@@ -841,10 +853,12 @@ comprehension statements =
                 else Definition {definition = matched}
           matched =
             Bound
-              { patternx = Pattern.anonymize patternx,
+              { levity = Type.lazy,
+                patternx = Pattern.anonymize patternx,
                 body =
                   Bound
-                    { patternx = wildcard,
+                    { levity = Type.lazy,
+                      patternx = wildcard,
                       body =
                         Function.Plain
                           { plain =
@@ -856,10 +870,12 @@ comprehension statements =
               }
           skipped =
             Bound
-              { patternx = wildcard,
+              { levity = Type.lazy,
+                patternx = wildcard,
                 body =
                   Bound
-                    { patternx = wildcard,
+                    { levity = Type.lazy,
+                      patternx = wildcard,
                       body = Function.Plain {plain = RightHandSide.Done {done = patternVariable Type.lazy}}
                     }
               }
@@ -874,6 +890,7 @@ simplifyConstructor constructor info argumentCount arguments
   | Semantic.ConstructorInfo.entryCount info > argumentCount =
       Lambda
         { representation = Semantic.ConstructorInfo.kept info argumentCount,
+          parameterLevity = Type.lazy,
           body =
             simplifyConstructor
               (shift constructor)
@@ -1016,6 +1033,7 @@ instance Simplify Semantic.Expression where
               { representation = case base of
                   Semantic.Evaluated {representation} -> representation
                   _ -> Boxed,
+                parameterLevity = Type.lazy,
                 body =
                   Join
                     { statements = foldr1 (<>) $ Strict.Vector.imap update updateInfo
@@ -1096,10 +1114,11 @@ instance Simplify Semantic.Expression where
                 foldr1 (<>) (Definition . Function.simplify <$> toList cases)
             )
             scrutinee
-    Semantic.LambdaCase {cases}
+    Semantic.LambdaCase {levity = Solved levity, cases}
       | null cases ->
           Lambda
             { representation = Boxed,
+              parameterLevity = levity,
               body =
                 Join
                   { statements = Statements.letBind Statements.true (TypeLambda.monoStrict lambdaVariable) Statements.Bottom
@@ -1107,11 +1126,12 @@ instance Simplify Semantic.Expression where
             }
       | otherwise ->
           Definition.desugar $
-            foldr1 (<>) (Definition . Function.simplify <$> toList cases)
-    Semantic.Lambda {parameter, body} ->
+            foldr1 (<>) (Definition . Function.givenAt levity . Function.simplify <$> toList cases)
+    Semantic.Lambda {levity = Solved levity, parameter, body} ->
       let definition =
             Bound
-              { patternx = Pattern.anonymize parameter,
+              { levity,
+                patternx = Pattern.anonymize parameter,
                 body = Function.simplify body
               }
        in Definition.desugar Definition {definition}
@@ -1153,6 +1173,7 @@ instance Simplify Semantic.Expression where
     Semantic.RightSection {left, right} -> do
       Lambda
         { representation = Boxed,
+          parameterLevity = Type.lazy,
           body =
             Call
               { function =
@@ -1168,9 +1189,11 @@ instance Simplify Semantic.Expression where
         { function =
             Lambda
               { representation = Boxed,
+                parameterLevity = Type.lazy,
                 body =
                   Lambda
                     { representation = Boxed,
+                      parameterLevity = Type.lazy,
                       body =
                         Call
                           { function =

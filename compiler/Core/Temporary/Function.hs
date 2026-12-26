@@ -14,6 +14,8 @@ import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Statements (Statements)
 import qualified Core.Tree.Statements as Statements
+import Core.Tree.Type (Type)
+import qualified Core.Tree.Type as Type
 import qualified Semantic.Index.Term as Term
 import Semantic.Layout (Normal)
 import Semantic.Scope (Environment ((:+)))
@@ -26,13 +28,17 @@ import qualified Semantic.Tree.Alternative as Semantic (Alternative (..))
 import qualified Semantic.Tree.Function as Semantic (Function (..))
 import qualified Semantic.Tree.Lambda as Semantic (Lambda)
 import qualified Semantic.Tree.Lambda as Semantic.Lambda
+import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import Semantic.Tree.Pattern (Pattern)
 import qualified Semantic.Tree.Pattern as Pattern
 
 data Function scope
   = Plain {plain :: !(RightHandSide scope)}
   | Bound
-      { patternx :: !(Pattern () Check scope),
+      { -- | The levity at which the argument is given, as the function's
+        -- type says.
+        levity :: !(Type scope),
+        patternx :: !(Pattern () Check scope),
         body :: !(Function (Scope.Pattern ':+ scope))
       }
   | Bind
@@ -51,9 +57,10 @@ instance Shift.Functor Function where
       Plain
         { plain = Shift.map category plain
         }
-    Bound {patternx, body} ->
+    Bound {levity, patternx, body} ->
       Bound
-        { patternx = Shift.map category patternx,
+        { levity = Shift.map category levity,
+          patternx = Shift.map category patternx,
           body = Shift.map (Shift.Over category) body
         }
     Bind {patternx, variable, thenx} ->
@@ -69,25 +76,29 @@ class Simplify source where
 instance Simplify Semantic.Function where
   simplify = \case
     Semantic.Plain {rightHandSide} -> Plain {plain = RightHandSide.simplify rightHandSide}
-    Semantic.Bound {patternx, function} ->
+    Semantic.Bound {levity = Solved levity, patternx, function} ->
       Bound
-        { patternx = Pattern.anonymize patternx,
+        { levity,
+          patternx = Pattern.anonymize patternx,
           body = simplify function
         }
 
 instance Simplify Semantic.Lambda where
   simplify = \case
     Semantic.Lambda.Plain {plain} -> Plain {plain = RightHandSide.simplify plain}
-    Semantic.Lambda.Bound {parameter, body} ->
+    Semantic.Lambda.Bound {levity = Solved levity, parameter, body} ->
       Bound
-        { patternx = Pattern.anonymize parameter,
+        { levity,
+          patternx = Pattern.anonymize parameter,
           body = simplify body
         }
 
 instance Simplify Semantic.Alternative where
   simplify Semantic.Alternative {parameter, rightHandSide} =
     Bound
-      { patternx = Pattern.anonymize parameter,
+      { -- What is matched by a case is given as it is.
+        levity = Type.lazy,
+        patternx = Pattern.anonymize parameter,
         body =
           Plain
             { plain = RightHandSide.simplify rightHandSide
@@ -108,6 +119,25 @@ kept = \case
     ForallOver {constraints = Value {levity}} -> Representation.ofLevity levity
     _ -> Boxed
   Bind {thenx} -> kept thenx
+
+-- |
+-- An alternative of a @\case@, which takes its argument at the levity the
+-- function's type says, where an alternative of a @case@ takes what it
+-- matches as it is.
+givenAt :: Type scope -> Function scope -> Function scope
+givenAt levity = \case
+  function@Bound {} -> function {levity}
+  function -> function
+
+-- |
+-- The levity at which the next argument is given, as the function's type
+-- says (see 'Core.Tree.Expression.parameterLevity'). It is never one that
+-- the patterns before it bind.
+parameterLevity :: Function scope -> Type scope
+parameterLevity = \case
+  Plain {} -> Type.lazy
+  Bound {levity} -> levity
+  Bind {thenx} -> Shift.map (Shift.Unshift $ error "a levity that a pattern binds") (parameterLevity thenx)
 
 etaExpand :: Function scope -> Function (Scope.SimpleDeclaration ':+ scope)
 etaExpand = etaExpand Shift.Shift Term.SimpleDeclaration

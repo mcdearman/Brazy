@@ -11,6 +11,7 @@ import Semantic.Resolve.Context (Context)
 import qualified Semantic.Resolve.Go.Pattern as Pattern (augment, resolve)
 import qualified Semantic.Resolve.Go.RightHandSide as RightHandSide (resolve)
 import Semantic.Stage (Resolve)
+import Semantic.Tree.Combinators.Inferred (Inferred (..))
 import Semantic.Tree.Function (Function (..))
 import Syntax.Position (Position)
 import qualified Syntax.Tree.Pattern as Syntax (Pattern (startPosition))
@@ -27,6 +28,7 @@ resolve context patterns rightHandSide1 = case patterns of
   (pattern1 : patterns) ->
     Bound
       { functionPosition = Syntax.startPosition pattern1,
+        levity = Inferred,
         patternx,
         function = resolve (Pattern.augment patternx context) patterns rightHandSide1
       }

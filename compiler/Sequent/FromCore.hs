@@ -772,22 +772,36 @@ generateEvidence context = \case
         body <- continue (Variable name)
         pure $ Cut producer (Force (MuTilde (byValue name) body))
 
-lambda :: Context s scope -> Representation -> Expression (Scope.SimpleDeclaration ':+ scope) -> ST s Producer
+-- |
+-- A lambda, whose parameter is bound by value if the lambda says it is given
+-- at the strict levity (see 'Core.parameterLevity').
+lambda :: Context s scope -> Representation -> Core.Type.Type scope -> Expression (Scope.SimpleDeclaration ':+ scope) -> ST s Producer
 lambda = lambdaWith []
 
 -- |
--- A lambda that is the head of a definition, given which of the parameters
--- its type gives it are strict, as @!a -> b@ says (see 'strictParameters').
--- A strict one is bound by value: whatever calls a function of such a type
--- evaluates what it gives first, as the checker marks it to, so what is
--- bound is never a thunk and is never forced. What is not boxed is given as
--- each of the words it is, which are always values. A lambda right inside
--- it takes the next parameter.
-lambdaWith :: [Bool] -> Context s scope -> Representation -> Expression (Scope.SimpleDeclaration ':+ scope) -> ST s Producer
-lambdaWith stricts context representation body = do
-  let (strict, rest) = case stricts of
+-- A lambda that may be the head of a definition, given which of the
+-- parameters the definition's type gives it are strict, as @!a -> b@ says
+-- (see 'strictParameters'), and the levity at which the lambda itself says
+-- its parameter is given, as the checker found from the type it was checked
+-- against (see 'Core.parameterLevity'). A strict one is bound by value:
+-- whatever calls a function of such a type evaluates what it gives first,
+-- as the checker marks it to, so what is bound is never a thunk and is never
+-- forced. What is not boxed is given as each of the words it is, which are
+-- always values. A lambda right inside it takes the next parameter.
+--
+-- The two say the same where both are known. The type of the definition
+-- says more where the compiler wrote the lambda itself, as for the
+-- parameters "Core.Eta" adds, which say lazy. The lambda says more where
+-- there is no definition's type to go by: a lambda given to a function or
+-- given back by one, and a method of an instance or a class's default put
+-- in an instance, where the lambda's levity was the class's variable until
+-- the default was put there.
+lambdaWith :: [Bool] -> Context s scope -> Representation -> Core.Type.Type scope -> Expression (Scope.SimpleDeclaration ':+ scope) -> ST s Producer
+lambdaWith stricts context representation given body = do
+  let (declared, rest) = case stricts of
         first : others -> (first, others)
         [] -> (False, [])
+      strict = declared || given == Core.Type.strict
   (binders, inner) <- case representation of
     Boxed -> do
       name <- fresh context
@@ -800,9 +814,9 @@ lambdaWith stricts context representation body = do
       pure (map byValue words, Context.single Term.Bare {representation, words} context)
   result <- fresh context
   body <- case body of
-    Core.Lambda {representation = innerRepresentation, body = innerBody}
+    Core.Lambda {representation = innerRepresentation, parameterLevity = innerGiven, body = innerBody}
       | not (null rest) -> do
-          function <- lambdaWith rest inner innerRepresentation innerBody
+          function <- lambdaWith rest inner innerRepresentation innerGiven innerBody
           pure $ Cut function (Covariable result)
     _ -> evaluate inner body (Covariable result)
   pure $ Function binders result body
@@ -846,7 +860,7 @@ object = objectWith []
 -- its type gives it are strict (see 'lambdaWith').
 objectWith :: [Bool] -> Context s scope -> Expression scope -> ST s Producer
 objectWith stricts context = \case
-  Core.Lambda {representation, body} -> lambdaWith stricts context representation body
+  Core.Lambda {representation, parameterLevity = given, body} -> lambdaWith stricts context representation given body
   -- A newtype is what it wraps.
   Core.Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} ->
     object (Context.evidenceBindings Vector.empty context) result
@@ -858,11 +872,13 @@ objectWith stricts context = \case
   -- written so was a thunk that gave the function: one that called itself
   -- referred to itself, and was made again at every call (see
   -- "Sequent.Hoist"), where written with its arguments it was not.
-  Core.Join {statements = Statements.Done {done}} -> object context done
+  -- What it is has the definition's type, so its parameters are strict as
+  -- the definition's are.
+  Core.Join {statements = Statements.Done {done}} -> objectWith stricts context done
   Core.Join {statements = Statements.Let {declarations, letBody = Statements.Done {done}}}
     | Declarations.none declarations -> do
         (context, _) <- generateDeclarations context declarations
-        object context done
+        objectWith stricts context done
   expression -> do
     result <- fresh context
     body <- evaluate context expression (Covariable result)
@@ -991,8 +1007,8 @@ evaluate context expression consumer = case expression of
     (context, enter) <- generateDeclarations context declarations
     body <- evaluate context letBody consumer
     enter body
-  Core.Lambda {representation, body} -> do
-    function <- lambda context representation body
+  Core.Lambda {representation, parameterLevity = given, body} -> do
+    function <- lambda context representation given body
     pure $ Cut function consumer
   Core.Call {function, argument} -> do
     argument <- delayed context argument
@@ -1282,8 +1298,8 @@ declarationWith stricts context TypeLambdaOver {constraints, result = expression
     Constraints {} -> do
       result <- fresh context
       body <- case expression of
-        Core.Lambda {representation, body} | not (null stricts) -> do
-          function <- lambdaWith stricts context representation body
+        Core.Lambda {representation, parameterLevity = given, body} | not (null stricts) -> do
+          function <- lambdaWith stricts context representation given body
           pure $ Cut function (Covariable result)
         _ -> evaluate context expression (Covariable result)
       pure $ Function (byValue <$> toList names) result body

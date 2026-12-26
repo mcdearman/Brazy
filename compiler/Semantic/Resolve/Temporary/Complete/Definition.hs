@@ -15,6 +15,7 @@ import qualified Semantic.Resolve.Go.Function as Function (resolve)
 import qualified Semantic.Resolve.Go.Pattern as Pattern (augment)
 import qualified Semantic.Resolve.Temporary.PatternInfix as Pattern.Infix (fixWith, resolve)
 import Semantic.Stage (Resolve)
+import Semantic.Tree.Combinators.Inferred (Inferred (..))
 import Semantic.Tree.Function (Function (..))
 import Syntax.Position (Position)
 import Syntax.Tree.Fixity (Associativity (..), Fixity (..))
@@ -70,10 +71,12 @@ resolve failure context leftHandSide rightHandSide = case leftHandSide of
             context <- Pattern.augment patternx' context =
               Bound
                 { functionPosition,
+                  levity = Inferred,
                   patternx,
                   function =
                     Bound
                       { functionPosition = functionPosition',
+                        levity = Inferred,
                         patternx = patternx',
                         function = Function.resolve context (toList patterns) rightHandSide
                       }

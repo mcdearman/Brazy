@@ -2547,20 +2547,68 @@ declaration in a class's default obeys the strict rules.
     lambdas at its head, so they are bound by value by the same rule and
     hand values on; the clauses of a definition with different numbers of
     arguments are called with its own parameters; a function that is put
-    where it is called (`inline`) is compiled as a lambda that binds by
-    need; `Sequent.Hoist` makes captured names parameters by need, which
-    may hold values; and `Sequent.Inline` only writes an argument in place of
-    a by-value parameter when it is a name or a number, which here is a
-    name bound by value. A binder by need may always be given a value, so
-    anywhere the type is not known, as in an instance's method or a lambda
-    inside an expression, the parameter stays by need.
-  - Test `strict-values`; `tools/test.sh` checks with `--debug-sequent`
-    that its strict parameter and its strict local are never forced (with
-    the compiler before this, the parameter was forced on each use).
-  - What is not done: a class method's parameters (`m :: !a -> Int`) are
-    bound by need in the instances' definitions, as the method's type is not
-    looked at there; and a lambda that is not at the head of a definition,
-    as one a `case` gives back, binds by need.
+    where it is called (`inline`) is called with what its callers
+    evaluated, as any function of its type is; `Sequent.Hoist` makes
+    captured names parameters by need, which may hold values; and
+    `Sequent.Inline` only writes an argument in place of a by-value
+    parameter when it is a name or a number, which here is a name bound by
+    value.
+  - Every other lambda binds a strict parameter by value too (Dec 26,
+    after the first version above left them by need): one in a method of
+    an instance and in a class's default, one given to a function or given
+    back by one, one in a `let` or a `where` written `f = \x -> ...`, and a
+    `\case`. Each lambda in Core says at what levity it is given its
+    parameter (`Core.Tree.Expression.parameterLevity`). The checker knows
+    it where it takes apart the type the lambda is checked against
+    (`Semantic.Check.Arrow.bound`, and for a `\case`
+    `Semantic.Check.Arrow.parameter`), keeps it in the checked tree (the
+    `levity` of a lambda, of each further parameter and of each parameter
+    of a function's clause), and it is solved with the rest of the types.
+    It is the levity the callers see, since a strict function and a lazy
+    one are never used for each other, so a lambda is bound by value
+    exactly where every call of it evaluates first; it is the same
+    reasoning as for the head of a definition, with the lambda's own type
+    in place of the definition's. A lambda the compiler writes itself says
+    lazy (the alternatives of a `case`, the functions a comprehension or a
+    derived instance is made of, the parameters `Core.Eta` adds), and the
+    coercion that takes a name at the types it is used at is lazy too,
+    since it is called with what it coerces as it is. Where the definition's
+    type and the lambda's both say something the parameter is by value if
+    either says strict (`Sequent.FromCore.lambdaWith`); the definition's
+    type now also reaches through a definition with nothing before its `=`
+    (`f = \x -> ...`), which the first version missed.
+  - A class's default whose parameter is at the class's levity
+    (`m :: Choice s -> ~!s Int -> Int`) is bound by value in an instance at
+    `Strict` and by need in one at `Lazy`: the lambda's levity is the
+    variable `s`, which becomes `Strict` or `Lazy` where the default is
+    put in each instance. It is sound because every call of such a method
+    knows its levity: one outside the class needs it known (the checker's
+    `Mismask` error, "needs to have a precise type"), and one in a
+    default is put in each instance with the default, where the argument
+    is named at the instance's levity and so evaluated first
+    (`Semantic.EvaluatedAt`). What stays by need is a function at the top
+    of a module whose parameter has a levity of its own,
+    `f :: ~!s Int -> Int`: it is one function for every levity its callers
+    give, and some give it lazily. Binding it by value would need a copy
+    of it at each levity, which is the levity monomorphisation that is not
+    built.
+  - Inside such a lambda the checker still takes the parameter as what may
+    not have been evaluated where its levity is not known when the lambda
+    is checked, as before; only the code made for it changes. A `\case`
+    was refused where a strict function was wanted (it was checked against
+    a plain arrow); it is now checked against the arrow it is given, as a
+    lambda is, and matches what it is given without forcing it.
+  - Tests `strict-values` and `strict-parameters`; `tools/test.sh` checks
+    with `--debug-sequent` that their strict parameters and strict locals
+    are never forced: the parameter of a top-level function, of an
+    instance's method, of a class's default put in an instance at `Strict`
+    (at the plain strict levity and at the class's), of a lambda in a `let`
+    and in a `where`, of a lambda and a `\case` given to a function, and of
+    a lambda that a function gives back, and a strict local in a `where`
+    and in an instance's method. With the compiler before this, each of
+    those parameters but the top-level function's was bound by need and
+    forced where it was used (and the `\case` was refused); the strict
+    locals were values already.
 - [ ] Tests that tell by need from by name by counting evaluations, since
       their output is otherwise the same
 - [ ] Multi-argument functions: a function of known arity called with all its
