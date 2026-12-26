@@ -98,7 +98,7 @@ module Error
     orphanInstance,
     improperBindingGroup,
     cannotDerive,
-    derivingRequired,
+    derivingMade,
     derivingHidden,
     partialSynonym,
     derivingNonEnum,
@@ -629,15 +629,18 @@ cannotDerive position instancex = errorAt CannotDerive position $ mconcat builde
         instancex
       ]
 
-derivingRequired :: Position -> a
-derivingRequired position =
-  errorAt CannotDerive position $
-    fromString "cannot derive an instance for a type with a constructor that requires something of its types"
-
 derivingHidden :: Position -> a
 derivingHidden position =
   errorAt CannotDerive position $
     fromString "cannot derive an instance that compares two values of a constructor that hides a type and requires something of it"
+
+-- | Derived code that would make a value with a constructor that does not
+-- make its type at the type's parameters.
+derivingMade :: Position -> String -> a
+derivingMade position className =
+  errorAt CannotDerive position $
+    fromString className
+      <> fromString ": derived code cannot make a value with a constructor that makes its type at types of its own choosing, hides a type, or says two types are the same"
 
 partialSynonym :: Position -> a
 partialSynonym position = errorAt PartialSynonym position $ fromString "not enough type synonym arguments"

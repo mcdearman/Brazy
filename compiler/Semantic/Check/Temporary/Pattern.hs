@@ -32,7 +32,7 @@ import qualified Data.Vector.Strict as Strict (Vector)
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict.Vector
 import Error
-  ( derivingRequired,
+  ( derivingMade,
     lazyUnboxed,
     mismatchedConstructorArguments,
     refiningBinding,
@@ -481,6 +481,9 @@ matching context@Context {warnings} position datax typeIndex instancex typex = d
 -- The context in which what a constructor holds is looked at, where a value
 -- of a type is taken apart that is known to be made with that constructor.
 -- An instance that is derived looks at what each constructor holds this way.
+-- The evidence the value holds for what the constructor requires is not
+-- named here: what derived code needs is had from the instance (see
+-- 'apart' for the other way).
 within ::
   Context s scope ->
   Position ->
@@ -488,12 +491,36 @@ within ::
   Type2.Index scope ->
   ConstructorInstance.ConstructorInstance s scope ->
   ST s (Context s scope)
-within context position datax typeIndex instancex
-  -- The evidence a value holds would have to be named by what is derived.
-  | not (null (ConstructorInstance.asked instancex)) = derivingRequired position
+within context position datax typeIndex instancex = do
+  (equalities, _) <- matched context position datax typeIndex instancex (DataInstance.baseType datax typeIndex)
+  pure (knowing equalities context)
+
+-- |
+-- What says how a constructor is laid out where derived code makes a value
+-- with it, at the instance's types. What the constructor requires of them
+-- is asked of the instance, which has to have it: an instance from a
+-- @deriving@ clause requires it. Derived code can only make a value of a
+-- constructor that makes the type at its parameters, as a constructor that
+-- is not declared with its whole type does: one that makes it at types of
+-- its own choosing, hides a type or says two types are the same would make
+-- a value of another type, or of a type nothing says.
+building ::
+  String ->
+  Context s scope ->
+  Position ->
+  -- | The types the instance is for.
+  DataInstance s scope ->
+  ConstructorInstance.ConstructorInstance s scope ->
+  ST s (ConstructorInfo s scope)
+building className context position datax instancex
+  | or (ConstructorInstance.refined instancex)
+      || not (null (ConstructorInstance.hidden instancex))
+      || not (null (ConstructorInstance.equated instancex)) =
+      derivingMade position className
   | otherwise = do
-      (equalities, _) <- matched context position datax typeIndex instancex (DataInstance.baseType datax typeIndex)
-      pure (knowing equalities context)
+      for_ (zip (toList (ConstructorInstance.result instancex)) (toList (DataInstance.given datax))) $
+        \(made, given) -> Unify.unify context position made given
+      ConstructorInstance.built context instancex
 
 -- |
 -- The context in which what a constructor holds is looked at, as 'within'

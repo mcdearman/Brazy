@@ -19,7 +19,7 @@ import Core.Tree.ClassExtra (ClassExtra (..))
 import qualified Core.Tree.Constraint as Core (Constraint, ConstraintF (..))
 import qualified Core.Tree.Constraint as Core.Constraint (argument)
 import qualified Core.Tree.Constraints as Core.Constraints (ConstraintsF (..), simplify)
-import qualified Core.Tree.Constructor as Core.Constructor (Asked (..), Constructor, ConstructorF (..), Shape (..))
+import qualified Core.Tree.Constructor as Core.Constructor (Asked (..), Constructor, ConstructorF (..), Shape (..), inParameters)
 import qualified Core.Tree.Data as Core.Data (Data (..), DefinitionF (..))
 import qualified Core.Tree.Entry as Core.Entry (EntryF (..))
 import qualified Core.Tree.Data as Core (Data)
@@ -39,7 +39,6 @@ import qualified Core.Tree.TypeLambda as Core (TypeLambdaOver (..))
 import qualified Core.Type.Substitute as Substitute.Type
 import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (toList)
-import Data.Maybe (fromMaybe)
 import qualified Data.Map as Map
 import Data.STRef (modifySTRef, newSTRef, readSTRef)
 import Data.Functor.Identity (Identity (..))
@@ -149,18 +148,31 @@ requirements Context {typeEnvironment} derived self Core.Data.Data {parameters =
     Just pieces -> do
       found <- for pieces $ \(types, provided) -> do
         found <- within [(shift derived, shift self)] (shift derived) (expand (length typeParameters) types)
+        asked <- pure [Core.Constraint {classx, head = place, arguments = Strict.Vector.empty} | (classx, place) <- provided]
         provided <- concat <$> traverse entailed provided
         let had Core.Constraint {classx, head, arguments} = null arguments && (classx, head) `elem` provided
             kept constraint@Core.Constraint {head}
               | head < length typeParameters = Just constraint
               | otherwise = Nothing
-        pure (traverse kept (filter (not . had) found))
+            -- Derived code that looks at the evidence a value holds needs
+            -- nothing the constructor requires: derived code that does not
+            -- has it from the instance, and code that makes the
+            -- constructor needs what the constructor requires as well.
+            needed
+              | holding = filter (not . had) found
+              | making = asked ++ found
+              | otherwise = found
+        pure (traverse kept needed)
       pure (once [] . reverse . concat <$> sequence found)
   where
     -- A class of types that take an argument is had for everything the
     -- type holds by having it for the types its last parameter is the last
     -- argument of.
     functorial = derived `elem` [Type2.Functor, Type2.Foldable, Type2.Traversable]
+    -- The classes whose derived code looks at a value with the evidence it
+    -- holds, and those whose derived code makes a value with a constructor.
+    holding = derived `elem` [Type2.Show, Type2.Eq, Type2.Ord]
+    making = derived `elem` [Type2.Read, Type2.Bounded, Type2.Enum, Type2.Ix, Type2.Functor, Type2.Traversable]
     expand :: Int -> [Core.Type (Local ':+ scope')] -> [Core.Type (Local ':+ scope')]
     expand count types = do
       typex <- types
@@ -193,31 +205,18 @@ requirements Context {typeEnvironment} derived self Core.Data.Data {parameters =
             ]
       case shape of
         Core.Constructor.Ordinary -> Just (types, [])
-        Core.Constructor.Indexed {asked, equated, arguments}
+        Core.Constructor.Indexed {asked, equated}
           | null equated ->
               Just
                 ( rename <$> types,
-                  [ (Type2.unlocal classx, place index)
-                  | Core.Constructor.Asked {classx, subject = Core.Type.Variable (Local.Local index)} <- toList asked
+                  [ (Type2.unlocal classx, place)
+                  | Core.Constructor.Asked {classx, subject} <- toList asked,
+                    Core.Type.Variable (Local.Local place) <- [rename subject]
                   ]
                 )
           | otherwise -> Nothing
           where
-            -- The constructor's own variables that it gives the type bare,
-            -- each with the first place it gives it.
-            bare = reverse $ foldl settle [] (zip [0 ..] (toList arguments))
-            settle :: [(Int, Int)] -> (Int, Core.Type (Local ':+ scope')) -> [(Int, Int)]
-            settle seen (place, argument) = case argument of
-              Core.Type.Variable (Local.Local index)
-                | index `notElem` map fst seen -> (index, place) : seen
-              _ -> seen
-            place index = fromMaybe (count + index) (lookup index bare)
-            rename = \case
-              Core.Type.Variable (Local.Local index) -> Core.Type.Variable (Local.Local (place index))
-              Core.Type.Call function argument -> Core.Type.Call (rename function) (rename argument)
-              Core.Type.Function argument result -> Core.Type.Function (rename argument) (rename result)
-              Core.Type.Type universe -> Core.Type.Type (rename universe)
-              typex -> typex
+            rename = Core.Constructor.inParameters count shape
     -- The type's own variables in a type.
     variablesOf :: Core.Type (Local ':+ scope') -> [Int]
     variablesOf = \case

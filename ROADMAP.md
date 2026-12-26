@@ -859,10 +859,44 @@ The order to take it in:
         needed of it is what it requires. `Eq` and `Ord` look at two values
         with the evidence of the first, so a constructor that hides a type
         and requires something cannot be compared (test `derive-required`)
-  - [ ] What is not done. The other classes are not derived for a type
-        with a constructor that requires a class: `Read`, `Enum`, `Bounded`
-        and `Ix` would make values, and have to give the evidence, and
-        `Functor` and the rest would make them at other types
+  - [x] The other classes, for a type with a constructor that requires a
+        class (test `derive-constrained`; bad tests `DeriveRequiredLast`,
+        `DeriveMadeIndexed`, `DeriveMadeHidden`, `DeriveRequiredMissing`).
+        The decision is made per class by what its derived code does with
+        a constructor. Code that only looks at a value (`Show`, `Eq`,
+        `Ord`, as before, and `Foldable`) takes it apart and needs nothing
+        the constructor requires, or uses the evidence the value holds.
+        Code that makes a value (`Read`, `Bounded`, `Enum`, `Ix`'s way
+        back, `Functor`, `Traversable`) has to give the constructor its
+        evidence, and has none of its own: it asks the instance for it
+        (`Semantic.Check.Temporary.Pattern.building`). So an instance from
+        a `deriving` clause of these classes requires what each
+        constructor requires, beside what the fields need, and one written
+        on its own line has to say so or is refused (`ConstraintError`).
+        This is sound when the evidence the instance has is the evidence
+        the constructor needs, which holds when the constructor makes the
+        type at the type's own parameters. So derived code refuses
+        (`CannotDerive`) to make a value with a constructor that makes its
+        type at types of its own choosing (`Number :: Int -> Number Int`),
+        hides a type, or says two types are the same: it would make a
+        value of a type nothing says, or of the wrong type. Master took
+        `deriving (Read)` for such a constructor, and `read "Number 3" ::
+        Number Bool` gave a value of the wrong type; that is now refused.
+        `Functor` and `Traversable` make the constructor again at another
+        last parameter, so they are refused where it requires something of
+        the last parameter (`fmap show (Shown x)` would need `Show` of the
+        new type, which nothing gives) or of a type it hides; a
+        requirement of the other parameters is fine
+        (`Keyed :: Ord k => k -> a -> Keyed k a` derives all three).
+        Alternatives: Read and Bounded could pick the constructor's evidence
+        from a context made at the result type, which is the same as what
+        is done here for an ordinary constructor; refusing the whole class
+        for any constructor with a context, as before, was the other way.
+        A field of a constructor declared with its whole type is now read
+        in the type's parameters by `Functor` too
+        (`Core.Tree.Constructor.inParameters`, shared with what an instance
+        from a clause requires): `data P a where P :: l -> a -> a -> P a`
+        derived `Foldable` that folded the wrong fields before
 - [x] Warnings from the checker, and a warning for a branch that can never
       be reached (G2), as GHC's `-Winaccessible-code` has it. The checker
       is cells checked when first needed, across every module
