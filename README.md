@@ -65,7 +65,8 @@ hazy test/run/hello/source --native .hello/hello
 Raising the version in `hazy.cabal` releases it once that is on master.
 Running the Release workflow by hand on master releases the version already
 there. The compiler is built, tested and packed for Linux and Windows, and the
-release goes out with those two.
+release goes out with those two. Its notes are what [CHANGES.md](CHANGES.md)
+has for the version.
 
 The Mac build does not hold a release up, because GitHub often has no arm64
 Mac free. A workflow of its own makes it from the release's tag and adds it to
@@ -678,8 +679,6 @@ A struct is unboxed, so everything above holds of it: it is bound with `!`, and
 * Pragma: `Regions`, for ST arrows only
 * Toggleable: True, off unless turned on. The region operators are types
   that the module exports, so they need no pragma
-
-The state `s` of an `ST s a` action is a region" to "means what it did.") with this
 
 The state `s` of an `ST s a` action is a region: the places that the action
 may touch. A region is a Boolean expression, and all of it can be written:
