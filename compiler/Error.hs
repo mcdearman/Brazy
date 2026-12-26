@@ -104,6 +104,7 @@ module Error
     derivingNonEnum,
     strictDeclaration,
     nestedStrictness,
+    levityName,
     strictValueForm,
     lazyUnboxed,
     lazyUnboxedField,
@@ -116,7 +117,6 @@ module Error
     unsupportedFeatureRunST,
     unsupportedFeatureConstraintedTypeDefaulting,
     unsupportedFeatureStrictFunctions,
-    unsupportedFeaturePolymorphicComponents,
     unsupportedFeatureGADTs,
     unsupportedFeatureEqualityConstraints,
     unsupportedForeignType,
@@ -705,11 +705,18 @@ nestedStrictness position =
   errorAt NestedStrictness position $
     fromString "a strictness cannot be inside another, as in !(!t): give it once"
 
+-- |
+-- A levity written for a field whose scheme has a context, as in
+-- @~!s (forall a. Num a => a)@. Such a field is a name, a function of its
+-- evidence, which is always a value.
+levityName :: Position -> a
+levityName position =
+  errorAt NestedStrictness position $
+    fromString "a field with a context is a function of its evidence, always a value, so it cannot be given a levity"
+
 strictFunctions = fromString "strict functions"
 
 gadts = fromString "GADTs"
-
-polymorphicComponents = fromString "PolymorphicComponents"
 
 constraintedTypeDefaulting = fromString "constrained type defaulting"
 
@@ -731,10 +738,6 @@ unsupportedFeatureConstraintedTypeDefaulting =
 unsupportedFeatureStrictFunctions :: Position -> a
 unsupportedFeatureStrictFunctions =
   unsupportedFeature strictFunctions
-
-unsupportedFeaturePolymorphicComponents :: Position -> a
-unsupportedFeaturePolymorphicComponents =
-  unsupportedFeature polymorphicComponents
 
 unsupportedFeatureGADTs :: Position -> a
 unsupportedFeatureGADTs = unsupportedFeature gadts

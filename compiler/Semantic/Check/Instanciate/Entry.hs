@@ -19,7 +19,7 @@ import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector (empty)
 import qualified Core.Substitute as Substitute
 import qualified Core.Tree.Type as Type (strict)
-import Error (unsupportedFeaturePolymorphicComponents)
+import Core.Tree.Type (TypeF (Function, Quantified, SchemeFunction))
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import qualified Semantic.Check.Mask as Mask
 import Semantic.Scope (Environment (..), Local, Singleton (..))
@@ -29,9 +29,8 @@ import Syntax.Position (Position)
 
 data EntryInstance s scope = EntryInstance
   { position :: !Position,
-    -- | The type of what is held, when that is a type. When it has a
-    -- @forall@ of its own this is not to be asked for: whatever asks takes
-    -- what is held for something of one type, and that is not done.
+    -- | The type of what is held. When it has a @forall@ of its own this
+    -- is that scheme as a type, 'Quantified'.
     entry :: Unify.Type s scope,
     -- | The type of what is held, as a type that may have a @forall@.
     scheme :: !(Unify.Forall s scope),
@@ -55,7 +54,7 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
   | otherwise =
       EntryInstance
         { position,
-          entry = unsupportedFeaturePolymorphicComponents position,
+          entry = Quantified (Type.Substitute.substitute types scheme),
           scheme = Type.Substitute.substitute types scheme,
           quantified = True,
           -- What requires something is a function of the evidence for it.
@@ -67,6 +66,18 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
   where
     types = fresh
     levity = Entry.levity held
+
+-- |
+-- The type of a constructor as a function, from what it holds in one place
+-- to the rest of its type. A place that holds something with a @forall@ of
+-- its own is a parameter with that scheme, so a constructor can be used
+-- unapplied or given fewer arguments than it holds, as any function can.
+-- Any other place is a plain parameter: the constructor holds what it is
+-- given strictly or not, and is a function either way.
+holding :: EntryInstance s scope -> Unify.Type s scope -> Unify.Type s scope
+holding EntryInstance {entry, scheme, quantified} result
+  | quantified = SchemeFunction scheme result
+  | otherwise = Function entry result
 
 -- |
 -- What a function is given, as the scheme of its parameter says: it is
@@ -87,7 +98,7 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
     | otherwise ->
         EntryInstance
           { position,
-            entry = unsupportedFeaturePolymorphicComponents position,
+            entry = Quantified scheme,
             scheme,
             quantified = True,
             levity
@@ -97,7 +108,7 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
   Constraints {} ->
     EntryInstance
       { position,
-        entry = unsupportedFeaturePolymorphicComponents position,
+        entry = Quantified scheme,
         scheme,
         quantified = True,
         levity = Type.strict
@@ -108,20 +119,6 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
         { mapType = id,
           category = Substitute.SubstituteLocal Shift.Id (Substitute.Types Strict.Vector.empty) Singleton
         }
-
--- |
--- The type of what is held, where it is taken out with nothing said of what
--- type it is taken at: a type with a @forall@ is taken at types that are
--- yet to be found. One that requires something cannot be taken out this
--- way, because there is nowhere here to say what evidence it is given.
-taken :: Context s scope -> Position -> EntryInstance s scope -> ST s (Unify.Type s scope)
-taken context position EntryInstance {entry, scheme, quantified}
-  | not quantified = pure entry
-  | otherwise = do
-      (typex, instanciation) <- Unify.instanciate context position scheme
-      case Instanciation.strategy instanciation of
-        Mono {} -> pure typex
-        Instanciation {} -> unsupportedFeaturePolymorphicComponents position
 
 -- |
 -- The type of what is held, where it is taken out, and, if its scheme

@@ -15,7 +15,7 @@ import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Tree.Scheme as Resolved (Scheme (..))
 import qualified Semantic.Tree.Type as Resolved (Type (..))
 import Semantic.Tree.StrictnessAnnotation (StrictnessAnnotation (..))
-import Error (lazyUnboxedField, nestedStrictness)
+import Error (lazyUnboxedField, levityName, nestedStrictness)
 import Syntax.Position (Position)
 import qualified Syntax.Tree.Constraints as Constraints (Constraints (..))
 import qualified Syntax.Tree.Scheme as Written (Scheme (..))
@@ -30,6 +30,9 @@ resolve context = \case
     | strictness entry -> nestedStrictness startPosition
   Syntax.Thunked {startPosition, entry}
     | strictness entry -> nestedStrictness startPosition
+  -- A field with a context is a name, held as a function of its evidence.
+  Syntax.Polymorphic {startPosition, entry}
+    | Constraints.Constraints {} <- Written.constraints entry -> levityName startPosition
   -- What is held in a thunk is held lazily. For a newtype that has already
   -- made it a type of its own around what it holds.
   Syntax.Thunked {startPosition, entry} ->

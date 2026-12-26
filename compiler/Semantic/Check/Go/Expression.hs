@@ -34,7 +34,7 @@ import Semantic.Check.Context (Context (..))
 import Semantic.Check.Instanciate.Data (DataInstance (DataInstance))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
-import qualified Semantic.Check.Instanciate.Entry as EntryInstance (entry, levity)
+import qualified Semantic.Check.Instanciate.Entry as EntryInstance (holding, levity)
 import qualified Semantic.Check.Go.Alternative as Alternative
 import qualified Semantic.Check.Go.CallHead as CallHead
 import qualified Semantic.Check.Go.Comprehension as Comprehension
@@ -175,7 +175,7 @@ holding
             (filled, rest) = splitAt (length arguments) entries
         when (length arguments > length entries) $ mismatchedConstructorArguments constructorPosition
         ConstructorInstance.mark context instancex
-        Unify.unify context constructorPosition resultType (foldr ((-#>) . EntryInstance.entry) base rest)
+        Unify.unify context constructorPosition resultType (foldr EntryInstance.holding base rest)
         arguments <- zipWithM (fill context) filled arguments
         constructorInfo <- ConstructorInstance.built context instancex
         let made given = do

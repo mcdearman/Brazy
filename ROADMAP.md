@@ -907,12 +907,15 @@ The order to take it in:
       mostly writes `C $ x` for these, so the last thing a constructor is
       given may be given through a function whose type says it can only
       apply (test `polymorphic-components`)
-  - [ ] What is not done. Such a constructor cannot be used without what it
-        holds there, as a function. A selector cannot take out something
-        whose type requires something: a pattern has to. Nothing but a name
-        can be matched against such a thing, a binding cannot name one, a
-        constructor declared with its whole type cannot hold one by name,
-        and no instance is derived for a type that holds one
+  - [x] What was not done is done now (P4 under "First-class polymorphism
+        and subsumption" in Track B): such a constructor is a function
+        whose parameter has the field's scheme, so it can be used without
+        what it holds, given fewer arguments, or given to `map`; a selector
+        takes out a field with a context in any place; a match inside one
+        takes it with evidence; a GADT record field may have a scheme. No
+        instance is derived for a type that holds one, since the class is
+        not had by the polymorphic type (a precise ConstraintError, as in
+        GHC)
 - [x] An instance that requires a parameter to be a particular type,
       `instance (logical ~ Void) => Functor (TypeF logical)`. Eight
       instances in the compiler's source are written this way. Such a
@@ -2618,6 +2621,30 @@ newtypes and even more with PTIAT".
       its elements are checked, so that an element can be wanted at a
       polymorphic type. `!(forall x. !x)` is refused with its own error,
       `NestedStrictness`, where it was a parse error.
+- [x] P4. No more "unsupported polymorphic components". A constructor
+      whose field has a `forall` or a context of its own has the type of a
+      function whose parameter has that scheme, so it can be used as any
+      function: `mk = P`, `part = P id`, `T 3` with the polymorphic field
+      left, `map Id [id, id]`, `zipWith P [id] [length]`, `map N [1, 2]`
+      for `data N = N (forall a. Num a => a)`. Matching inside a field with
+      a context (`case n of N 3 -> ...`) takes it with the evidence the
+      match needs, as a selector does, and a selector of such a field in
+      different places in different constructors works
+      (`ConstrainedDisjoint`). A GADT constructor written as a record may
+      give a field a scheme. The error `unsupportedFeaturePolymorphicComponents`
+      is gone. What is still refused, each with an error that says why:
+      `!(forall x. !x)` and `~!s (!t)` (a strictness inside another,
+      NestedStrictness); a levity on a field with a context,
+      `~!s (forall a. Num a => a)` (NestedStrictness: such a field is a
+      function of its evidence, always a value; Freddy: "constrained type
+      schemes are not allowed inside strict or levity polymorphic fields");
+      deriving a class for a type with a polymorphic field (ConstraintError,
+      the class of the polymorphic type); and a polymorphic constructor
+      passed to a function that takes its argument at one type,
+      ``Any `twice` (\_ -> ())`` (UnificationError). A `!` on a field with
+      a context is accepted and changes nothing, as in GHC (Freddy: "not
+      allowed (or slightly ignored)"); Brazy ignores it rather than refuse
+      it, since GHC code writes it.
 
 ## Open questions
 

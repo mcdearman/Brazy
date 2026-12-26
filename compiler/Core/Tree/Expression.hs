@@ -68,7 +68,7 @@ import qualified Semantic.Tree.Expression as Semantic (Expression (..), Field (.
 import qualified Semantic.Tree.Info.Constructor as Semantic (ConstructorInfo (..))
 import qualified Semantic.Tree.Info.Constructor as Semantic.ConstructorInfo
 import Semantic.Tree.Info.Method (MethodInfo (..))
-import qualified Semantic.Tree.Info.Selector as Semantic (Select (..), SelectorInfo (Constrained, ConstrainedNewtype, Disjoint, Uniform))
+import qualified Semantic.Tree.Info.Selector as Semantic (Select (..), SelectorInfo (Constrained, ConstrainedDisjoint, ConstrainedNewtype, Disjoint, Uniform))
 import qualified Semantic.Tree.Info.Selector as Semantic.Selector
 import Semantic.Tree.Info.Update (Update (..))
 import qualified Semantic.Tree.Info.Update as Semantic (UpdateInfo (..))
@@ -886,7 +886,20 @@ simplifySelector selector Semantic.Uniform {levity} argument =
       argument,
       instanciation = Strict.Vector.empty Instanciation.::<> Instanciation.Mono {levity}
     }
-simplifySelector Selector.Index {typeIndex} Semantic.Disjoint {select} argument =
+simplifySelector index Semantic.Disjoint {select} argument = disjoint index select Nothing argument
+simplifySelector index Semantic.ConstrainedDisjoint {select, instanciation} argument =
+  disjoint index select (Just instanciation) argument
+
+-- |
+-- A field selected from whichever constructor holds it. One whose scheme
+-- requires something is taken with the evidence for it.
+disjoint ::
+  Selector.Index scope ->
+  Strict.Vector (Semantic.Select scope) ->
+  Maybe (Instanciation scope) ->
+  Expression scope ->
+  Expression scope
+disjoint Selector.Index {typeIndex} select taken argument =
   Join {statements = mconcat statements}
   where
     generate index select =
@@ -902,7 +915,10 @@ simplifySelector Selector.Index {typeIndex} Semantic.Disjoint {select} argument 
           thenx = case select of
             Semantic.Select {specificLevity, selection} ->
               Statements.Done
-                { done = monoVariable (shift specificLevity) $ Term.SimplePattern selection
+                { done = case taken of
+                    Nothing -> monoVariable (shift specificLevity) $ Term.SimplePattern selection
+                    Just instanciation ->
+                      Variable {variable = Term.SimplePattern selection, instanciation = shift instanciation}
                 }
             Semantic.Bottom {} -> Statements.Bottom
         }
