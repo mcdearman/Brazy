@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- Substitution in Core types and the trees made of them, together with what
 -- is done to their logical variables: the unknowns the type checker leaves

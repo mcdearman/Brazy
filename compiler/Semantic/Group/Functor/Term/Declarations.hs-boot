@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 module Semantic.Group.Functor.Term.Declarations where
 
 import Data.Functor.Identity (Identity)

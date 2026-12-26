@@ -2327,7 +2327,30 @@ Planned toggles and TODOs:
       there is no order to get wrong, and so is one whose constructor is an
       operator (`:@`, `:::`), as an operator is: their modules name each of
       their other records in a pragma of its own instead,
-      `{-# UnorderedRecords A, B #-}`
+      `{-# UnorderedRecords A, B #-}`. Dec 26 (recheck): 31 modules that
+      declare records had neither, among them `Core.Arity`, `Status` and
+      `Sequent.FromCore` (whose records of several fields were ordered)
+      and `Core.Tree.Expression`'s `Lambda`; they have it now. The modules
+      that keep a pragma of their own because a record of one field or an
+      operator's is used by position are `Core.Tree.Expression`,
+      `Core.Tree.Evidence`, `Core.Temporary.Definition`,
+      `Graph.StronglyConnected`, `Graph.Topological`, `Semantic.Functor2`,
+      `Semantic.Resolve.Functor2`, `Semantic.Resolve.Binding.Term`,
+      `.Constructor` and `.Type`, `Semantic.Resolve.Canonical`,
+      `Semantic.Shift`, `Semantic.Tree.Body`, `Semantic.Tree.Definition`,
+      `Semantic.Tree.Module`, `Semantic.Unify.Forall` and `Verbose`. The
+      test suite checks it ("Unordered Records" in `tools/test.sh`): a
+      module without the pragma at its top may not declare a record of
+      more than one field that is not an operator and that no pragma of
+      its own names. The `.hs-boot` files, which only GHC reads, follow
+      their modules.
+- [x] A parse error names each token it expected once (Dec 26, recheck).
+      Where two alternatives that the parser tried start with the same
+      token, each said it was expected, so `f :: Int -> )` gave
+      `expected one of "(", "(", "!", "!", "~!"`. `Error.expected` now
+      drops repeats, keeping the order in which they were first expected.
+      Test: `test/bad/parse/ArrowWithoutResult.hs`, whose message "Bad
+      Parse" in `tools/test.sh` checks for repeats.
 - [x] A module may be its body alone, as the report has it: it is then
       `module Main (main) where`. Hazy asked for the header (test
       `headerless-module`, which agrees with GHC)
@@ -3252,6 +3275,50 @@ is one that nothing else holds. Reuse wants the second.
           reference to a place, and the places themselves, which were
           blocks of the heap.
 
+  - [x] A7. Regions have a kind of their own, `Region` (Dec 26, recheck).
+        A region was of kind `Type`, as the state of `ST` is in GHC, so
+        `ST (Int \/ Bool) ()` and `ST Int ()` were accepted. Now `Region`
+        is a kind, beside `Levity` and `Multiplicity` (Core's `Region`,
+        `Data.Kind.Region`, exported by `Data.Kind` and
+        `Control.Monad.ST.Region`). `\/`, `/\` and `<+>` are of kind
+        `Region -> Region -> Region`, `Not` of `Region -> Region`,
+        `Nowhere`, `Everywhere` and `RealWorld` of `Region`; `ST` is of
+        `Region -> Type -> Type`, `Pointer` of `Region -> Type -> Type`, and
+        the ST arrow `a -[s]> b` takes a region in its middle. `runST`'s
+        action is checked for any region of kind `Region`. Region variables
+        are still worked out with no kind written: a variable's kind is
+        found from where it is used, as for any type variable, and the
+        unknowns that Boolean unification makes are of the kind of the one
+        they stand for. Tests: run test `region-kind` (a kind signature
+        with `Region`, a variable written `(s :: Region)`, regions worked
+        out in an ST arrow and with no signature), and
+        `test/bad/check/RegionKindST.hs`, `RegionKindOperator.hs`,
+        `RegionKindValue.hs` (`Maybe Nowhere`), `RegionKindArrow.hs`.
+
+        What it costs, and the choices:
+        - A type of the program's own whose parameter is a region only
+          where nothing it holds says so, as `data STRef s a` with no
+          constructors or `newtype Arena r = Arena Int`, needs a kind
+          signature, `type STRef :: Region -> Type -> Type`: a parameter
+          that nothing constrains is taken to be of kind `Type`, as the
+          report has it, and Hazy has no kind polymorphism to leave it
+          open. The runtime's `STRef`, `Places` (and base's) and `Arena`
+          have one now. GHC programs never need it, so a program that GHC
+          compiles too has to put the region in a field instead, or take
+          the kind's name from a module that both have: Hazy's own source
+          does that for its few kind signatures that name a region
+          (`Data.Kind.Region`, which `base` has and which is `Type` in the
+          `workers` library that only GHC builds), and `Graph.Topological`
+          gives `loebCollectingWith` a state of the region,
+          `Unshared s`, where it gave `Const ()`, whose parameter is of
+          kind `Type`.
+        - The name `Region`, as the README and the errors already speak of
+          regions. Turned down: `Lifetime` (Aith's word, but a region here
+          is a set of places, which `\/` and `Not` make sense of, not a
+          span of time).
+        - A kind error says `couldn't match Region with Type`, through the
+          unifier's usual error, as for the other kinds.
+
   Not done: arrays in a region; and regions for values other than places,
   such as the constructors an action builds, which would need the code
   generator to allocate from a region's memory where the checker says a
@@ -3357,6 +3424,38 @@ newtypes and even more with PTIAT".
         `Just id :: Maybe (forall a. a -> a)`, `pair $ id`, `map pair []`
         and `map pair [id, \x -> x]` work, and `strictF $ 3` works by
         subsumption.
+
+      - A definition may bind parameters past such a `forall` (Dec 26,
+        recheck): `g :: Int -> forall a. Show a => a -> String;
+        g n x = show n ++ show x`, as GHC allows. Where a clause, or a
+        lambda, still has parameters when the type it is checked against
+        is a `forall`, the rest of it is checked as an expression of that
+        type: the `forall`'s variables are rigid and its constraints given,
+        as for any expression at such a type (`Semantic.Check.Go.Function`,
+        `Semantic.Check.Go.Lambda`). For a lambda the rest is the lambda of
+        the parameters that are left; for a clause it is a `\case` of one
+        alternative for each parameter that is left, the last leading to
+        the clause's right-hand side, `where` and guards included. Several
+        foralls one after another work the same way. Tests: run test
+        `forall-right-arguments` (output the same as GHC 9.12.4's), and
+        `test/bad/check/ClausePastForall.hs`.
+
+        The choice, and what it costs: the clauses of a function are
+        matched one after another, and this way a clause's patterns past
+        the `forall` are matched after the clause was chosen by the ones
+        before it, so a pattern there that does not match, or a guard
+        that is false, would not lead to the next clause, as it does in
+        GHC. So only the last clause may have patterns past the `forall`
+        that can fail (a constructor's, even of a type of one constructor,
+        or a literal) or guards; another is refused with its own error,
+        `ClausePastForall`, which says to match with a `case` inside one
+        clause. GHC's way, matching every clause after all the arguments,
+        needs the evidence of the `forall` to be bound outside the
+        patterns that come before it, which in Core means moving a scope of
+        types out past scopes of patterns. Core's moves of scopes
+        (`Semantic.Shift.Category`) have no such move; adding one to every
+        kind of index was more than this item was worth, and nothing that
+        GHC accepts is given another meaning: it is accepted or refused.
 
       Choices made here. Brazy's unifier lets a type not worked out yet
       become a polymorphic one even outside Quick Look (it already let one

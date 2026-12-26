@@ -58,6 +58,7 @@ library viewer
 
 library workers
   exposed-modules:
+    Data.Kind.Region
     Workers
 
   build-depends:

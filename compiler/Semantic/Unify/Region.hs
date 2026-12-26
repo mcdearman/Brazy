@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- Making regions the same, by Boolean unification. A region is a set of
 -- places that state is kept in: the @s@ of an @ST s a@ action is the region

@@ -1234,4 +1234,4 @@ instance Simplify Semantic.Expression where
             arguments = Strict.Vector.empty
           }
 
-{-# UnorderedRecords Variable, Constructor, Selector, Method, Integer, Let, Call, Wrap, Unwrap #-}
+{-# UnorderedRecords Variable, Constructor, Selector, Method, Integer, Let, Lambda, Call, Wrap, Unwrap #-}

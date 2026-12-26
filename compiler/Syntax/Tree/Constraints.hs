@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- What comes before the type in a type scheme: the class constraints
 -- written before @=>@, or else how its values are kept, lazy when nothing

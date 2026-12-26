@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 {-# LANGUAGE RoleAnnotations #-}
 
 module Core.Tree.Instanciation where
