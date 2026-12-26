@@ -1406,7 +1406,13 @@ difference is blocks made and given back: in Collatz, the heap and C's
       be put where it is called. A function given evidence that is known is
       put where it is called though it is bigger, and an `Integer` written
       in the program and made an `Int` is the `Int`. `even` on an `Int` is a
-      remainder and a comparison, where it was a dozen blocks
+      remainder and a comparison, where it was a dozen blocks. An instance
+      that is forced and then not used is not forced, but only where what it
+      forces on the way is certain to give a value, as an instance's
+      superclasses are (`Sequent.Inline.settled`). A constructor at the top
+      of a module with strict fields has the same shape, and with
+      `data S = S !Int; s = S undefined`, `case s of !x -> ...` ran on where
+      Haskell 2010 says it fails (test `strict-constant-fields`)
 - [x] A consumer that is only given values where it is made is not made
       (`AxCut.Join`, found by `AxCut.Lower.joined`). This is what a
       `case` whose value is used next is: each way through the `case` goes
@@ -2254,9 +2260,63 @@ Steps:
 
 - [ ] Parse and check strategy annotations on schemes (`!τ`, and `() => τ`
       for by name)
-- [ ] Decide the "limits on allowed terms" for by-value bindings; a strict
+- [x] Decide the "limits on allowed terms" for by-value bindings; a strict
       top-level binding, for instance, has to be evaluated at some defined
-      time
+      time. Done as below, following Freddy's notes of Dec 24.
+
+The rules for strict definitions, as built. Freddy's notes of Dec 24 asked
+for these: `x = x` is never legal under a strict strategy, locally as well as
+at the top; locals are forced "in a non recursive topological order"; strict
+constructor fields need values while lazy ones may hold anything; where
+levity is involved the strict rules apply; and a levity-polymorphic
+declaration in a class's default obeys the strict rules.
+
+- At the top of a module a strict definition must be a value form: a
+  lambda, a function written with its arguments, a literal of a built-in
+  type, or a constructor with a value form in each strict field. Positional
+  arguments and record syntax are judged the same way, field by field; a
+  strict field that a record leaves out is bottom and is refused
+  (`Semantic/Check/ValueForm.hs`, error `StrictValueForm`).
+- A strict local definition, in a `let` or a `where`, may use the other
+  definitions of its group, but it may get back to itself only through a
+  lambda or a function written with its arguments. Any strict definition on
+  a cycle of uses that no lambda breaks is refused where Core is made, with
+  error `StrictRecursive` (`Core.Tree.Declarations.local`). A use counts
+  wherever evaluating the definition could get to it at once: in a lazy
+  constructor field or a function's argument too, and through lazy
+  definitions of the same group. So `xs :: ![Int]; xs = 1 : xs` is refused
+  locally, though the same definition is a value form at the top of a
+  module. The choice: counting lazy positions keeps the rule one line long
+  ("only through lambdas") and keeps every strict local evaluable before the
+  body without building a value that holds itself. The alternative,
+  following laziness of fields and arguments, would accept more programs and
+  needs a demand analysis in the checker.
+- Strict locals are evaluated where the `let` is entered, each after the
+  definitions it uses, through lambdas too, so that a function of the group
+  that one of them calls finds what it uses already evaluated; definitions
+  that use each other only through lambdas keep the order they are written
+  in (`Core.Tree.Declarations.forced`, used by `Sequent.FromCore`). Before,
+  they were forced in the order they were written.
+- A local whose levity is a variable, as in a class's default where the
+  class's variable is the levity, counts as strict for these rules, since it
+  may be. Freddy's `class L s` example with `z :: ~!s Int; z = z` is
+  refused. A default that no instance uses is never made into Core, so the
+  rule is not applied to it.
+- In a class's default, a function of type `~!s a -> b` may be given
+  something at the class's levity variable: it is named by a local
+  definition at that levity, which the default's instances evaluate first
+  where the levity is `Strict` and pass as it is where it is `Lazy`
+  (`Semantic.EvaluatedAt`). Before, this was "unsupported feature: strict
+  functions".
+- A field whose scheme requires something, as in
+  `~!s (forall a. Num a => a)`, is held as a function of its evidence,
+  which is always a value; a levity on it would say nothing, so it is
+  refused (error `ConstrainedLevity`). Before, the levity was silently
+  ignored. A `!` on such a field is still accepted and means nothing, as in
+  GHC ("slightly ignored", in Freddy's words).
+- The check for local cycles is where Core is made, not in the checker,
+  because only Core has the uses in a form small enough to walk; so
+  `--check` alone does not report it, as with `InvalidInline`.
 - [ ] Carry strategies through Core into Sequent
 - [ ] Tests that tell by need from by name by counting evaluations, since
       their output is otherwise the same

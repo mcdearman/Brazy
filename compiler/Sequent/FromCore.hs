@@ -18,7 +18,7 @@ import qualified Core.Foreign as Foreign
 import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Declaration (Declaration (..))
 import Core.Tree.Declarations (Declarations (..))
-import qualified Core.Tree.Declarations as Declarations (none)
+import qualified Core.Tree.Declarations as Declarations (forced, none)
 import Core.Tree.Evidence (Evidence)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Core.Tree.EvidenceSet (EvidenceSet (..))
@@ -1225,7 +1225,7 @@ generateDeclarations ::
   Context s scope ->
   Declarations (Scope.Declaration ':+ scope) ->
   ST s (Context s (Scope.Declaration ':+ scope), Statement -> ST s Statement)
-generateDeclarations context Declarations {types, terms, classInstances, dataInstances} = do
+generateDeclarations context declarations@Declarations {types, terms, classInstances, dataInstances} = do
   -- A local definition is called what the program calls it, with a name of
   -- the compiler's after it to keep it apart from any other of that name.
   variables <- for terms $ \Declaration {name} -> do
@@ -1260,12 +1260,12 @@ generateDeclarations context Declarations {types, terms, classInstances, dataIns
   classBindings <- instanceBindings classVariables classInstances
   dataBindings <- instanceBindings dataVariables dataInstances
   -- A definition whose scheme is strict is evaluated where the
-  -- declarations are entered, in the order they are written.
+  -- declarations are entered, each after the ones it uses (see
+  -- 'Declarations.forced').
   let stricts =
-        [ name
-        | (name, Boxed, Declaration {definition = TypeLambdaOver {constraints = Value {levity}}}) <-
-            zip3 (toList variables) (toList kept) (toList terms),
-          Info.strict levity
+        [ variables Vector.! index
+        | index <- Declarations.forced declarations,
+          kept Vector.! index == Boxed
         ]
       enter body = entering (termBindings ++ concat classBindings ++ concat dataBindings) <$> forcing context stricts body
   pure (context, enter)

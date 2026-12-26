@@ -199,6 +199,7 @@ expressionPosition = \case
   Semantic.Annotation {operatorPosition} -> operatorPosition
   Semantic.If {condition} -> expressionPosition condition
   Semantic.Evaluated {evaluated} -> expressionPosition evaluated
+  Semantic.EvaluatedAt {evaluated} -> expressionPosition evaluated
   Semantic.Let {} -> internal
   Semantic.MultiwayIf {} -> internal
   Semantic.Generalized {} -> internal
@@ -243,7 +244,15 @@ given context function = \case
               representation <- kept
               pure Solved.Evaluated {representation, evaluated = argument}
             Core.Constructor Type2.Lazy -> pure argument
-            _ -> unsupportedFeatureStrictFunctions position
+            -- A levity that is a variable is one of a class's, in its
+            -- default, which is put in each instance with the levity known
+            -- (see 'Solved.EvaluatedAt'). What has a @forall@ of its own is
+            -- held as a function of its evidence, which is no help here.
+            _
+              | quantified parameter -> unsupportedFeatureStrictFunctions position
+              | otherwise -> do
+                  scheme <- Unify.solve context position (scheme parameter)
+                  pure Solved.EvaluatedAt {scheme, evaluated = argument}
     (remaining, rest) <- given context result rest
     pure (remaining, marked : rest)
 
@@ -592,6 +601,7 @@ check context typex Semantic.RunST {startPosition, imperative} = do
 -- Only the checker makes these.
 check _ _ Semantic.Generalized {} = error "an expression the resolver does not make"
 check _ _ Semantic.Evaluated {} = error "an expression the resolver does not make"
+check _ _ Semantic.EvaluatedAt {} = error "an expression the resolver does not make"
 check context typex Semantic.Negate {startPosition, negative} = do
   evidence <- Unify.constrain context startPosition Type2.Num typex
   negative <- check context typex negative
