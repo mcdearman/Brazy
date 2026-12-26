@@ -20,8 +20,5 @@ definition :: Data scope
       """
       module X where
 
-      import {-# BUILTIN #-} Hazy
-
-      type Pointer :: Region -> Type -> Type
       data Pointer r a
       """

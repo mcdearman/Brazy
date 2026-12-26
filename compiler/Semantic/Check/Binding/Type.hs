@@ -18,7 +18,6 @@ import qualified Core.Type.Substitute as Type.Substitute
 import Data.Functor.Compose (Compose (..))
 import Data.Functor.Identity (Identity (..))
 import qualified Data.Kind
-import Data.Kind.Region (Region)
 import Data.Map (Map)
 import qualified Data.Map as Map
 import Data.NaturalTransformation (NaturalTransformation (..))
@@ -57,7 +56,7 @@ instance Shift0.Functor (Kind s) where
     Wobbly typex -> Wobbly (Type.Substitute.shiftWith category typex)
     Rigid typex -> Rigid (Shift0.map category typex)
 
-type TypeBinding :: Region -> Environment -> Data.Kind.Type
+type TypeBinding :: Data.Kind.Type -> Environment -> Data.Kind.Type
 data TypeBinding s scope = TypeBinding
   { label :: !(forall scope. Label.TypeBinding scope),
     kind :: ST s (Kind s scope),

@@ -51,7 +51,7 @@ import Core.Tree.ClassExtra (ClassExtra (..))
 import Core.Tree.Data (Data)
 import qualified Core.Tree.Data as Data
 import Core.Tree.Type (Type, (-#>))
-import qualified Core.Tree.Type as Type (TypeF (..), constructor, region, represented, typex)
+import qualified Core.Tree.Type as Type (TypeF (..), constructor, represented, typex)
 import qualified Semantic.Index.Constructor as Constructor
 import qualified Semantic.Index.Type as Type (Index)
 import qualified Semantic.Index.Type2 as Type2
@@ -86,11 +86,11 @@ kind pure typex constructor = \case
     Type2.Word16 -> dataKind
     Type2.Word32 -> dataKind
     Type2.Word64 -> dataKind
-    Type2.RealWorld -> Type.region
+    Type2.RealWorld -> Type.typex
     Type2.AnonymousForall -> Type.typex -#> Type.typex
     Type2.AnonymousExists -> Type.typex -#> Type.typex
     Type2.Char -> Type.typex
-    Type2.ST -> Type.region -#> Type.typex -#> Type.typex
+    Type2.ST -> Type.typex -#> Type.typex -#> Type.typex
     Type2.Arrow -> Type.typex -#> Type.typex -#> Type.typex
     Type2.Integer -> Type.typex
     Type2.Int -> Type.typex
@@ -129,18 +129,14 @@ kind pure typex constructor = \case
     Type2.NoFields -> Type.Representation
     Type2.Fields -> Type.Representation -#> Type.Representation -#> Type.Representation
     Type2.Kept -> Type.Representation -#> Type.Levity
-    -- A region is of a kind of its own, Region, which no value's type is
-    -- of: the state of an action is one, and so is what the operators of
-    -- regions make.
-    Type2.RegionJoin -> Type.region -#> Type.region -#> Type.region
-    Type2.RegionMeet -> Type.region -#> Type.region -#> Type.region
-    Type2.RegionXor -> Type.region -#> Type.region -#> Type.region
-    Type2.RegionNot -> Type.region -#> Type.region
-    -- @a -[s]> b@ is the arrow given its parameter, its region and its
-    -- result, in that order.
-    Type2.STArrow -> Type.typex -#> Type.region -#> Type.typex -#> Type.typex
-    Type2.RegionNone -> Type.region
-    Type2.RegionAll -> Type.region
+    -- A region is a type: the state of an action is one, as it is in GHC.
+    Type2.RegionJoin -> Type.typex -#> Type.typex -#> Type.typex
+    Type2.RegionMeet -> Type.typex -#> Type.typex -#> Type.typex
+    Type2.RegionXor -> Type.typex -#> Type.typex -#> Type.typex
+    Type2.RegionNot -> Type.typex -#> Type.typex
+    Type2.STArrow -> Type.typex -#> Type.typex -#> Type.typex -#> Type.typex
+    Type2.RegionNone -> Type.typex
+    Type2.RegionAll -> Type.typex
     Type2.MultiplicityOne -> Type.Multiplicity
     Type2.MultiplicityMany -> Type.Multiplicity
     Type2.MultiplicityJoin -> Type.Multiplicity -#> Type.Multiplicity -#> Type.Multiplicity

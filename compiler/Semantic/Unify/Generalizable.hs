@@ -5,8 +5,6 @@
 -- so that an error can name them.
 module Semantic.Unify.Generalizable where
 
-import qualified Data.Kind as Kind
-import Data.Kind.Region (Region)
 import Control.Monad.ST (ST)
 import Core.Tree.Type (TypeF)
 import qualified Core.Tree.Type as Type
@@ -32,7 +30,6 @@ instance Eq (Collected s scopes) where
 
 -- |
 -- See rational of Zonker in `Zonk` module.
-type Collector :: Region -> Region -> Kind.Type
 data Collector s s' where
   Collector :: Mask -> Collector s s
   -- | Collect as well the types that stand for themselves alone: they are
@@ -87,5 +84,4 @@ collecting mask naming = collect
         Type.Universe -> pure []
         Type.Levity -> pure []
         Type.Multiplicity -> pure []
-        Type.Region -> pure []
         Type.Representation -> pure []

@@ -13,7 +13,6 @@ import Core.Tree.Type as Simple (Type)
 import qualified Core.Evidence.Substitute as Evidence.Substitute
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Kind (Type)
-import Data.Kind.Region (Region)
 import Data.Map (Map)
 import Data.STRef (STRef)
 import qualified Data.Map as Map
@@ -26,7 +25,7 @@ import Semantic.Scope (Environment (..))
 import qualified Semantic.Shift0 as Shift0
 import qualified Semantic.Unify as Unify (Evidence, Logical, Type)
 
-type LocalBinding :: Region -> Environment -> Data.Kind.Type
+type LocalBinding :: Data.Kind.Type -> Environment -> Data.Kind.Type
 data LocalBinding s scope
   = Rigid
       { label :: !(forall scope. Label.LocalBinding scope),

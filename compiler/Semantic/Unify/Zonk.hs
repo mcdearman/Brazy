@@ -15,7 +15,6 @@ import qualified Core.Tree.Forall as Forall
 import Core.Tree.Type (TypeF)
 import qualified Core.Tree.Type as Type
 import qualified Data.Kind as Kind
-import Data.Kind.Region (Region)
 import Data.STRef (readSTRef)
 import Semantic.Scope (Environment (..))
 import qualified Semantic.Shift0 as Shift0
@@ -31,7 +30,6 @@ import Semantic.Unify.Type (Box (..), Logical (..), unshift, unshiftBox)
 -- This isn't done at the moment however, hence the single Refl constructor.
 --
 -- Additionally, this also stops outside use of zonk.
-type Zonker :: Region -> Region -> Kind.Type
 data Zonker s s' where
   Zonker :: Zonker s s
 
@@ -80,7 +78,6 @@ instance Zonk TypeF where
     Type.Universe -> pure Type.Universe
     Type.Levity -> pure Type.Levity
     Type.Multiplicity -> pure Type.Multiplicity
-    Type.Region -> pure Type.Region
     Type.Representation -> pure Type.Representation
 
 instance Zonk ConstraintF where

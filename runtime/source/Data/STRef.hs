@@ -9,12 +9,10 @@ module Data.STRef
 where
 
 import Control.Monad.ST (ST)
-import Data.Kind (Region, Type)
 import Hazy (primNewRef, primReadRef, primSameRef, primWriteRef)
 
 -- A place that holds a value. It is the runtime's, and has nothing that can
 -- be matched.
-type STRef :: Region -> Type -> Type
 data STRef s a
 
 -- Two are equal if they are the one place.

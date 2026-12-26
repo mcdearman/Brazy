@@ -35,7 +35,6 @@ module Control.Monad.ST.Region
     Not,
     Nowhere,
     Everywhere,
-    Region,
     Pointer,
     region,
     Arena,
@@ -59,7 +58,6 @@ region :: (forall r. ST (r \/ s) a) -> ST s a
 region action = action
 
 -- | The memory of a region that 'arena' began.
-type Arena :: Region -> Type
 newtype Arena r = Arena Int
 
 -- | Run an action in a new region @r@ with memory of its own, inside the

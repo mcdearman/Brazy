@@ -11,7 +11,6 @@ module Data.Kind
     Strict,
     Lazy,
     Levity,
-    Region,
     Every,
   )
 where

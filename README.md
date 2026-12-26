@@ -731,22 +731,12 @@ region variables stand for. So an action of `ST (r \/ s)` runs where the
 state is `s \/ r` or `r \/ t \/ s`, `ST (r \/ r)` is `ST r`, and the laws of
 a Boolean algebra hold: `r /\ Not r` is `Nowhere`, `r \/ Not r` is
 `Everywhere`, `Not (Not r)` is `r`, and `Not (r \/ s)` is `Not r /\ Not s`.
-A region is of a kind of its own, `Region` (from `Data.Kind` or
-`Control.Monad.ST.Region`). The operators take only regions and make one;
-`ST`, `Pointer` and the ST arrow take one; and `ST Int a` or
-`ST (Int \/ Bool) a` is a kind error. A region variable needs no kind
-written, since its kind is found from where the variable is used, so code
-written for GHC's `ST` means what it did. The cost is a type of your own whose
-region parameter is mentioned by nothing the type holds. Such a parameter is
-otherwise of kind `Type`, so it needs a kind signature:
-```haskell
-import Data.Kind (Region, Type)
-
-type Counter :: Region -> Type
-newtype Counter s = Counter Int
-```
-Only regions written with these operators are worked out by Boolean
-unification.
+A region is a type of kind `Type`, as the state is in GHC, and only regions
+written with these are worked out this way, so code written for GHC's `ST`
+means what it did. A kind of its own would have broken programs that GHC
+takes, whose kind signatures say `s :: Type`; the cost is that `ST Int a` is
+accepted, though no such action can ever be run, since `runST` takes an
+action of every region.
 
 An error shows a region the checker worked out in the same syntax, so a type
 it shows can be written back as a signature. For example, it works out that

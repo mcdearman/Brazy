@@ -198,7 +198,6 @@ builtin =
                 builtinType "Everywhere" $ Type3.Index Type2.RegionAll,
                 builtinType "Levity" Type3.Levity,
                 builtinType "Multiplicity" Type3.Multiplicity,
-                builtinType "Region" Type3.Region,
                 builtinType "One" $ Type3.Index Type2.MultiplicityOne,
                 builtinType "Many" $ Type3.Index Type2.MultiplicityMany,
                 builtinType "MultMul" $ Type3.Index Type2.MultiplicityJoin,

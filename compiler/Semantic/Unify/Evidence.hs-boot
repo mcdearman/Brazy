@@ -5,7 +5,6 @@ module Semantic.Unify.Evidence where
 import Control.Monad.ST (ST)
 import Core.Tree.Evidence (EvidenceF)
 import qualified Data.Kind as Kind
-import Data.Kind.Region (Region)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import Semantic.Scope (Environment (..))
 import qualified Semantic.Shift0 as Shift0
@@ -16,7 +15,7 @@ type Evidence s scope = EvidenceF (Logical s scope) (Type.Logical s scope) scope
 
 type role Logical nominal nominal
 
-type Logical :: Region -> Environment -> Kind.Type
+type Logical :: Kind.Type -> Environment -> Kind.Type
 data Logical s scope
 
 instance Shift0.Functor (Logical s)

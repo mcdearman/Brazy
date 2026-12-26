@@ -21,7 +21,6 @@ import qualified Core.Tree.TypeLambda as Simple (TypeLambdaOver (..))
 import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (for_, toList, traverse_)
 import qualified Data.Kind as Kind
-import Data.Kind.Region (Region)
 import Data.List (nub)
 import qualified Data.Map as Map
 import Data.Maybe (catMaybes)
@@ -111,7 +110,7 @@ newtype Generalize typex s scopes = Generalize
 type Body ::
   (Kind.Type -> Environment -> Kind.Type) ->
   (Environment -> Kind.Type) ->
-  Region ->
+  Kind.Type ->
   Environment ->
   Kind.Type
 data Body typef term s scope = (:::)

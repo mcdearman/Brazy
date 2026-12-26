@@ -67,10 +67,6 @@ data TypeF logical scope
   | Levity
   | -- | The kind of multiplicities, which has @One@ and @Many@ in it.
     Multiplicity
-  | -- | The kind of regions: the @s@ of @ST s a@, @Pointer s a@ and
-    -- @a -[s]> b@, and what @\\/@, @/\\@, @<+>@, @Not@, @Nowhere@ and
-    -- @Everywhere@ make. No value is of a type of this kind.
-    Region
   | -- | The kind of representations: of @Boxed@, @RawInt@ and the rest.
     Representation
 
@@ -114,7 +110,6 @@ instance (Show logical) => Show (TypeF logical scope) where
     Universe -> showString "Universe"
     Levity -> showString "Levity"
     Multiplicity -> showString "Multiplicity"
-    Region -> showString "Region"
     Representation -> showString "Representation"
 
 instance (Eq logical) => Eq (TypeF logical scope) where
@@ -135,7 +130,6 @@ instance (Eq logical) => Eq (TypeF logical scope) where
   Universe == Universe = True
   Levity == Levity = True
   Multiplicity == Multiplicity = True
-  Region == Region = True
   Representation == Representation = True
   _ == _ = False
 
@@ -160,7 +154,6 @@ instance Shift.Functor (TypeF logical) where
     Universe -> Universe
     Levity -> Levity
     Multiplicity -> Multiplicity
-    Region -> Region
     Representation -> Representation
 
 instance (Show logical) => Scope.Show (TypeF logical) where
@@ -192,7 +185,6 @@ instance Type.Substitute.Functor TypeF where
     Universe -> Universe
     Levity -> Levity
     Multiplicity -> Multiplicity
-    Region -> Region
     Representation -> Representation
 
 -- |
@@ -214,7 +206,6 @@ logicals = \case
   Universe -> []
   Levity -> []
   Multiplicity -> []
-  Region -> []
   Representation -> []
 
 infixl 9 #
@@ -235,9 +226,6 @@ many = Constructor Type2.MultiplicityMany
 
 multiplicity :: TypeF logical scope
 multiplicity = Multiplicity
-
-region :: TypeF logical scope
-region = Region
 
 variable :: Index scope -> TypeF logical scope
 variable = Variable
@@ -347,7 +335,6 @@ simplifyWith typex [] = case typex of
   Solved.Constraint {} -> Constraint
   Solved.Levity {} -> Levity
   Solved.Multiplicity {} -> Multiplicity
-  Solved.Region {} -> Region
   Solved.Representation {} -> Representation
 
 -- |

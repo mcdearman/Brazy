@@ -774,7 +774,7 @@ rho context typex Semantic.RunST {startPosition, imperative} = do
   let state = Core.Variable (Local.Local 0)
       scheme =
         ForallOver
-          { parameters = Strict.Vector.singleton Core.region,
+          { parameters = Strict.Vector.singleton Core.typex,
             constraints = Value {levity = Levity.lazy},
             equations = Strict.Vector.empty,
             result = Core.Constructor Type2.ST # state # Shift0.map Shift0.Shift typex

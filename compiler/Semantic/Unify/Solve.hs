@@ -130,7 +130,6 @@ instance SolveType TypeF where
     Type.Universe -> pure Type.Universe
     Type.Levity -> pure Type.Levity
     Type.Multiplicity -> pure Type.Multiplicity
-    Type.Region -> pure Type.Region
     Type.Representation -> pure Type.Representation
 
 instance SolveType ConstraintF where

@@ -14,7 +14,6 @@ import qualified Core.Tree.Type as Core
 import Core.Tree.TypeDeclaration (assumeData)
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Kind
-import Data.Kind.Region (Region)
 import Data.Functor.Identity (Identity)
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Void (Void)
@@ -62,7 +61,7 @@ import qualified Semantic.Tree.TypeGroup as TypeGroup
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
 
-type Context :: Region -> Environment -> Data.Kind.Type
+type Context :: Data.Kind.Type -> Environment -> Data.Kind.Type
 data Context s scope = Context
   { termEnvironment :: !(Term.Table (TermBinding s) scope),
     localEnvironment :: !(Local.Table (LocalBinding s) scope),

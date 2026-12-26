@@ -4,7 +4,6 @@ import Prelude hiding ((++), all, and, any, break, concat, concatMap, drop, drop
 import qualified Prelude
 import qualified Data.Vector as Lazy
 import Control.Monad.ST (runST)
-import Data.Kind (Region, Type)
 import Data.Functor.Classes (Show1 (..))
 import Hazy (primArrayIndex, primArrayNew, primArrayRead, primArrayWrite, primSTBind, primSTPure, primUnsafeCoerce)
 
@@ -17,7 +16,6 @@ data Vector a = Vector !Int !(Array a)
 -- is being filled in.
 data Array a
 
-type Places :: Region -> Type -> Type
 data Places s a
 
 instance Functor Vector where

@@ -205,7 +205,6 @@ where
 import Prelude hiding ((++), all, and, any, break, concat, concatMap, drop, dropWhile, elem, filter, foldMap, foldl, foldl1, foldr, foldr1, head, init, last, length, map, mapM, mapM_, maximum, minimum, notElem, null, or, product, replicate, reverse, scanl, scanl1, scanr, scanr1, sequence, sequence_, span, splitAt, sum, tail, take, takeWhile, unzip, unzip3, zip, zip3, zipWith, zipWith3)
 import qualified Prelude
 import Control.Monad.ST (runST)
-import Data.Kind (Region, Type)
 import Hazy (primArrayIndex, primArrayNew, primArrayRead, primArrayWrite, primSTBind, primSTPure, primUnsafeCoerce)
 
 -- A vector is an array of the runtime's: its places one after another, so
@@ -218,8 +217,6 @@ data Vector a = Vector !Int !(Array a)
 -- is being filled in.
 data Array a
 
--- The region of what is being filled in is its first parameter.
-type Places :: Region -> Type -> Type
 data Places s a
 
 instance Functor Vector where

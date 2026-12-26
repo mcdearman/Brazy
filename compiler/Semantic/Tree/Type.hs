@@ -126,8 +126,6 @@ data Type position stage scope
       {startPosition :: !position}
   | Multiplicity
       {startPosition :: !position}
-  | Region
-      {startPosition :: !position}
   | Representation
       {startPosition :: !position}
   deriving (Show, Eq)
@@ -216,7 +214,6 @@ instance Shift.Functor (Type stage position) where
     Universe {startPosition, unsupported} -> Universe {startPosition, unsupported}
     Levity {startPosition} -> Levity {startPosition}
     Multiplicity {startPosition} -> Multiplicity {startPosition}
-    Region {startPosition} -> Region {startPosition}
     Representation {startPosition} -> Representation {startPosition}
 
 instance FreeTypeVariables (Type position) where
@@ -259,7 +256,6 @@ instance FreeTypeVariables (Type position) where
     Universe {} -> []
     Levity {} -> []
     Multiplicity {} -> []
-    Region {} -> []
     Representation {} -> []
     Represented {representation} -> freeTypeVariables target representation
 
@@ -371,6 +367,5 @@ anonymize = \case
   Universe {unsupported} -> Universe {startPosition = (), unsupported}
   Levity {} -> Levity {startPosition = ()}
   Multiplicity {} -> Multiplicity {startPosition = ()}
-  Region {} -> Region {startPosition = ()}
   Representation {} -> Representation {startPosition = ()}
   Represented {representation} -> Represented {startPosition = (), representation = anonymize representation}

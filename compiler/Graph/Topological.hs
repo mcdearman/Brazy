@@ -29,6 +29,7 @@ import Control.Monad.ST (RealWorld, ST, stToIO)
 import Data.Bifunctor (Bifunctor (..))
 import Data.Bitraversable (Bitraversable (..))
 import Data.Functor.Compose (Compose (..))
+import Data.Functor.Const (Const (..))
 import Data.Functor.Identity (Identity (..))
 import Data.Functor2 (Functor2 (..), fmap2)
 import Data.NaturalTransformation (NaturalTransformation (..))
@@ -153,15 +154,7 @@ newtype Collecting f w = Collecting (forall s. STRef s [w] -> f (Formula f s))
 -- to be looked at after every cell that matters is.
 loebCollecting :: (Traversable2 f) => Collecting f w -> (f Identity, [w])
 loebCollecting (Collecting spreadsheet) =
-  loebCollectingWith (Unshared <$> newSTRef ()) (CollectingWith (const spreadsheet))
-
--- |
--- What cells share before they are worked out where they share nothing. It
--- is of the region of the cells, as what they share is: in Hazy a region is
--- of a kind of its own, @Region@, and a parameter that nothing in a type
--- holds would be taken to be of kind @Type@, so it holds a place of the
--- region, that holds nothing.
-newtype Unshared s = Unshared (STRef s ())
+  loebCollectingWith (pure (Const ())) (CollectingWith (const spreadsheet))
 
 newtype CollectingWith state f w = CollectingWith (forall s. state s -> STRef s [w] -> f (Formula f s))
 

@@ -296,7 +296,6 @@ abort position = \case
       Universe -> pure $ Semantic.Universe {startPosition = (), unsupported = Refl}
       Levity -> pure $ Semantic.Levity {startPosition = ()}
       Multiplicity -> pure $ Semantic.Multiplicity {startPosition = ()}
-      Region -> pure $ Semantic.Region {startPosition = ()}
       Representation -> pure $ Semantic.Representation {startPosition = ()}
       where
         go = fabricateUnder category names indexes placed

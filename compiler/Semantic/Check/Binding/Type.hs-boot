@@ -3,10 +3,9 @@
 module Semantic.Check.Binding.Type where
 
 import Data.Kind (Type)
-import Data.Kind.Region (Region)
 import Semantic.Scope (Environment)
 
 type role TypeBinding nominal nominal
 
-type TypeBinding :: Region -> Environment -> Type
+type TypeBinding :: Type -> Environment -> Type
 data TypeBinding s scope

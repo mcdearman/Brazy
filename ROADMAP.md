@@ -3275,49 +3275,44 @@ is one that nothing else holds. Reuse wants the second.
           reference to a place, and the places themselves, which were
           blocks of the heap.
 
-  - [x] A7. Regions have a kind of their own, `Region` (Dec 26, recheck).
-        A region was of kind `Type`, as the state of `ST` is in GHC, so
-        `ST (Int \/ Bool) ()` and `ST Int ()` were accepted. Now `Region`
-        is a kind, beside `Levity` and `Multiplicity` (Core's `Region`,
-        `Data.Kind.Region`, exported by `Data.Kind` and
-        `Control.Monad.ST.Region`). `\/`, `/\` and `<+>` are of kind
-        `Region -> Region -> Region`, `Not` of `Region -> Region`,
-        `Nowhere`, `Everywhere` and `RealWorld` of `Region`; `ST` is of
-        `Region -> Type -> Type`, `Pointer` of `Region -> Type -> Type`, and
-        the ST arrow `a -[s]> b` takes a region in its middle. `runST`'s
-        action is checked for any region of kind `Region`. Region variables
-        are still worked out with no kind written: a variable's kind is
-        found from where it is used, as for any type variable, and the
-        unknowns that Boolean unification makes are of the kind of the one
-        they stand for. Tests: run test `region-kind` (a kind signature
-        with `Region`, a variable written `(s :: Region)`, regions worked
-        out in an ST arrow and with no signature), and
-        `test/bad/check/RegionKindST.hs`, `RegionKindOperator.hs`,
-        `RegionKindValue.hs` (`Maybe Nowhere`), `RegionKindArrow.hs`.
+  - [x] A7. Regions stay of kind `Type` (Dec 26, recheck). A kind of its
+        own, `Region`, was built and then taken out again, so `ST Int ()`
+        and `ST (Int \/ Bool) ()` are still accepted.
 
-        What it costs, and the choices:
-        - A type of the program's own whose parameter is a region only
-          where nothing it holds says so, as `data STRef s a` with no
-          constructors or `newtype Arena r = Arena Int`, needs a kind
-          signature, `type STRef :: Region -> Type -> Type`: a parameter
-          that nothing constrains is taken to be of kind `Type`, as the
-          report has it, and Hazy has no kind polymorphism to leave it
-          open. The runtime's `STRef`, `Places` (and base's) and `Arena`
-          have one now. GHC programs never need it, so a program that GHC
-          compiles too has to put the region in a field instead, or take
-          the kind's name from a module that both have: Hazy's own source
-          does that for its few kind signatures that name a region
-          (`Data.Kind.Region`, which `base` has and which is `Type` in the
-          `workers` library that only GHC builds), and `Graph.Topological`
-          gives `loebCollectingWith` a state of the region,
-          `Unshared s`, where it gave `Const ()`, whose parameter is of
-          kind `Type`.
-        - The name `Region`, as the README and the errors already speak of
-          regions. Turned down: `Lifetime` (Aith's word, but a region here
-          is a set of places, which `\/` and `Not` make sense of, not a
-          span of time).
-        - A kind error says `couldn't match Region with Type`, through the
-          unifier's usual error, as for the other kinds.
+        Why: GHC gives the `s` of `ST s` kind `Type`, so code written for
+        GHC with standalone kind signatures says `s :: Type`. Hazy's own
+        source does: `type Logical :: Kind.Type -> Environment ->
+        Kind.Type` holds an `STRef s`, and with a `Region` kind the CI
+        check `tools/upstream.sh`, which compiles Hazy's compiler from its
+        own unchanged source, failed with "couldn't match `Region` with
+        `Type`" at `compiler/Semantic/Check/Binding/Local.hs`. A `Region`
+        kind also refused a type whose region parameter nothing it holds
+        says, as `data STRef s a` with no constructors, unless it had a
+        kind signature naming `Region`, which GHC programs never write.
+        Brazy's rule is that its experiments do not change what Haskell
+        programs mean, so a program that GHC takes keeps compiling.
+
+        What it costs: `ST Int a`, or an action whose region is an
+        operator applied to types that are not regions, is accepted. Such
+        an action can never be run by `runST`, which quantifies over its
+        region, nor by `region` or `arena`, whose inner region is fresh,
+        so nothing unsound comes of it: it is a type that no program can
+        use, as `Maybe Maybe` would be if kinds were not checked.
+
+        Alternatives considered:
+        - A kind `Region`, beside `Levity` and `Multiplicity`, with the
+          operators, `Nowhere`, `Everywhere` and `RealWorld` of it and `ST`
+          and `Pointer` of `Region -> Type -> Type` (the one built, PR 174).
+          Turned down for the reasons above.
+        - A `Region` kind only under a pragma. Impossible: `ST`'s kind is
+          one thing shared by every module, those with the pragma and
+          those without, so a module that writes `s :: Type` and one that
+          writes `s :: Region` could not pass the same `STRef` between
+          them.
+        - `Region` as a sub-kind of `Type`, so that `s :: Type` is still
+          accepted. Then `Int` is of kind `Type` and `ST Int` is legal
+          again, which was all that the kind refused, so there is no gain
+          for the cost of sub-kinding in the unifier.
 
   Not done: arrays in a region; and regions for values other than places,
   such as the constructors an action builds, which would need the code
