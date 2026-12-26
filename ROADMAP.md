@@ -1716,6 +1716,17 @@ one core at work) `hazy-internal` took it 600 seconds and `base` 490, for
       itself, takes 79 seconds for `hazy-internal` and 56 for `base` there,
       and `Hazy.Helper` alone is 54 of them
 
+- [x] Give a block back in fewer steps. `hazy_open` gives up a reference to a
+      block whose contents were read out, whatever the block is, and was put
+      in place 45,000 times in `hazy-internal`: a third of what clang worked
+      on. Nearly everywhere the code had just seen that the reference was the
+      only one, and what the block is and how big was known when it was
+      written. There it is now put on its list of free blocks at once
+      (`hazy_push`), a constructor with no fields is left alone, and the
+      long way is a function that is called. clang takes about 15% less for
+      the packages, and programs do less: five of them run 4 to 13% fewer
+      instructions. The two changes above leave that number as it was
+
 What the threads do not share is the compiler's own work, about 11 seconds a
 package. Half of that is writing the LLVM, and doing that in the threads too
 took three seconds off on four processors. It is not done. Checking is lazy,

@@ -301,6 +301,7 @@ generate' shape target defined shared start = do
           (Seen linkage (comment name))
           (symbol name <> fromString ".code")
           Nothing
+          0
           []
           object
         -- A package cannot tell who calls the second entry.
@@ -317,6 +318,7 @@ generate' shape target defined shared start = do
                 Unseen
                 (symbol name <> fromString ".whole")
                 Nothing
+                0
                 []
                 object {parameters = wholeParameters, body = wholeBody, method = Apply, whole = Nothing}
             pure $
@@ -356,6 +358,7 @@ generate' shape target defined shared start = do
                   (Seen linkage (comment name))
                   (symbol name <> fromString ".lent")
                   Nothing
+                  0
                   lent
                   object
               pure ()
@@ -881,14 +884,17 @@ fewerOf state pointer = do
 
 -- |
 -- Give up a reference to a block whose contents have been read out and are
--- now owned, given where it is and what was read. When others still refer
--- to the block, what was read is shared here, without the runtime going
--- through the block again. That is a fifth more code, so it is only done
--- where the runtime's helpers are put in place too.
-opened :: State s -> Builder -> Builder -> [Builder] -> ST s Builder
-opened state value pointer fields
+-- now owned, given where it is, how many words it has and what was read.
+-- When others still refer to the block, what was read is shared here,
+-- without the runtime going through the block again. That is a fifth more
+-- code, so it is only done where the runtime's helpers are put in place too.
+opened :: State s -> Builder -> Builder -> Int -> [Builder] -> ST s Builder
+opened state value pointer size fields
   | not (counted value) = pure mempty
-  | not (inlined (target state)) || not (any counted fields) = pure (open value)
+  -- A constructor with no fields: there is one of each, which is not
+  -- counted, and which lies where nothing can be written.
+  | size == fieldsAt = pure mempty
+  | not (inlined (target state)) = pure (open value)
   | otherwise = do
       header <- local state
       held <- local state
@@ -904,7 +910,7 @@ opened state value pointer fields
             line [only, fromString " = icmp eq i64 ", held, fromString ", 1"],
             line [fromString "br i1 ", only, fromString ", label %", alone, fromString ", label %", shared],
             alone <> fromString ":\n",
-            open value,
+            emptied state value pointer size,
             line [fromString "br label %", joined],
             shared <> fromString ":\n",
             foldMap share fields,
@@ -912,6 +918,17 @@ opened state value pointer fields
             line [fromString "br label %", joined],
             joined <> fromString ":\n"
           ]
+
+-- |
+-- Give back a block that nothing else refers to and whose contents have been
+-- read out, given where it is and how many words it has. What it is and how
+-- big was known when this was written, so nothing of it is looked at.
+emptied :: State s -> Builder -> Builder -> Int -> Builder
+emptied state value pointer size
+  | not (inlined (target state)) = open value
+  | size <= smallBlock =
+      line [fromString "call void @hazy_push(ptr ", pointer, fromString ", i64 ", fromString (show size), fromString ")"]
+  | otherwise = line [fromString "call void @hazy_give(i64 ", value, fromString ")"]
 
 -- |
 -- A word as an address.
@@ -1091,7 +1108,8 @@ safepoint state roots
 --
 -- An object may also have been given the block of a value that was taken
 -- apart, to build a value of as many fields in: see 'Token'. It is held
--- after what the object captured.
+-- after what the object captured. It is given how many words the object
+-- holds, which says how big it is when it is given back.
 --
 -- Some of the parameters may be lent and not owned, which is said for each
 -- in turn. What keeps those alive is the consumer of the function's result,
@@ -1099,8 +1117,8 @@ safepoint state roots
 --
 -- It gives back what the function is called, which is another function's
 -- name if that one does the same: see 'once'.
-function :: State s -> Sight -> Builder -> Maybe Int -> [Bool] -> Object -> ST s Builder
-function outer@State {target = Target {registers}} sight name husk lent object = do
+function :: State s -> Sight -> Builder -> Maybe Int -> Int -> [Bool] -> Object -> ST s Builder
+function outer@State {target = Target {registers}} sight name husk holds lent object = do
   let Object {kind, captured, parameters, body} = object
   state <- afresh outer
   self <- local state
@@ -1122,7 +1140,7 @@ function outer@State {target = Target {registers}} sight name husk lent object =
       (code, block) <- unpacked state held
       pure (loading, [(held, code)], Just (block, size))
   taken <- case kind of
-    Closure -> opened state self pointer (map snd captures ++ map fst carried)
+    Closure -> opened state self pointer (capturesAt + holds) (map snd captures ++ map fst carried)
     -- A thunk that is forced and kept is given back by what keeps its
     -- value; one that nothing else refers to is given back here.
     Thunk -> pure $ line [fromString "call void @hazy_thunk_taken(i64 ", self, fromString ")"]
@@ -1134,7 +1152,7 @@ function outer@State {target = Target {registers}} sight name husk lent object =
   once state sight name (self : passed) $
     mconcat
       [ unspill,
-        if null captured && null carried then mempty else code <> foldMap fst captures <> carrying,
+        code <> foldMap fst captures <> carrying,
         taken,
         check,
         foldMap snd carried,
@@ -1253,7 +1271,7 @@ constant State {extra, written, unique} kind value = do
 anonymous :: State s -> Text -> Maybe Int -> Object -> ST s Builder
 anonymous state hint husk object = do
   (name, scope) <- named state hint
-  function state {scope} Unseen name husk [] object
+  function state {scope} Unseen name husk (snd (shapeOf husk object)) [] object
 
 -- |
 -- Make an object, apart from what it captures.
@@ -1272,6 +1290,7 @@ object' state hint husk object@Object {kind, captured} = do
           Unseen
           wholeHint
           Nothing
+          held
           []
           object {parameters = wholeParameters, body = wholeBody, method = Apply, whole = Nothing}
       (code'', place') <- slot state block (capturesAt + length captured)
@@ -1521,13 +1540,12 @@ continuation outer@State {target = Target {registers}} hint husk forced outside 
     (unpacking, block) <- unpacked state held
     pure (loading, unpacking, (held, block))
   giving <-
-    if null captured && null carried
-      then pure (open self)
-      else opened state self pointer (map snd captures ++ [held | (_, _, (held, _)) <- carried])
+    opened state self pointer (capturesAt + snd (shapeOf husk object)) $
+      map snd captures ++ [held | (_, _, (held, _)) <- carried]
   entry <-
     once state Unseen entry (self : given) $
       mconcat
-        [ if null captured && null carried then mempty else code <> foldMap fst captures,
+        [ code <> foldMap fst captures,
           mconcat [loading | (loading, _, _) <- carried],
           giving,
           mconcat [unpacking | (_, unpacking, _) <- carried],
@@ -1766,7 +1784,7 @@ wanted state token environment = \case
         _ -> pure (mempty, token)
       (given, token) <- case incoming of
         Just _ -> do
-          giving <- opened state scrutinee pointer (map snd fields)
+          giving <- opened state scrutinee pointer (fieldsAt + size) (map snd fields)
           pure (giving, incoming)
         Nothing -> if reusing && size > 0 && counted scrutinee && wants size body
           then do
@@ -1806,7 +1824,7 @@ wanted state token environment = \case
                 Just (token, size)
               )
           else do
-            giving <- opened state scrutinee pointer (map snd fields)
+            giving <- opened state scrutinee pointer (fieldsAt + size) (map snd fields)
             pure (giving, Nothing)
       -- A clause that gives up some of the fields at once, as one that only
       -- reads a size does, does not count them when the value is shared:
@@ -1845,7 +1863,7 @@ wanted state token environment = \case
                     line [only, fromString " = icmp eq i64 ", held, fromString ", 1"],
                     line [fromString "br i1 ", only, fromString ", label %", alone, fromString ", label %", shared],
                     alone <> fromString ":\n",
-                    open scrutinee,
+                    emptied state scrutinee pointer (fieldsAt + size),
                     foldMap erase unwanted,
                     line [fromString "br label %", joined],
                     shared <> fromString ":\n",
@@ -3325,6 +3343,21 @@ helpers =
     ret ptr %made
   }
 
+  ; A block goes back on the list of free blocks of its size, which is one of
+  ; the small ones.
+  define linkonce_odr void @hazy_push(ptr %pointer, i64 %words) alwaysinline {
+    %slot = getelementptr [33 x ptr], ptr @hazy_free_lists, i64 0, i64 %words
+    %first = load ptr, ptr %slot
+    store i64 15, ptr %pointer
+    %link = getelementptr i64, ptr %pointer, i64 1
+    store ptr %first, ptr %link
+    store ptr %pointer, ptr %slot
+    %given = load i64, ptr @hazy_freed
+    %more = add i64 %given, 1
+    store i64 %more, ptr @hazy_freed
+    ret void
+  }
+
   ; A thunk's body has taken what the thunk captured. If the thunk is still
   ; one that has not been forced, nothing else refers to it, and it was
   ; forced without anything to keep its value: it is given back, to the
@@ -3343,15 +3376,7 @@ helpers =
     %small = icmp ule i64 %words, 32
     br i1 %small, label %push, label %runtime
   push:
-    %slot = getelementptr [33 x ptr], ptr @hazy_free_lists, i64 0, i64 %words
-    %first = load ptr, ptr %slot
-    store i64 15, ptr %pointer
-    %link = getelementptr i64, ptr %pointer, i64 1
-    store ptr %first, ptr %link
-    store ptr %pointer, ptr %slot
-    %given = load i64, ptr @hazy_freed
-    %more = add i64 %given, 1
-    store i64 %more, ptr @hazy_freed
+    call void @hazy_push(ptr %pointer, i64 %words)
     br label %out
   runtime:
     call void @hazy_give(i64 %value)
@@ -3406,7 +3431,12 @@ helpers =
   ; A reference to a block is given up by someone who has read what the
   ; block holds and now owns that. If it was the last reference only the
   ; block's words are freed. Otherwise what it holds is shared.
-  define linkonce_odr void @hazy_open(i64 %value) alwaysinline {
+  ;
+  ; This is for a block that nothing is known of when the code is written,
+  ; such as a thunk that was forced. It is too long to be put in place: it
+  ; was a third of what clang was given to work on. Where the block is known,
+  ; hazy_push does what is needed.
+  define linkonce_odr void @hazy_open(i64 %value) noinline {
     %odd = and i64 %value, 1
     %word = icmp ne i64 %odd, 0
     br i1 %word, label %out, label %block
@@ -3439,15 +3469,7 @@ helpers =
     %small = icmp ule i64 %words, 32
     br i1 %small, label %push, label %runtime
   push:
-    %slot = getelementptr [33 x ptr], ptr @hazy_free_lists, i64 0, i64 %words
-    %first = load ptr, ptr %slot
-    store i64 15, ptr %pointer
-    %link = getelementptr i64, ptr %pointer, i64 1
-    store ptr %first, ptr %link
-    store ptr %pointer, ptr %slot
-    %given = load i64, ptr @hazy_freed
-    %more = add i64 %given, 1
-    store i64 %more, ptr @hazy_freed
+    call void @hazy_push(ptr %pointer, i64 %words)
     br label %out
   runtime:
     call void @hazy_give(i64 %value)

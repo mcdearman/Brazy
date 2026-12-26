@@ -62,8 +62,15 @@ done
 # Pack base: its source, and what says which modules it has
 $DIST/bin/hazy --pack --bare-runtime library/base/source -o $PACKAGE/base $(cat library/base/flags)
 
-# Compile both packages to native objects, one for each module, for programs to link against
+# Compile both packages to native objects, one for each module, for programs to
+# link against. The two are compiled at once: each has a module that takes far
+# longer than the rest, and what is left of one fills the time of the other's.
 $DIST/bin/hazy --bare -I runtime/header runtime/source\
- -O2 --native-object $PACKAGE/hazy-internal/native $(cat runtime/flags)
+ -O2 --native-object $PACKAGE/hazy-internal/native $(cat runtime/flags) &
+INTERNAL=$!
 $DIST/bin/hazy --bare-runtime library/base/source\
- -O2 --native-object $PACKAGE/base/native $(cat library/base/flags)
+ -O2 --native-object $PACKAGE/base/native $(cat library/base/flags) &
+BASE=$!
+wait $INTERNAL || FAILED=1
+wait $BASE || FAILED=1
+[ -z "${FAILED-}" ]
