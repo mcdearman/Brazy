@@ -71,6 +71,8 @@ INTERNAL=$!
 $DIST/bin/hazy --bare-runtime library/base/source\
  -O2 --native-object $PACKAGE/base/native $(cat library/base/flags) &
 BASE=$!
+trap 'kill $INTERNAL $BASE 2> /dev/null; exit 130' INT TERM
+FAILED=
 wait $INTERNAL || FAILED=1
 wait $BASE || FAILED=1
-[ -z "${FAILED-}" ]
+[ -z "$FAILED" ]

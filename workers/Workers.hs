@@ -8,8 +8,8 @@
 -- the module of this name in @base@, which does the pieces in turn.
 module Workers (sideBySide) where
 
-import Control.Concurrent (MVar, forkIOWithUnmask, killThread, modifyMVar_, newEmptyMVar, newMVar, putMVar, readMVar, takeMVar)
-import Control.Exception (SomeException, bracket_, mask, onException, throwIO, try)
+import Control.Concurrent (MVar, forkIOWithUnmask, killThread, modifyMVar_, myThreadId, newEmptyMVar, newMVar, putMVar, readMVar, takeMVar, throwTo)
+import Control.Exception (AsyncException (UserInterrupt), SomeException, bracket_, fromException, mask, onException, throwIO, try, uninterruptibleMask_)
 import Control.Monad (unless)
 import Data.Foldable (for_, traverse_)
 import Data.IORef (atomicModifyIORef', modifyIORef', newIORef, readIORef)
@@ -29,12 +29,17 @@ import GHC.Conc (getNumProcessors)
 -- it is, and of those that wait the biggest goes first, so that it is not
 -- what everything waits for in the end.
 --
--- What goes wrong is the same as if the pieces were done in turn. If one
--- fails, the pieces handed out after it are not begun, the ones before it
--- are, and the first that failed is what is thrown. If handing out the work
--- fails, what was begun is stopped.
+-- If a piece fails, the pieces handed out after it are not begun, the ones
+-- before it are, and what is thrown is the failure of the first that failed,
+-- as if they had been done in turn. If handing out the work fails, that is
+-- thrown, and what was begun is stopped.
+--
+-- While a program is run it is the program that is interrupted from the
+-- keyboard, and whoever waits for it is told. Here that is the thread of a
+-- piece, so it passes it on, and everything stops.
 sideBySide :: ((Integer -> IO () -> IO ()) -> IO a) -> IO a
 sideBySide hand = mask $ \restore -> do
+  owner <- myThreadId
   room <- newMVar . Room Map.empty =<< getNumProcessors
   -- The first piece that failed, by its place, and what was handed out,
   -- the last first.
@@ -51,8 +56,11 @@ sideBySide hand = mask $ \restore -> do
             Left (_ :: SomeException) -> atomicModifyIORef' failed $ \first -> (min first place, ())
             Right () -> pure ()
           putMVar done result
+          case result of
+            Left failure | Just UserInterrupt <- fromException failure -> throwTo owner UserInterrupt
+            _ -> pure ()
         modifyIORef' handed ((thread, done) :)
-      stop = do
+      stop = uninterruptibleMask_ $ do
         started <- readIORef handed
         for_ started $ \(thread, _) -> killThread thread
         for_ started $ \(_, done) -> readMVar done
