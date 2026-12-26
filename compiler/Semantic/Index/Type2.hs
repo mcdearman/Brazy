@@ -21,6 +21,10 @@ data Index scope
   | Arrow
   | -- | The type of a function given its argument evaluated, @!a -> b@.
     StrictArrow
+  | -- | The type of an ST arrow, @a -[s]> b@: a function whose result is an
+    -- action in the region @s@, which the checker takes to be the same as
+    -- @a -> ST s b@. It is kept as it was written, so that it is shown so.
+    STArrow
   | List
   | NonEmpty
   | Tuple !Int
@@ -45,6 +49,8 @@ data Index scope
   | Word64
   | Ptr
   | FunPtr
+  | -- | @Pointer r a@: a place in the region @r@ that holds an @a@.
+    Pointer
   | Num
   | Enum
   | Bounded
@@ -78,13 +84,15 @@ data Index scope
     RegionJoin
   | -- | @r /\\ s@: what @r@ and @s@ have in common.
     RegionMeet
-  | -- | What one of two regions has and the other does not. The unifier
-    -- writes regions it works out with this, 'RegionMeet' and the two
-    -- regions below, as a sum of products.
+  | -- | @r <+> s@: what one of two regions has and the other does not.
     RegionXor
-  | -- | The region with nothing in it, of an action that touches no state.
+  | -- | @Not r@: everything that is not in @r@.
+    RegionNot
+  | -- | @Nowhere@: the region with nothing in it, of an action that touches
+    -- no state. It is false, as a Boolean expression.
     RegionNone
-  | -- | The region with everything in it.
+  | -- | @Everywhere@: the region with everything in it. It is true, as a
+    -- Boolean expression.
     RegionAll
   deriving (Show, Eq, Ord)
 
@@ -104,6 +112,7 @@ split = \case
   RealWorld -> Builtin RealWorld
   Arrow -> Builtin Arrow
   StrictArrow -> Builtin StrictArrow
+  STArrow -> Builtin STArrow
   List -> Builtin List
   NonEmpty -> Builtin NonEmpty
   Tuple count -> Builtin (Tuple count)
@@ -126,6 +135,7 @@ split = \case
   Word64 -> Builtin Word64
   Ptr -> Builtin Ptr
   FunPtr -> Builtin FunPtr
+  Pointer -> Builtin Pointer
   Num -> Builtin Num
   Enum -> Builtin Enum
   Bounded -> Builtin Bounded
@@ -154,6 +164,7 @@ split = \case
   RegionJoin -> Builtin RegionJoin
   RegionMeet -> Builtin RegionMeet
   RegionXor -> Builtin RegionXor
+  RegionNot -> Builtin RegionNot
   RegionNone -> Builtin RegionNone
   RegionAll -> Builtin RegionAll
 

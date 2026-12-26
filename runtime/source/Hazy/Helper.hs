@@ -1226,6 +1226,12 @@ instance Show (HelperPtr a) where
         | otherwise = hexadecimal (n `quot` 16) ++ [digit (n `rem` 16)]
       digit n = "0123456789abcdef" !! n
 
+-- Two pointers are equal if they are the one place.
+newtype HelperPointer r a = Pointerx (Pointer r a)
+
+instance Eq (HelperPointer r a) where
+  Pointerx a == Pointerx b = primPointerSame a b
+
 newtype HelperFunPtr a = FunPtrx (FunPtr a)
 
 instance Eq (HelperFunPtr a) where

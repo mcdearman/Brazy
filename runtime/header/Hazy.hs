@@ -64,6 +64,23 @@ primReadRef :: r -> ST s a
 primWriteRef :: r -> a -> ST s ()
 primSameRef :: r -> r -> Bool
 
+-- A place in a region, which holds a value. Unlike a reference above, a
+-- pointer is the compiler's own type, and these have the types that are
+-- safe: an action that touches a place is an action of its region, and
+-- whatever else.
+primPointerNew :: a -> ST (r \/ s) (Pointer r a)
+primPointerRead :: Pointer r a -> ST (r \/ s) a
+primPointerWrite :: Pointer r a -> a -> ST (r \/ s) ()
+primPointerSame :: Pointer r a -> Pointer r a -> Bool
+
+-- A region with memory of its own, known by a number: it begins, places are
+-- made in it, and it ends, which gives all of its places back together.
+-- Its places are read and written as pointers are. The number says nothing
+-- of the region's type: the library ties the two together.
+primRegionBegin :: ST s Int
+primRegionPlace :: Int -> a -> ST (r \/ s) (Pointer r a)
+primRegionEnd :: Int -> ST s ()
+
 -- Places one after another, each holding a value, evaluated or not: so many
 -- of them, each holding one value to begin with. One that is no longer
 -- changed is read without an action. The types are whatever their user

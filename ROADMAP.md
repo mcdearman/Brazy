@@ -2504,10 +2504,156 @@ is one that nothing else holds. Reuse wants the second.
   state of `ST` is a region, `r \/ s` and `r /\ s` are builtin, and
   `Control.Monad.ST.Region` has `region`, `Pointer` and `new`, `read`,
   `write` and `modify`; `a -[s]> b` is `a -> ST s b` under the `Regions`
-  pragma. Not done: a region is not yet memory of its own that is given
-  back whole where `region` ends, so a pointer is reference counted as an
-  `STRef` is; arrays in a region; and Aith's direct ST arrows, which run
-  their effects when applied rather than giving an action.
+  pragma.
+
+  - [x] A4. All of a region can be written (Dec 26, Freddy asked "Is there
+        syntax for false, true and ! (not) for lifetimes?"). The checker
+        already worked regions out with false, true and exclusive or, and
+        could show them, but a program could not write them. Now
+        `Control.Monad.ST.Region` exports, besides `\/` and `/\`:
+        `Nowhere`, the empty region (false); `Everywhere`, the whole one
+        (true); `Not r`, everything not in `r`; and `r <+> s`, exclusive or,
+        `infixr 2` as `\/` is. Errors show types as a program writes them:
+        builtins unqualified (`ST`, not `Hazy.ST`), the operators of regions
+        between what they are given, bracketed where they must be or where
+        or and exclusive or are mixed, and a worked out region with `Not`
+        where it reads better than exclusive or (`Semantic.Unify.Boolean.shape`
+        now tries an atom's negation too). The test suite checks that a type
+        an error shows can be written back as a signature and is then shown
+        the same (`test/roundtrip`, "Round Trip" in `tools/test.sh`); tests
+        `region-syntax`, `test/good/RegionLaws.hs` (contradiction, excluded
+        middle, double negation, De Morgan, units, exclusive or), and
+        `test/bad/check/RegionNot.hs`, `RegionNowhere.hs`, `RegionXor.hs`.
+
+        The spelling, and what was turned down:
+        - Names that read as places, `Nowhere` and `Everywhere`, since a
+          region is a set of places and `ST Nowhere a` reads as an action
+          that touches nothing. Turned down: `True` and `False` (types of
+          those names would be confused with the constructors, lifted or
+          not, and GHC's DataKinds reads an unticked `True` in a type as the
+          lifted one); `None` and `All` (`All` is `Data.Monoid.All`, so a
+          module importing both could not write it unqualified); Aith's
+          `true` and `false` (a type is not lower case in Haskell).
+        - `Not r`, a type constructor, since Haskell has no prefix operators
+          in types. Turned down: Aith's `!r` (a `!` is strictness where a
+          type starts, so `ST (!r) a` already means something else to the
+          parser, and `f :: !r` would be ambiguous); `~r` (laziness, as in
+          `~!s`); `¬r` (not ASCII, and needs a lexeme of its own).
+        - `<+>` for exclusive or, the sum of the Boolean ring as `+` is in
+          `Semantic.Unify.Boolean`, and as Aith wrote it `(+)`. Turned down:
+          `+` (GHC uses it for numbers in types, and it reads as union);
+          a prefix `Xor r s` (it is shown often, as a sum of products, and
+          reads better between its two); Aith's `&` and `|` for and and or
+          (`|` is reserved in Haskell, and `\/` and `/\` were already
+          there). It is at the precedence of `\/`, as Haskell has no level
+          between 2 and 3, so `r <+> s \/ t` is `r <+> (s \/ t)`; that is
+          why errors bracket the two when they are mixed.
+
+  - [x] A5. Pointers and ST arrows are the compiler's own (Dec 26, Freddy:
+        "I want to make ST arrows and region type checked pointers builtins
+        like in Aith"). `Pointer r a` is a builtin type
+        (`Type2.Pointer`, `Builtin.Pointer`), with no constructors, made
+        and used by primitives of `Hazy` that have its safe types:
+        `primPointerNew :: a -> ST (r \/ s) (Pointer r a)`,
+        `primPointerRead`, `primPointerWrite` and `primPointerSame`, which
+        `Control.Monad.ST.Region` gives out as `new`, `read` and `write`.
+        Before, it was a type of the library over the untyped references
+        of `Hazy`, which say nothing of regions. Its `Eq` is a builtin
+        instance (`Hazy.Helper`'s `HelperPointer`), so pointers of two
+        regions are never compared. The ST arrow `a -[s]> b` is the
+        builtin type `Type2.STArrow` given its parameter, region and
+        result, no longer resolved to `a -> ST s b`: the unifier takes the
+        two to be the same (`Semantic.Unify.Type.stArrow`), and so does
+        `function`, which applications ask, so an ST arrow is given where a
+        function whose result is an action is wanted and the other way
+        round. A type is kept as it was written, so an error shows
+        `(a -[s]> ()) -> a -[s]> ()` as it was written (round trip test
+        `STArrow`). Core keeps it too, and after checking only a foreign
+        import's type is looked into, which refuses an ST arrow as it
+        refuses any `ST` type. Tests `region-builtins`, `test/bad/check/
+        STArrowResult.hs` and `PointerEqual.hs`.
+
+        The syntax stays `a -[s]> b` behind the `Regions` pragma: `-[`,
+        `]` and `>` are tokens Haskell already has, the region sits where
+        Freddy's sketch put it, and nothing in Haskell 2010 is written so
+        (`x -[1] !! 0` is still an expression). Freddy's `Int* [s]` is
+        `Pointer s Int`, since a type is applied before what it is given
+        and `*` is a kind in GHC, and `*x` is `read x`, since `(*x)` is a
+        section.
+
+        Not taken: Aith's direct-style arrows, whose effects happen when
+        they are applied, with no action in between. In Haskell an `ST`
+        action is a value that `>>=` runs, and a lazy program decides when
+        an application is evaluated, not where it is written; effects on
+        application would need an effect on every expression and a strict
+        order of evaluation, which is Aith's world and not Haskell 2010's.
+        An ST arrow here is the function whose result is that action, as
+        Haskell's `ST` already has it, and the checker knows it as such.
+
+  - [x] A6. A region with memory of its own (Dec 26, Freddy: "The rest of
+        legacy Haskell can stay reference counted as more of these region
+        primitives get added"). `arena :: (forall r. Arena r -> ST (r \/ s)
+        a) -> ST s a` runs an action in a new region, as `region` does, and
+        gives it the region's memory; `allocate :: Arena r -> a -> ST (r \/
+        s) (Pointer r a)` makes a place there. The places are given back
+        together when the action is over, and are not reference counted:
+        the types say that nothing of `r` is part of what the action gives,
+        so nothing touches a place after that. Everything else, `new`'s
+        pointers too, is counted as before. In the Rust runtime
+        (`heap.rs`, "Regions"), a region is a number and a list of its
+        places; a place is a block of one field like a reference's, so
+        `read`, `write` and `==` are the same primitives, with a header
+        whose top bit says it is not counted, so the compiled code's
+        `hazy_share` and `hazy_erase` skip it. When the region ends, each
+        place gives up what it holds and is kept for later regions. Places
+        that refer to each other, which counting could never give back,
+        are given back too (test `region-memory`, `ring`). The checks of
+        `HAZY_CHECK` count what live places hold. The AxCut machine keeps
+        places as references, and marks those of a region that has ended,
+        so that a program that uses one is stopped (`test/region-ended`,
+        which only `unsafeInterleaveST` can write; "Checking that a place
+        of a region that has ended is not used" in `tools/test.sh`). Tests
+        `region-memory` (AxCut and native, checked) and
+        `test/bad/check/RegionArenaEscape.hs`.
+
+        Choices:
+        - The memory is given to the action, as an `Arena r`, rather than
+          being the innermost region's. Which region a place is in is the
+          checker's to say: `new` may make a place of any region that the
+          action may touch, an outer one too, which outlives the inner
+          region. Only the type says which, and types are gone when the
+          program runs, so the region has to be passed as a value. An
+          implicit one, a constraint `Allocates r` that `arena` gives its
+          action, would do the same with dictionaries; the explicit value
+          is the smaller change and says plainly where memory comes from.
+          `region` and `new` are kept as they were, counted.
+        - A thunk can outlive the scope that made it (the open question
+          below). Here that is harmless: a value that holds a place after
+          its region ended can never read it, as reading is an action of
+          the region, but giving the value up reads the place's header. So
+          the words of a place are never given back to the heap, which
+          could make a counted block of them, nor to the system: they are
+          kept, with their header saying they are not counted, for places
+          of regions that begin later. A program's memory for places is as
+          much as its regions ever held at once. Giving the words back to
+          the system would need to know that nothing refers to them, which
+          is what counting was for.
+        - A region whose action throws never ends: its places are kept, and
+          what they hold is never given up. `ST` has no way to catch, so
+          the program is over then unless it is inside `IO`'s `catch`.
+        - `unsafeInterleaveST` can put a read off until after the region
+          has ended. Natively that reads whatever the place holds then: a
+          constructor with no fields, or a value of a later region. That is
+          as unsafe as the function's name says.
+        - What is given back at the end costs one step for each place, to
+          give up what it holds; what is saved is the counting of every
+          reference to a place, and the places themselves, which were
+          blocks of the heap.
+
+  Not done: arrays in a region; and regions for values other than places,
+  such as the constructors an action builds, which would need the code
+  generator to allocate from a region's memory where the checker says a
+  value cannot leave it.
 - **First-class polymorphism** beyond polymorphic components.
 
 ## Open questions

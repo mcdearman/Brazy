@@ -103,30 +103,19 @@ resolve context = \case
         operatorPosition,
         result = resolve context result
       }
-  -- An ST arrow is a function whose result is an action in its region.
+  -- An ST arrow is kept as it is written, as the builtin type of ST arrows
+  -- given what it is made of: the checker takes it to be a function whose
+  -- result is an action in its region.
   Syntax.RegionFunction {startPosition, parameter, operatorPosition, region, result} ->
-    Function
-      { startPosition,
-        parameter = resolve context parameter,
-        operatorPosition,
-        result =
-          Call
+    let call function argument = Call {startPosition, function, argument}
+        arrow =
+          Constructor
             { startPosition = operatorPosition,
-              function =
-                Call
-                  { startPosition = operatorPosition,
-                    function =
-                      Constructor
-                        { startPosition = operatorPosition,
-                          constructorPosition = operatorPosition,
-                          constructor = Type2.ST,
-                          synonym = NoSynonym
-                        },
-                    argument = resolve context region
-                  },
-              argument = resolve context result
+              constructorPosition = operatorPosition,
+              constructor = Type2.STArrow,
+              synonym = NoSynonym
             }
-      }
+     in arrow `call` resolve context parameter `call` resolve context region `call` resolve context result
   Syntax.SchemeFunction {startPosition, parameterScheme, operatorPosition, result} ->
     SchemeFunction
       { startPosition,

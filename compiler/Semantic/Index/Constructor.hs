@@ -130,6 +130,7 @@ run normal All {bool, list, nonEmpty, tuplex, ordering, ratio, io, sized} Index 
     Type2.Ratio -> ratio (toEnum constructorIndex)
     Type2.IO -> io (toEnum constructorIndex)
     Type2.Ptr -> sized "Ptr"
+    Type2.Pointer -> sized "Pointer"
     Type2.FunPtr -> sized "FunPtr"
     Type2.Int8 -> sized "Int8"
     Type2.Int16 -> sized "Int16"

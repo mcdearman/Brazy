@@ -86,6 +86,7 @@ executable hazy
     Builtin.Ordering
     Builtin.IO
     Builtin.Ptr
+    Builtin.Pointer
     Builtin.FunPtr
     Builtin.Int8
     Builtin.Int16

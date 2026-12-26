@@ -1,11 +1,12 @@
 -- |
 -- Making regions the same, by Boolean unification. A region is a set of
 -- places that state is kept in: the @s@ of an @ST s a@ action is the region
--- it may touch. Regions are made of others with @\\/@ (union) and @/\\@
--- (intersection), so a region is a Boolean expression: its atoms are the
--- unknowns that the checker has not worked out yet, and the regions that
--- stand for themselves, such as a signature's type variables and
--- @RealWorld@. Two regions are the same if their exclusive or is the empty
+-- it may touch. Regions are made of others with @\\/@ (union), @/\\@
+-- (intersection), @<+>@ (exclusive or) and @Not@ (complement), from
+-- @Nowhere@ (the empty region) and @Everywhere@ (the whole one), so a region
+-- is a Boolean expression: its atoms are the unknowns that the checker has
+-- not worked out yet, and the regions that stand for themselves, such as a
+-- signature's type variables and @RealWorld@. Two regions are the same if their exclusive or is the empty
 -- region whatever the atoms that stand for themselves are, and the unknowns
 -- are worked out so that it is, by "Semantic.Unify.Boolean".
 --
@@ -57,8 +58,8 @@ import Syntax.Position (Position)
 
 -- |
 -- Whether a type, as far as it is worked out, is a region made with one of
--- the operators of regions, or is the empty region or the whole one. Two
--- such are made the same here and not as types are.
+-- the operators of regions or with @Not@, or is the empty region or the
+-- whole one. Two such are made the same here and not as types are.
 regional :: Type s scope -> ST s Bool
 regional = \case
   Logical logical ->
@@ -66,6 +67,7 @@ regional = \case
       Just typex -> regional typex
       Nothing -> pure False
   Call (Call (Constructor operator) _) _ -> pure (elem operator [Type2.RegionJoin, Type2.RegionMeet, Type2.RegionXor])
+  Call (Constructor Type2.RegionNot) _ -> pure True
   Constructor Type2.RegionNone -> pure True
   Constructor Type2.RegionAll -> pure True
   _ -> pure False
@@ -201,6 +203,7 @@ polynomial table = go
       Call (Call (Constructor Type2.RegionJoin) left) right -> Boolean.disjunction <$> go left <*> go right
       Call (Call (Constructor Type2.RegionMeet) left) right -> (*) <$> go left <*> go right
       Call (Call (Constructor Type2.RegionXor) left) right -> (+) <$> go left <*> go right
+      Call (Constructor Type2.RegionNot) inner -> (+ 1) <$> go inner
       Constructor Type2.RegionNone -> pure 0
       Constructor Type2.RegionAll -> pure 1
       _ -> Boolean.atom <$> index (Atom typex)
@@ -246,6 +249,7 @@ term table polynomial = do
         Boolean.Zero -> Constructor Type2.RegionNone
         Boolean.One -> Constructor Type2.RegionAll
         Boolean.Atom index -> atom index
+        Boolean.Not inner -> Constructor Type2.RegionNot `Call` written inner
         Boolean.Join left right -> operator Type2.RegionJoin (written left) (written right)
         Boolean.Meet left right -> operator Type2.RegionMeet (written left) (written right)
         Boolean.Xor left right -> operator Type2.RegionXor (written left) (written right)
