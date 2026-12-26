@@ -28,7 +28,9 @@ clauses ::
   ST s (Unify.Solve s (Solved.Definition Group Check scope))
 clauses context typex definition = do
   -- The clauses are branches, only one of which is taken.
-  checked <- Linear.branches context (Function.check context typex <$> functions definition)
+  let written = functions definition
+      finals = [index == length written | index <- [1 .. length written]]
+  checked <- Linear.branches context (zipWith (Function.check context typex) finals written)
   pure (rebuild checked)
   where
     functions = \case

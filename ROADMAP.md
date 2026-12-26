@@ -3295,6 +3295,38 @@ newtypes and even more with PTIAT".
         and `map pair [id, \x -> x]` work, and `strictF $ 3` works by
         subsumption.
 
+      - A definition may bind parameters past such a `forall` (Dec 26,
+        recheck): `g :: Int -> forall a. Show a => a -> String;
+        g n x = show n ++ show x`, as GHC allows. Where a clause, or a
+        lambda, still has parameters when the type it is checked against
+        is a `forall`, the rest of it is checked as an expression of that
+        type: the `forall`'s variables are rigid and its constraints given,
+        as for any expression at such a type (`Semantic.Check.Go.Function`,
+        `Semantic.Check.Go.Lambda`). For a lambda the rest is the lambda of
+        the parameters that are left; for a clause it is a `\case` of one
+        alternative for each parameter that is left, the last leading to
+        the clause's right-hand side, `where` and guards included. Several
+        foralls one after another work the same way. Tests: run test
+        `forall-right-arguments` (output the same as GHC 9.12.4's), and
+        `test/bad/check/ClausePastForall.hs`.
+
+        The choice, and what it costs: the clauses of a function are
+        matched one after another, and this way a clause's patterns past
+        the `forall` are matched after the clause was chosen by the ones
+        before it, so a pattern there that does not match, or a guard
+        that is false, would not lead to the next clause, as it does in
+        GHC. So only the last clause may have patterns past the `forall`
+        that can fail (a constructor's, even of a type of one constructor,
+        or a literal) or guards; another is refused with its own error,
+        `ClausePastForall`, which says to match with a `case` inside one
+        clause. GHC's way, matching every clause after all the arguments,
+        needs the evidence of the `forall` to be bound outside the
+        patterns that come before it, which in Core means moving a scope of
+        types out past scopes of patterns. Core's moves of scopes
+        (`Semantic.Shift.Category`) have no such move; adding one to every
+        kind of index was more than this item was worth, and nothing that
+        GHC accepts is given another meaning: it is accepted or refused.
+
       Choices made here. Brazy's unifier lets a type not worked out yet
       become a polymorphic one even outside Quick Look (it already let one
       become a function whose parameter has a scheme), so Quick Look here

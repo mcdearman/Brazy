@@ -16,6 +16,11 @@ import qualified Semantic.Tree.Lambda as Semantic
 import qualified Semantic.Tree.Lambda as Solved
 import qualified Semantic.Unify as Unify
 import qualified Core.Type.Substitute as Type.Substitute
+import Semantic.Scope (Environment ((:+)))
+import qualified Semantic.Scope as Scope
+import qualified Semantic.Tree.Expression as Tree (Expression (..))
+import Semantic.Tree.Pattern (Pattern)
+import Syntax.Position (Position)
 
 check ::
   Context s scope ->
@@ -28,7 +33,23 @@ check context typex = \case
     pure $ do
       plain <- plain
       pure Solved.Plain {plain}
-  Semantic.Bound {boundPosition, parameter, body} -> do
+  Semantic.Bound {boundPosition, parameter, body} ->
+    Unify.quantified typex >>= \case
+      -- What the lambda gives once it has the parameters before this one
+      -- has a forall of its own: the rest of it is a lambda of that type,
+      -- checked as any expression of such a type is.
+      Just _ ->
+        check context typex Semantic.Plain {plain = Tree.Lambda {startPosition = boundPosition, parameter, body}}
+      Nothing -> bound context typex boundPosition parameter body
+
+bound ::
+  Context s scope ->
+  Unify.Type s scope ->
+  Position ->
+  Pattern Position Resolve scope ->
+  Semantic.Lambda Group Resolve (Scope.Pattern ':+ scope) ->
+  ST s (Unify.Solve s (Solved.Lambda Group Check scope))
+bound context typex boundPosition parameter body = do
     -- What the function is to be is said before its parameter is looked
     -- at, as for the first parameter of a lambda.
     (parameter, resultType) <- Arrow.bound context boundPosition typex parameter
