@@ -6,9 +6,16 @@ name: Retry
 # (ci.yml) and in the Mac builds of releases (mac.yml), until a machine takes
 # them. It leaves alone a job that ran and failed, and one that was cancelled
 # for a newer push.
+#
+# GitHub may start what is timed late or not at all, in a fork above all. So
+# the end of a run that did not pass starts this as well, and it then waits
+# until about an hour has gone since the job was first asked for.
 on:
   schedule:
     - cron: "23 * * * *"
+  workflow_run:
+    workflows: [CI, Mac build]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -18,14 +25,19 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: retry
+  group: retry-${{ github.event_name }}
 
 jobs:
   retry:
     name: Start again what no machine took
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 60
     steps:
+      - name: Wait for a Mac to come free
+        if: github.event_name == 'workflow_run'
+        run: sleep 45m
+
       - uses: actions/checkout@v4
 
       - name: Start them again
