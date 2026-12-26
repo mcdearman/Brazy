@@ -75,3 +75,12 @@ main = do
       go k = if k == 0 then 0 else k + go (k - 1)
       ones = 1 : ones
   print total
+  -- A strict value that defines functions of its own, in a let and in a
+  -- where, that do not get back to it.
+  let doubled :: !Int
+      doubled = let twice k = k * 2 in twice 21
+      tripled :: !Int
+      tripled = thrice doubled
+        where
+          thrice k = k * 3
+  print (doubled, tripled)

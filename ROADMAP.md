@@ -2498,10 +2498,11 @@ declaration in a class's default obeys the strict rules.
   definitions of its group, but it may not get back to itself through them
   unless it is itself a lambda or a function written with its arguments.
   The exact rule (`Core.Tree.Declarations.recursive`, error
-  `StrictRecursive`, checked where Core is made): start from what the strict
-  definition uses at once, that is, anywhere in its body but inside a
-  lambda or a local function that is not called where it is written. A use
-  in a lazy constructor field or a function's argument counts. From each
+  `StrictRecursive`, checked where Core is made): for a strict definition
+  that is not a lambda or a function with arguments, start from everything
+  its right-hand side uses, anywhere in it, inside lambdas and inside the
+  definitions of a `let` or `where` of its own too. A use in a lazy
+  constructor field or a function's argument counts. From each
   definition of the group reached, follow everything it uses, inside its
   lambdas and its arguments too. If the walk gets back to the strict
   definition, it is refused. So:
@@ -2509,6 +2510,13 @@ declaration in a class's default obeys the strict rules.
     body uses `a`. Before Dec 26 this was accepted, since the walk stopped at
     `f`'s arguments, and it looped at run time (`<<loop>>`). GHC refuses any
     recursive bang binding.
+  - `a :: !Int; a = let f k = a + k in f 0` is refused, and so is the same
+    with `f` in a `where` of `a`'s own: `f` is defined inside `a`'s
+    right-hand side, so its use of `a` counts though it is inside `f`'s
+    arguments. Before the recheck of Dec 26 the walk started from what `a`
+    uses at once, which stopped at `f`'s arguments, and this looped at run
+    time (test/bad/core `StrictLocalInnerLet`, `StrictLocalInnerWhere`,
+    `StrictWhereInnerLet`).
   - `xs :: ![Int]; xs = 1 : xs` is refused locally, though the same
     definition is a value form at the top of a module.
   - `count :: !(Int -> Int); count k = ... count (k - 1)` is accepted: the
@@ -2528,6 +2536,13 @@ declaration in a class's default obeys the strict rules.
   then made after everything it could need and is on no cycle. Counting
   lazy positions where the walk starts likewise keeps every strict local
   evaluable before the body without building a value that holds itself.
+  Starting from everything a strict value's right-hand side uses, rather
+  than from what it uses at once and then from the definitions of its own
+  `let`s, also refuses a strict value that only holds a lambda using it, as
+  `a :: !(Maybe (Int -> Int)); a = Just (\k -> k + fromJust a 0)`. A
+  strict value is made before anything can refer to it, so such a lambda
+  could not capture it by value anyway; the only alternative, a lambda
+  that holds a thunk of the value, is what a lazy definition is for.
   The alternative, following laziness of fields and arguments and which
   functions are called, would accept more programs and needs a demand
   analysis in the checker. GHC is stricter still: it refuses a recursive

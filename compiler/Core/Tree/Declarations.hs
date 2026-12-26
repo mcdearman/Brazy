@@ -126,6 +126,13 @@ strict Declaration.Declaration {definition = TypeLambdaOver {constraints}} = cas
   Constraints {} -> False
 
 -- |
+-- Whether a term is a lambda, or a function written with its arguments.
+lambda :: Declaration scope -> Bool
+lambda Declaration.Declaration {definition = TypeLambdaOver {result}} = case result of
+  Expression.Lambda {} -> True
+  _ -> False
+
+-- |
 -- How far to look for the terms a definition uses: only where evaluating it
 -- gets to them at once, or anywhere, inside lambdas too.
 data Depth = Immediate | Anywhere
@@ -215,12 +222,20 @@ nestedUses depth look Declarations {terms} =
 -- from what it uses at once: such a term would be used before it is made,
 -- and is refused.
 --
--- What a strict term uses at once is where the walk starts, so a strict
--- term that is a lambda, or a function written with its arguments, may use
--- itself: it is a value already, and what it uses is only used when it is
--- called. From there on everything each term it gets to uses is followed,
--- inside lambdas too: a function the strict term calls runs its body then,
--- and a value it gets to may hold a function it calls. So in
+-- A strict term that is a lambda, or a function written with its
+-- arguments, may use itself: it is a value already, and what it uses is
+-- only used when it is called, so the walk starts from what it uses at
+-- once, which is nothing. For any other strict term the walk starts from
+-- everything its right-hand side uses, inside lambdas and the definitions
+-- of a @let@ or @where@ inside it too, since a function defined there may
+-- be called while the term is made, as in
+--
+-- > a :: !Int
+-- > a = let f k = a + k in f 0
+--
+-- From there on everything each term it gets to uses is followed, inside
+-- lambdas too: a function the strict term calls runs its body then, and a
+-- value it gets to may hold a function it calls. So in
 --
 -- > a :: !Int
 -- > a = f 0
@@ -233,10 +248,15 @@ nestedUses depth look Declarations {terms} =
 -- may use each other as they like.
 recursive :: Declarations (Scope.Declaration ':+ scope) -> [Bool]
 recursive declarations@Declarations {terms} =
-  [ strict term && index `Set.member` reach (immediate Vector.! index)
+  [ strict term && index `Set.member` reach (start Vector.! index)
   | (index, term) <- zip [0 ..] (Vector.toList terms)
   ]
   where
+    start = Vector.zipWith3 pick terms immediate anywhere
+      where
+        pick term atOnce inside
+          | lambda term = atOnce
+          | otherwise = inside
     immediate = uses Immediate declarations
     anywhere = uses Anywhere declarations
     reach = go Set.empty
