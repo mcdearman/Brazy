@@ -58,6 +58,23 @@ for bad in $(sources test/bad/core); do
     $HAZY -q --debug-fail "$fail" "$bad" --run-axcut
 done
 
+# Run the bad tests of packages that are compiled to native code. Each of
+# their modules is compiled by itself, and what is said is wrong is what is
+# wrong with the first of them. What was compiled there before is not left as
+# if it were what the package is now.
+echo "=== Bad Native ==="
+for bad_dir in test/bad/native/*/; do
+    fail=$(cat "$bad_dir/test")
+    out=".test/bad/$(basename "$bad_dir")"
+    mkdir -p "$out"
+    touch "$out/objects"
+    $HAZY -q --debug-fail "$fail" "$bad_dir/source" --native-object "$out"
+    if [ -e "$out/objects" ]; then
+        echo "The objects of a package that is wrong are still listed"
+        exit 1
+    fi
+done
+
 # Run the good tests
 echo "=== Good ==="
 for good in $(sources test/good); do
@@ -121,14 +138,32 @@ $HAZY -q "test/run/cycles" --native ".test/native/cycles" --checked 2> ".test/na
 grep -q "refers to itself" ".test/native/cycles.warnings"
 
 # An inline function is put where it is used, and leaves no definition of
-# its own in the LLVM
+# its own in the LLVM, nor another name for one
 echo "Checking that an inline function leaves nothing behind"
 $HAZY -q "test/run/inline-functions" --debug-llvm > ".test/native/inline-functions.ll"
 grep -q '^define i32 @main' ".test/native/inline-functions.ll"
-if grep -q '^define .*@"\(Main\.\(square\|sumSquares\|twice\|shown\|spread\)\|Area\.area\)' ".test/native/inline-functions.ll"; then
+if grep -Eq '^(define .*)?@"(Main\.(square|sumSquares|twice|shown|spread)|Area\.area)' ".test/native/inline-functions.ll"; then
     echo "An inline function has a definition of its own"
     exit 1
 fi
+
+# Two functions that do the same are written once, whatever they are called.
+# Each function that nothing outside can see is put on one line without its
+# name, and then no line may come twice. The instances that are derived and
+# the lists that are gone through make many such functions.
+echo "Checking that no function is written twice"
+for run in derive-read fusion lend; do
+    $HAZY -q "test/run/$run" --debug-llvm > ".test/native/$run.ll"
+    awk '/^define internal/ { sub(/@("[^"]*"|[^(]*)\(/, "@("); text = ""; inside = 1 }
+         inside { text = text $0 "|" }
+         /^}/ && inside { print text; inside = 0 }' ".test/native/$run.ll" \
+        | LC_ALL=C sort | uniq -d > ".test/native/$run.twice"
+    if [ -s ".test/native/$run.twice" ]; then
+        echo "$(wc -l < ".test/native/$run.twice") functions of $run are written more than once, the first of them:"
+        head -n 1 ".test/native/$run.twice" | tr '|' '\n'
+        exit 1
+    fi
+done
 
 # Run one test natively as a whole program, with the packages compiled again
 echo "=== Execution (native, whole program) ==="
@@ -154,7 +189,13 @@ for package_dir in test/package/*/; do
     mkdir -p "$out"
     echo "Running $package"
     $HAZY -q "test/package/$package/library" -o "$out/library" --pack
-    $HAZY -q "test/package/$package/library" --native-object "$out/library/native.o"
+    $HAZY -q "test/package/$package/library" --native-object "$out/library/native"
+    # There is an object for each module, and the package says which they are
+    modules=$(sources "test/package/$package/library" | wc -l)
+    if [ "$(wc -l < "$out/library/native/objects")" -ne "$modules" ]; then
+        echo "The package $package was not compiled a module at a time"
+        exit 1
+    fi
     $HAZY -q "test/package/$package/source" --package "./$out/library" --run-axcut > "$out/axcut.result"
     diff "test/package/$package/result" "$out/axcut.result"
     $HAZY -q "test/package/$package/source" --package "./$out/library" --native "$out/native" --checked
