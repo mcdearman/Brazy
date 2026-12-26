@@ -21,8 +21,13 @@
 -- 'Pointer' is a place in a region. A pointer cannot leave its region, as
 -- the state of 'runST' cannot leave it. 'Pointer' is the compiler's own
 -- type, as the ST arrow @a -[s]> b@ is, and two pointers are equal if they
--- are the one place. A pointer is reference counted, as everything else
--- is, for now.
+-- are the one place.
+--
+-- A pointer made with 'new' is reference counted, as everything else is.
+-- One made with 'allocate' is a place in the memory of a region that
+-- 'arena' began, and all of that memory is given back together when the
+-- region ends: the types say that nothing touches a place of the region
+-- after that, so it is not counted.
 module Control.Monad.ST.Region
   ( type (\/),
     type (/\),
@@ -32,6 +37,9 @@ module Control.Monad.ST.Region
     Everywhere,
     Pointer,
     region,
+    Arena,
+    arena,
+    allocate,
     new,
     read,
     write,
@@ -39,7 +47,7 @@ module Control.Monad.ST.Region
   )
 where
 
-import Hazy (primPointerNew, primPointerRead, primPointerWrite)
+import Hazy (primPointerNew, primPointerRead, primPointerWrite, primRegionBegin, primRegionEnd, primRegionPlace)
 import {-# BUILTIN #-} Hazy.Builtin
 import Prelude hiding (read)
 
@@ -48,6 +56,26 @@ import Prelude hiding (read)
 -- what it gives.
 region :: (forall r. ST (r \/ s) a) -> ST s a
 region action = action
+
+-- | The memory of a region that 'arena' began.
+newtype Arena r = Arena Int
+
+-- | Run an action in a new region @r@ with memory of its own, inside the
+-- region @s@ of the action that runs it, as 'region' does. The places made
+-- in it with 'allocate' are given back together when the action is over,
+-- and are not reference counted: nothing of @r@ can be part of what the
+-- action gives, so nothing can touch them after that. If the action
+-- throws, the region never ends, and its places are kept.
+arena :: (forall r. Arena r -> ST (r \/ s) a) -> ST s a
+arena action = do
+  number <- primRegionBegin
+  result <- action (Arena number)
+  primRegionEnd number
+  pure result
+
+-- | A new place in the memory of a region, holding a value.
+allocate :: Arena r -> a -> ST (r \/ s) (Pointer r a)
+allocate (Arena number) = primRegionPlace number
 
 -- | A new place in a region, holding a value.
 new :: a -> ST (r \/ s) (Pointer r a)

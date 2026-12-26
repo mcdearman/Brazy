@@ -2590,9 +2590,70 @@ is one that nothing else holds. Reuse wants the second.
         An ST arrow here is the function whose result is that action, as
         Haskell's `ST` already has it, and the checker knows it as such.
 
-  Not done: a region is not yet memory of its own that is given
-  back whole where `region` ends, so a pointer is reference counted as an
-  `STRef` is; and arrays in a region.
+  - [x] A6. A region with memory of its own (Dec 26, Freddy: "The rest of
+        legacy Haskell can stay reference counted as more of these region
+        primitives get added"). `arena :: (forall r. Arena r -> ST (r \/ s)
+        a) -> ST s a` runs an action in a new region, as `region` does, and
+        gives it the region's memory; `allocate :: Arena r -> a -> ST (r \/
+        s) (Pointer r a)` makes a place there. The places are given back
+        together when the action is over, and are not reference counted:
+        the types say that nothing of `r` is part of what the action gives,
+        so nothing touches a place after that. Everything else, `new`'s
+        pointers too, is counted as before. In the Rust runtime
+        (`heap.rs`, "Regions"), a region is a number and a list of its
+        places; a place is a block of one field like a reference's, so
+        `read`, `write` and `==` are the same primitives, with a header
+        whose top bit says it is not counted, so the compiled code's
+        `hazy_share` and `hazy_erase` skip it. When the region ends, each
+        place gives up what it holds and is kept for later regions. Places
+        that refer to each other, which counting could never give back,
+        are given back too (test `region-memory`, `ring`). The checks of
+        `HAZY_CHECK` count what live places hold. The AxCut machine keeps
+        places as references, and marks those of a region that has ended,
+        so that a program that uses one is stopped (`test/region-ended`,
+        which only `unsafeInterleaveST` can write; "Checking that a place
+        of a region that has ended is not used" in `tools/test.sh`). Tests
+        `region-memory` (AxCut and native, checked) and
+        `test/bad/check/RegionArenaEscape.hs`.
+
+        Choices:
+        - The memory is given to the action, as an `Arena r`, rather than
+          being the innermost region's. Which region a place is in is the
+          checker's to say: `new` may make a place of any region that the
+          action may touch, an outer one too, which outlives the inner
+          region. Only the type says which, and types are gone when the
+          program runs, so the region has to be passed as a value. An
+          implicit one, a constraint `Allocates r` that `arena` gives its
+          action, would do the same with dictionaries; the explicit value
+          is the smaller change and says plainly where memory comes from.
+          `region` and `new` are kept as they were, counted.
+        - A thunk can outlive the scope that made it (the open question
+          below). Here that is harmless: a value that holds a place after
+          its region ended can never read it, as reading is an action of
+          the region, but giving the value up reads the place's header. So
+          the words of a place are never given back to the heap, which
+          could make a counted block of them, nor to the system: they are
+          kept, with their header saying they are not counted, for places
+          of regions that begin later. A program's memory for places is as
+          much as its regions ever held at once. Giving the words back to
+          the system would need to know that nothing refers to them, which
+          is what counting was for.
+        - A region whose action throws never ends: its places are kept, and
+          what they hold is never given up. `ST` has no way to catch, so
+          the program is over then unless it is inside `IO`'s `catch`.
+        - `unsafeInterleaveST` can put a read off until after the region
+          has ended. Natively that reads whatever the place holds then: a
+          constructor with no fields, or a value of a later region. That is
+          as unsafe as the function's name says.
+        - What is given back at the end costs one step for each place, to
+          give up what it holds; what is saved is the counting of every
+          reference to a place, and the places themselves, which were
+          blocks of the heap.
+
+  Not done: arrays in a region; and regions for values other than places,
+  such as the constructors an action builds, which would need the code
+  generator to allocate from a region's memory where the checker says a
+  value cannot leave it.
 - **First-class polymorphism** beyond polymorphic components.
 
 ## Open questions

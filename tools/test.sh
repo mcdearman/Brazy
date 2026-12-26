@@ -105,6 +105,16 @@ for run_dir in test/run/*/; do
     diff "test/run/$run/result" ".test/$run/axcut"
 done
 
+# A place of a region with memory of its own may not be used after the
+# region has ended. The checker sees to that, and only an unsafe function
+# can do it; the AxCut machine stops a program that does.
+echo "Checking that a place of a region that has ended is not used"
+if $HAZY -q test/region-ended --run-axcut 2> .test/region-ended; then
+    echo "A place of a region was used after the region ended"
+    exit 1
+fi
+grep -q "after the region ended" .test/region-ended
+
 # Check that nothing the packages make can come to hold itself. The test
 # programs are checked in the same way as they are compiled to be checked,
 # below.

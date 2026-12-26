@@ -95,6 +95,9 @@ data Value
     Array !(IORef (Vector Value))
   | -- | A floating-point number. A Float is kept as the Double it is.
     Floating !Double
+  | -- | What a place of a region holds once the region has ended. Nothing
+    -- may read or write it then, which the machine checks.
+    Ended
 
 -- |
 -- What a program has of the world outside while it runs: what catches a
@@ -133,6 +136,10 @@ data World = World
     -- | The functions of C that wrappers made, each by its address, with
     -- the code that applies the function to what C gives, and the function.
     wrappers :: !(IORef (Map Int (Value, Value))),
+    -- | The places of each region with memory of its own that has not
+    -- ended, by the region's number, and the number the next is given.
+    regions :: !(IORef (Map Int [IORef Value])),
+    regionCount :: !(IORef Int),
     -- | Run a function of the program, as C calls it, on what C gave, and
     -- give back what it left.
     enter :: IORef Cell -> [Value] -> IO Value
@@ -180,7 +187,9 @@ run Program {definitions, entry} = do
   errno <- newIORef 0
   returned <- newIORef unit
   wrappers <- newIORef Map.empty
-  let world = World {catching, working, files, failure, arguments, programName, building, memory, blocks, symbols, errno, exported, returned, wrappers, enter}
+  regions <- newIORef Map.empty
+  regionCount <- newIORef 0
+  let world = World {catching, working, files, failure, arguments, programName, building, memory, blocks, symbols, errno, exported, returned, wrappers, regions, regionCount, enter}
       exported =
         Map.fromList
           [ (symbol, cell)
@@ -512,6 +521,14 @@ operator = \case
 
 -- |
 -- What a place of an array holds.
+-- |
+-- What a place holds, which may not be read or written once its region has
+-- ended: the checker should have seen to that.
+live :: Value -> IO Value
+live = \case
+  Ended -> bug "a place of a region was used after the region ended"
+  value -> pure value
+
 placed :: IORef (Vector Value) -> Int -> IO Value
 placed array index = do
   places <- readIORef array
@@ -821,11 +838,27 @@ callC World {memory, blocks, errno, files} Foreign.Call {symbol, result} given =
 -- |
 -- What the runtime does under a name of its own, as the machine does it.
 outside :: World -> String -> [Value] -> IO Value
-outside World {catching, working, files, failure, building, arguments, programName, returned} name given = case (name, given) of
+outside World {catching, working, files, failure, building, arguments, programName, returned, regions, regionCount} name given = case (name, given) of
   ("callback_result", [value]) -> unit <$ writeIORef returned value
   ("new_ref", [value]) -> Box <$> newIORef value
-  ("read_ref", [Box box]) -> readIORef box
-  ("write_ref", [Box box, value]) -> unit <$ writeIORef box value
+  ("read_ref", [Box box]) -> readIORef box >>= live
+  ("write_ref", [Box box, value]) -> do
+    _ <- readIORef box >>= live
+    unit <$ writeIORef box value
+  ("region_begin", []) -> do
+    number <- readIORef regionCount
+    writeIORef regionCount (number + 1)
+    modifyIORef regions (Map.insert number [])
+    pure (Int (fromIntegral number))
+  ("region_place", [Int number, value]) -> do
+    box <- newIORef value
+    modifyIORef regions (Map.adjust (box :) (fromIntegral number))
+    pure (Box box)
+  ("region_end", [Int number]) -> do
+    places <- Map.findWithDefault [] (fromIntegral number) <$> readIORef regions
+    modifyIORef regions (Map.delete (fromIntegral number))
+    for_ places (`writeIORef` Ended)
+    pure unit
   ("same_ref", [Box left, Box right]) -> pure $ bool $ left == right
   ("array_new", [Int count, fill]) -> Array <$> newIORef (Vector.replicate (max 0 (fromIntegral count)) fill)
   ("array_read", [Array array, Int index]) -> placed array index

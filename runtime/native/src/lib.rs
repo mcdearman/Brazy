@@ -695,6 +695,26 @@ pub extern "C" fn hazy_prim_same_ref(left: Value, right: Value) -> Value {
     boolean(left == right)
 }
 
+/// A region with memory of its own begins: its number, as an Int.
+#[no_mangle]
+pub extern "C" fn hazy_prim_region_begin() -> Value {
+    from_int(heap::region_begin() as i64)
+}
+
+/// A place in a region, holding a value. It is read and written as a
+/// reference is.
+#[no_mangle]
+pub extern "C" fn hazy_prim_region_place(region: Value, value: Value) -> Value {
+    heap::region_place(int(region) as usize, value)
+}
+
+/// A region ends, and its places are given back together.
+#[no_mangle]
+pub extern "C" fn hazy_prim_region_end(region: Value) -> Value {
+    heap::region_end(int(region) as usize);
+    unit()
+}
+
 // Floating point ---------------------------------------------------------------
 //
 // A number is a block of the bits of a double. A Float is worked out in
