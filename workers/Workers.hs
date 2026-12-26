@@ -9,10 +9,10 @@
 module Workers (sideBySide) where
 
 import Control.Concurrent (MVar, forkIOWithUnmask, killThread, modifyMVar_, myThreadId, newEmptyMVar, newMVar, putMVar, readMVar, takeMVar, throwTo)
-import Control.Exception (AsyncException (UserInterrupt), SomeException, bracket_, fromException, mask, onException, throwIO, try, uninterruptibleMask_)
+import Control.Exception (AsyncException (UserInterrupt), SomeException, bracket_, fromException, handle, mask, mask_, throwIO, try, uninterruptibleMask_)
 import Control.Monad (unless)
 import Data.Foldable (for_, traverse_)
-import Data.IORef (atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import Data.IORef (atomicModifyIORef', atomicWriteIORef, modifyIORef', newIORef, readIORef)
 import qualified Data.Map as Map
 import Data.Map (Map)
 import Data.Traversable (for)
@@ -45,7 +45,7 @@ sideBySide hand = mask $ \restore -> do
   -- the last first.
   failed <- newIORef maxBound
   handed <- newIORef []
-  let start size work = do
+  let start size work = mask_ $ do
         done <- newEmptyMVar
         place <- length <$> readIORef handed
         thread <- forkIOWithUnmask $ \unmask -> do
@@ -57,18 +57,30 @@ sideBySide hand = mask $ \restore -> do
             Right () -> pure ()
           putMVar done result
           case result of
-            Left failure | Just UserInterrupt <- fromException failure -> throwTo owner UserInterrupt
+            Left failure | interrupted failure -> throwTo owner UserInterrupt
             _ -> pure ()
         modifyIORef' handed ((thread, done) :)
-      stop = uninterruptibleMask_ $ do
+      -- Begin nothing more, and wait for what is at work. A program that
+      -- was interrupted from the keyboard has stopped by itself.
+      stop failure = uninterruptibleMask_ $ do
+        atomicWriteIORef failed minBound
         started <- readIORef handed
-        for_ started $ \(thread, _) -> killThread thread
+        unless (interrupted failure) $ for_ started $ \(thread, _) -> killThread thread
         for_ started $ \(_, done) -> readMVar done
-  flip onException stop $ do
+        throwIO failure
+  handle stop $ do
     given <- restore (hand start)
     results <- readIORef handed >>= \started -> for (reverse started) (\(_, done) -> readMVar done)
     traverse_ (either throwIO pure) results
     pure given
+
+-- |
+-- Whether what went wrong is that someone pressed the keys that stop a
+-- program.
+interrupted :: SomeException -> Bool
+interrupted failure = case fromException failure of
+  Just UserInterrupt -> True
+  _ -> False
 
 -- |
 -- Where pieces of work wait to begin: each by how big it is and then by its
