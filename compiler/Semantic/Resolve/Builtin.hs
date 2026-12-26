@@ -24,6 +24,7 @@ import {-# SOURCE #-} qualified Builtin.Num as Num
 import {-# SOURCE #-} qualified Builtin.Ord as Ord
 import {-# SOURCE #-} qualified Builtin.Ordering as Ordering
 import {-# SOURCE #-} qualified Builtin.IO as IO
+import {-# SOURCE #-} qualified Builtin.Pointer as Pointer
 import {-# SOURCE #-} qualified Builtin.Ptr as Ptr
 import {-# SOURCE #-} qualified Builtin.FunPtr as FunPtr
 import {-# SOURCE #-} qualified Builtin.Int8 as Int8
@@ -112,6 +113,7 @@ builtin =
       Integral.bindings,
       IO.bindings,
       Ptr.bindings,
+      Pointer.bindings,
       FunPtr.bindings,
       Int8.bindings,
       Int16.bindings,
@@ -188,7 +190,20 @@ builtin =
                 -- As (||) and (&&) are.
                 builtinOperator "\\/" Fixity {associativity = Right, precedence = 2} $ Type3.Index Type2.RegionJoin,
                 builtinOperator "/\\" Fixity {associativity = Right, precedence = 3} $ Type3.Index Type2.RegionMeet,
-                builtinType "Levity" Type3.Levity
+                -- Exclusive or is the sum of the Boolean ring, and sits with
+                -- or.
+                builtinOperator "<+>" Fixity {associativity = Right, precedence = 2} $ Type3.Index Type2.RegionXor,
+                builtinType "Not" $ Type3.Index Type2.RegionNot,
+                builtinType "Nowhere" $ Type3.Index Type2.RegionNone,
+                builtinType "Everywhere" $ Type3.Index Type2.RegionAll,
+                builtinType "Levity" Type3.Levity,
+                builtinType "Multiplicity" Type3.Multiplicity,
+                builtinType "One" $ Type3.Index Type2.MultiplicityOne,
+                builtinType "Many" $ Type3.Index Type2.MultiplicityMany,
+                builtinType "MultMul" $ Type3.Index Type2.MultiplicityJoin,
+                builtinType "MultMin" $ Type3.Index Type2.MultiplicityMeet,
+                builtinType "MultXor" $ Type3.Index Type2.MultiplicityXor,
+                builtinType "MultNot" $ Type3.Index Type2.MultiplicityNot
               ],
           stability = ()
         }

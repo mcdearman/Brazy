@@ -8,7 +8,7 @@ Red
 6
 2432902008176640000
 25
-[error UnificationError]: unification error: couldn't match `Hazy.Bool` with `[ ] Hazy.Char`
+[error UnificationError]: unification error: couldn't match `Bool` with `[ ] Char`
      ╭──▶ <entry 16>@1:5-1:6
      │
    1 │ not "a"
@@ -22,7 +22,7 @@ Red
      • ┬──────
      • ╰╸ here
 ─────╯
-[error ConstraintError]: constraint error: unable to satify `Hazy.Show ( Hazy.Int -> Hazy.Int )`
+[error ConstraintError]: constraint error: unable to satify `Show ( Int -> Int )`
      ╭──▶ <entry 18>@1:1-1:7
      │
    1 │ double

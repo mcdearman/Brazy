@@ -56,6 +56,7 @@ import Semantic.Tree.Info.Constructor (ConstructorInfo)
 import Semantic.Check.Simple.Data (instanciateApart)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Check.Temporary.Pattern as Apart (within)
+import Data.List (zipWith4)
 import qualified Semantic.Index.Constructor as Constructor (Index (..))
 import qualified Semantic.Index.Evidence as Index.Evidence
 import qualified Semantic.Index.Evidence0 as Evidence0
@@ -134,27 +135,64 @@ mentions :: Int -> Core.Type (Local ':+ scope) -> Bool
 mentions parameter = \case
   Core.Variable (Local.Local index) -> index == parameter
   Core.Call function argument -> mentions parameter function || mentions parameter argument
-  Core.Function argument result -> mentions parameter argument || mentions parameter result
+  Core.Function _ argument result -> mentions parameter argument || mentions parameter result
   Core.Type universe -> mentions parameter universe
   _ -> False
 
 -- |
 -- What each constructor holds, as the type has it in its own parameters.
 declared :: Data scope -> [[Core.Type (Local ':+ scope)]]
-declared Core.Data.Data {definition = Core.Data.Definition {constructors}} =
-  [ [ Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result
+declared Core.Data.Data {parameters, definition = Core.Data.Definition {constructors}} =
+  [ [ Core.Constructor.inParameters (length parameters) shape $
+        Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result
     | Core.Entry.Entry {entry = ForallOver {result}} <- toList entries
     ]
-  | Core.Constructor.Constructor {entries} <- toList constructors
+  | Core.Constructor.Constructor {entries, shape} <- toList constructors
   ]
 
 -- |
--- A constructor as what is derived sees it.
+-- The declarations of a type's constructors.
+constructorsOf :: Data scope -> [Core.Constructor.Constructor (Local ':+ scope)]
+constructorsOf Core.Data.Data {definition = Core.Data.Definition {constructors}} = toList constructors
+
+-- |
+-- A constructor as what is derived sees it: how it is laid out where it is
+-- matched on, with the evidence it holds after what it holds, of which there
+-- is as much as 'evident' says, and how it is laid out where it is made
+-- again, with the evidence the instance has.
 data Made scope = Made
   { constructor :: Constructor.Index scope,
     info :: ConstructorInfo scope,
+    remade :: ConstructorInfo scope,
+    evident :: Int,
     shapes :: [Shape (Evidence scope)]
   }
+
+-- |
+-- Whether derived code can make a constructor again with something else
+-- for the type's last parameter: what it requires, and what it says is the
+-- same, has to be of the type's other parameters alone, which the instance
+-- has evidence for. What it requires of the last parameter, or of a type it
+-- hides, would need the evidence the value holds, which derived code does
+-- not name.
+again :: Core.Constructor.Constructor scope' -> Bool
+again Core.Constructor.Constructor {shape} = case shape of
+  Core.Constructor.Ordinary -> True
+  Core.Constructor.Indexed {asked, equated, arguments}
+    | null arguments -> True
+    | otherwise ->
+        let others = [index | Core.Variable (Local.Local index) <- init (toList arguments)]
+            final = variables (Strict.Vector.last arguments)
+            fits typex = all (`elem` others) (variables typex) && not (any (`elem` final) (variables typex))
+         in all (\Core.Constructor.Asked {subject} -> fits subject) asked
+              && all (\(left, right) -> fits left && fits right) equated
+  where
+    variables :: Core.Type scope'' -> [Int]
+    variables = \case
+      Core.Variable (Local.Local index) -> [index]
+      Core.Call function argument -> variables function ++ variables argument
+      Core.Function _ argument result -> variables argument ++ variables result
+      _ -> []
 
 -- |
 -- Each constructor, with where the last parameter is in what it holds and
@@ -163,34 +201,50 @@ made ::
   Context s (Local ':+ scope) ->
   Position ->
   String ->
+  -- | Whether what is derived makes each constructor again.
+  Bool ->
   Type2.Index scope ->
   Type2.Index scope ->
   Data scope ->
   ST s (Unify.Solve s [Made (Local ':+ scope)])
-made context position className classx typeIndex datax = do
+made context position className making classx typeIndex datax = do
   datay@DataInstance {types, constructors} <- instanciateApart context position (shift datax)
   let parameter = length types - 1
       -- The instance's parameters are the type's, but for its last.
       unify index typex = Unify.unify context position typex (Core.Variable $ Local.Local index)
   sequence_ $ zipWith unify [0 ..] (take parameter (toList types))
-  let generate index constructorx@ConstructorInstance {entries} fields = do
+  let generate index constructorx@ConstructorInstance {entries} fields declaration = do
         if or [quantified | EntryInstance {quantified} <- toList entries]
           then cannotDerive position $ fromString (className ++ ": a constructor holds something with a forall of its own")
+          else pure ()
+        if making && not (again declaration)
+          then
+            cannotDerive position $
+              fromString (className ++ ": a constructor requires something of the type's last parameter, or of a type it hides, so derived code could not make it again")
           else pure ()
         inside <- Apart.within context position datay (shift typeIndex) constructorx
         let held = [entry | EntryInstance {entry} <- toList entries]
             found = zipWith (shape position className parameter) fields held
         found <- Prelude.traverse (each (Unify.constrain inside position (shift classx))) found
+        -- What the constructor requires is asked of the instance, at the
+        -- types it is matched at: none of them is the last parameter.
+        laidOut <-
+          if making
+            then ConstructorInstance.built inside constructorx
+            else pure (ConstructorInstance.info constructorx)
         pure $ do
           shapes <- Prelude.traverse (each (Unify.solveEvidence context position)) found
           info <- ConstructorInfo.solve context $ ConstructorInstance.info constructorx
+          remade <- ConstructorInfo.solve context laidOut
           pure
             Made
               { constructor = Constructor.Index {typeIndex = shift typeIndex, constructorIndex = index},
                 info,
+                remade,
+                evident = length (ConstructorInstance.asked constructorx),
                 shapes
               }
-  generated <- sequence $ zipWith3 generate [0 ..] (toList constructors) (declared datax)
+  generated <- sequence $ zipWith4 generate [0 ..] (toList constructors) (declared datax) (constructorsOf datax)
   pure $ sequence generated
 
 -- |
@@ -207,7 +261,7 @@ method index classx evidence instanciation =
 -- |
 -- What a constructor holds, matched with nothing more asked of it.
 matching :: Made scope -> Pattern () Check scope
-matching Made {constructor, info, shapes} =
+matching Made {constructor, info, evident, shapes} =
   Match
     { startPosition = (),
       typex = Solved (Pattern.levityOnly Levity.lazy),
@@ -218,7 +272,7 @@ matching Made {constructor, info, shapes} =
         Pattern.Constructor
           { constructorPosition = (),
             constructor,
-            patterns = Strict.Vector.replicate (length shapes) Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
+            patterns = Strict.Vector.replicate (length shapes + evident) Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
             constructorInfo = Solved info,
             failable = Unused
           }
@@ -254,14 +308,14 @@ fmap ::
   ForallOver Core.TypeF Void (Local ':+ scope) ->
   ST s (Unify.Solve s (MethodConcrete Auto layout Check scope))
 fmap context position typeIndex datax scheme = do
-  constructors <- made context position "Functor" Type2.Functor typeIndex datax
+  constructors <- made context position "Functor" True Type2.Functor typeIndex datax
   pure $ do
     constructors <- constructors
     pure $ generated scheme (map (definition . shift') constructors) bottom
   where
-    shift' Made {constructor, info, shapes} =
-      Made {constructor = shift constructor, info = shift info, shapes = map shifted shapes}
-    definition constructorx@Made {constructor, info, shapes} =
+    shift' Made {constructor, info, remade, evident, shapes} =
+      Made {constructor = shift constructor, info = shift info, remade = shift remade, evident, shapes = map shifted shapes}
+    definition constructorx@Made {constructor, remade, shapes} =
       Definition
         { definition =
             Bound
@@ -277,7 +331,7 @@ fmap context position typeIndex datax scheme = do
         built =
           Expression.simplifyConstructorExact
             (shift (shift constructor))
-            (shift (shift info))
+            (shift (shift remade))
             ( Strict.Vector.fromList
                 [ shift (shift (mapper fieldShape))
                     `Expression.call` shift (Expression.patternVariable Levity.lazy)
@@ -310,13 +364,13 @@ foldr ::
   ForallOver Core.TypeF Void (Local ':+ scope) ->
   ST s (Unify.Solve s (MethodConcrete Auto layout Check scope))
 foldr context position typeIndex datax scheme = do
-  constructors <- made context position "Foldable" Type2.Foldable typeIndex datax
+  constructors <- made context position "Foldable" False Type2.Foldable typeIndex datax
   pure $ do
     constructors <- constructors
     pure $ generated scheme (map (definition . shift') constructors) nothing
   where
-    shift' Made {constructor, info, shapes} =
-      Made {constructor = shift constructor, info = shift info, shapes = map shifted shapes}
+    shift' Made {constructor, info, remade, evident, shapes} =
+      Made {constructor = shift constructor, info = shift info, remade = shift remade, evident, shapes = map shifted shapes}
     -- A type with no constructors has nothing to fold.
     nothing =
       Definition
@@ -400,20 +454,20 @@ traverse ::
   ForallOver Core.TypeF Void (Local ':+ scope) ->
   ST s (Unify.Solve s (MethodConcrete Auto layout Check scope))
 traverse context position typeIndex datax scheme = do
-  constructors <- made context position "Traversable" Type2.Traversable typeIndex datax
+  constructors <- made context position "Traversable" True Type2.Traversable typeIndex datax
   pure $ do
     constructors <- constructors
     pure $ generated scheme (map (definition . shift') constructors) bottom
   where
-    shift' Made {constructor, info, shapes} =
-      Made {constructor = shift constructor, info = shift info, shapes = map shifted shapes}
+    shift' Made {constructor, info, remade, evident, shapes} =
+      Made {constructor = shift constructor, info = shift info, remade = shift remade, evident, shapes = map shifted shapes}
     applicative :: Evidence (Local ':+ scope')
     applicative =
       Variable
         { variable = Index.Evidence.Index (Evidence0.Assumed 0),
           instanciation = Strict.Vector.empty ::<> Mono {levity = Levity.strict}
         }
-    definition constructorx@Made {constructor, info, shapes} =
+    definition constructorx@Made {constructor, remade, shapes} =
       Definition
         { definition =
             Bound
@@ -438,7 +492,7 @@ traverse context position typeIndex datax scheme = do
                                     )
             )
             ( method Method.pure Applicative.definition given (Strict.Vector.empty ::<> Mono {levity = Levity.lazy})
-                `Expression.call` Expression.simplifyConstructor (shift (shift constructor)) (shift (shift info)) 0 Nil
+                `Expression.call` Expression.simplifyConstructor (shift (shift constructor)) (shift (shift remade)) 0 Nil
             )
             (zip [0 ..] shapes)
     -- \f x -> x gone through by f, in the applicative

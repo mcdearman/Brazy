@@ -20,8 +20,9 @@ check ::
   Semantic.RightHandSide Group Resolve scope ->
   ST s (Unify.Solve s (Solved.RightHandSide Group Check scope))
 check context typex Semantic.RightHandSide {body, declarations} = do
-  context Declarations.:& declarations <- Declarations.check context declarations
-  body <- Body.check context (Type.Substitute.shift typex) body
+  Declarations.Checked {inner, checked = declarations, closing} <- Declarations.check context declarations
+  body <- Body.check inner (Type.Substitute.shift typex) body
+  closing
   pure $ do
     body <- body
     declarations <- declarations

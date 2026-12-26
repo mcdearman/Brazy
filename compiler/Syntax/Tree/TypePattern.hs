@@ -25,7 +25,7 @@ data TypePattern position = TypePattern
   deriving (Show)
 
 parse :: Parser (TypePattern Position)
-parse = typePattern <$> Parser.position <*> Variable.parse
+parse = typePattern <$> Parser.position <*> Variable.parseTypeVariable
   where
     typePattern position name = TypePattern {position, name, kind = Strict.Nothing}
 

@@ -20,6 +20,7 @@ import qualified Semantic.Tree.GADTConstructor as Real (GADTConstructor (..))
 import Syntax.Position (Position)
 import qualified Syntax.Tree.GADTConstructor as Syntax
 import Syntax.Tree.Marked (Marked ((:@)))
+import qualified Syntax.Tree.Constraints as Syntax.Constraints
 import qualified Syntax.Tree.Scheme as Syntax.Scheme
 import qualified Syntax.Tree.Type as Syntax.Type
 import Syntax.Variable (Constructor, Variable)
@@ -73,7 +74,12 @@ resolve context selectorNames Syntax.GADTConstructor {names, scheme, fields = na
     stricts = \case
       Syntax.Type.Function {result} -> False : stricts result
       Syntax.Type.StrictFunction {result} -> True : stricts result
+      Syntax.Type.SchemeFunction {parameterScheme, result} ->
+        strictScheme (Syntax.Scheme.constraints parameterScheme) : stricts result
       _ -> []
+    strictScheme = \case
+      Syntax.Constraints.Strict -> True
+      _ -> False
     indexes = Map.fromListWithKey twice (zip (field <$> toList fields) [0 ..])
     twice name _ _ = duplicateFieldEntries [at | Field {at, field} <- toList fields, field == name]
     selections = fmap selector selectorNames

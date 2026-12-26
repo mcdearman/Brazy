@@ -99,6 +99,7 @@ executable hazy
     Builtin.Ordering
     Builtin.IO
     Builtin.Ptr
+    Builtin.Pointer
     Builtin.FunPtr
     Builtin.Int8
     Builtin.Int16
@@ -222,12 +223,18 @@ executable hazy
     Semantic.Tree.Info.Method
     Semantic.Tree.Info.Selector
     Semantic.Tree.Info.Update
+    Semantic.Check.Anonymous
     Semantic.Check.Arrow
     Semantic.Check.ValueForm
+    Semantic.Check.Binding.Linear
+    Semantic.Check.Linear
     Semantic.Check.Binding.Local
     Semantic.Check.Mask
+    Semantic.Check.Monomorphic
     Semantic.Check.Simple.Constructor
     Semantic.Check.Simple.Data
+    Semantic.Check.Subsume
+    Semantic.Check.QuickLook
     Semantic.Check.Scheme
     Semantic.Check.Go.Alternative
     Semantic.Check.Go.Body
@@ -253,6 +260,7 @@ executable hazy
     Semantic.Check.Binding.Term
     Semantic.Check.TypeAnnotation
     Semantic.Check.Representation
+    Semantic.Check.Warning
     Semantic.Check.Binding.Type
     Semantic.Connect
     Semantic.FreeVariables
@@ -424,7 +432,6 @@ executable hazy
     Syntax.Extensions
     Syntax.FreeVariables
     Syntax.Lexer
-    Syntax.Linear
     Syntax.Literate
     Syntax.Parser
     Syntax.ParserCombinator

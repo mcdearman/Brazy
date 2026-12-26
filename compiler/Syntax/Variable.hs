@@ -28,6 +28,7 @@ module Syntax.Variable
     printOperator',
     prelude,
     prelude',
+    parseTypeVariable,
     parseTypeOperator,
     parseLocalTypeOperator,
     parseExpressionOperator,
@@ -48,6 +49,7 @@ import Syntax.Lexer
     constructorIdentifier,
     operatorType,
     runConstructorSymbol,
+    runVariableIdentifier,
     runVariableSymbol,
     toQualifiers,
     variableSymbol,
@@ -197,6 +199,17 @@ instance CanonicalWrapped QualifiedVariableSymbol where
 
 data QualifiedConstructorIdentifier = !Qualifiers :=. !ConstructorIdentifier
   deriving (Show, Eq, Ord)
+
+-- |
+-- The name of a type variable. Any variable identifier will do but
+-- @forall@, which starts a scheme in a type. Haskell 2010 reserves
+-- @forall@ nowhere, so it is an ordinary name of a term, and only a type
+-- keeps it, as GHC does.
+parseTypeVariable :: Parser VariableIdentifier
+parseTypeVariable = satifyBind Strings.variableIdentifier $ \case
+  Lex _ (Local Lexer.:-. name) lexer _
+    | runVariableIdentifier name /= pack "forall" -> Parse name lexer
+  _ -> Fail
 
 -- |
 -- The name of a type operator, kept as the name of a type is: a symbol, of

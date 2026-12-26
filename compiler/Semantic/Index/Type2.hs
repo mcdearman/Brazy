@@ -18,9 +18,16 @@ data Index scope
   | ST
   | IO
   | RealWorld
+  | -- | An anonymous newtype, @newtype t@, around the type it is given.
+    AnonymousForall
+  | -- | An anonymous newtype that hides types, @newtype (exists a. t)@,
+    -- around the scheme of what it holds.
+    AnonymousExists
   | Arrow
-  | -- | The type of a function given its argument evaluated, @!a -> b@.
-    StrictArrow
+  | -- | The type of an ST arrow, @a -[s]> b@: a function whose result is an
+    -- action in the region @s@, which the checker takes to be the same as
+    -- @a -> ST s b@. It is kept as it was written, so that it is shown so.
+    STArrow
   | List
   | NonEmpty
   | Tuple !Int
@@ -45,6 +52,8 @@ data Index scope
   | Word64
   | Ptr
   | FunPtr
+  | -- | @Pointer r a@: a place in the region @r@ that holds an @a@.
+    Pointer
   | Num
   | Enum
   | Bounded
@@ -97,14 +106,33 @@ data Index scope
     RegionJoin
   | -- | @r /\\ s@: what @r@ and @s@ have in common.
     RegionMeet
-  | -- | What one of two regions has and the other does not. The unifier
-    -- writes regions it works out with this, 'RegionMeet' and the two
-    -- regions below, as a sum of products.
+  | -- | @r <+> s@: what one of two regions has and the other does not.
     RegionXor
-  | -- | The region with nothing in it, of an action that touches no state.
+  | -- | @Not r@: everything that is not in @r@.
+    RegionNot
+  | -- | @Nowhere@: the region with nothing in it, of an action that touches
+    -- no state. It is false, as a Boolean expression.
     RegionNone
-  | -- | The region with everything in it.
+  | -- | @Everywhere@: the region with everything in it. It is true, as a
+    -- Boolean expression.
     RegionAll
+  | -- | @One@: the multiplicity of a linear function, which uses its
+    -- argument exactly once. A multiplicity is of the kind @Multiplicity@,
+    -- which has only @One@ and @Many@ in it, so it is a Boolean: @One@ is
+    -- false and @Many@ is true, and multiplicities are made the same by
+    -- Boolean unification (see "Semantic.Unify.Region").
+    MultiplicityOne
+  | -- | @Many@: the multiplicity of a plain function, @a -> b@. It is true.
+    MultiplicityMany
+  | -- | @MultMul m n@: the product of two multiplicities, which is @One@ only
+    -- if both are, so it is their Boolean or.
+    MultiplicityJoin
+  | -- | @MultMin m n@: the lesser of two multiplicities, their Boolean and.
+    MultiplicityMeet
+  | -- | @MultXor m n@: the exclusive or of two multiplicities.
+    MultiplicityXor
+  | -- | @MultNot m@: the other multiplicity.
+    MultiplicityNot
   deriving (Show, Eq, Ord)
 
 data Split scope
@@ -121,8 +149,10 @@ split = \case
   ST -> Builtin ST
   IO -> Builtin IO
   RealWorld -> Builtin RealWorld
+  AnonymousForall -> Builtin AnonymousForall
+  AnonymousExists -> Builtin AnonymousExists
   Arrow -> Builtin Arrow
-  StrictArrow -> Builtin StrictArrow
+  STArrow -> Builtin STArrow
   List -> Builtin List
   NonEmpty -> Builtin NonEmpty
   Tuple count -> Builtin (Tuple count)
@@ -145,6 +175,7 @@ split = \case
   Word64 -> Builtin Word64
   Ptr -> Builtin Ptr
   FunPtr -> Builtin FunPtr
+  Pointer -> Builtin Pointer
   Num -> Builtin Num
   Enum -> Builtin Enum
   Bounded -> Builtin Bounded
@@ -179,8 +210,15 @@ split = \case
   RegionJoin -> Builtin RegionJoin
   RegionMeet -> Builtin RegionMeet
   RegionXor -> Builtin RegionXor
+  RegionNot -> Builtin RegionNot
   RegionNone -> Builtin RegionNone
   RegionAll -> Builtin RegionAll
+  MultiplicityOne -> Builtin MultiplicityOne
+  MultiplicityMany -> Builtin MultiplicityMany
+  MultiplicityJoin -> Builtin MultiplicityJoin
+  MultiplicityMeet -> Builtin MultiplicityMeet
+  MultiplicityXor -> Builtin MultiplicityXor
+  MultiplicityNot -> Builtin MultiplicityNot
 
 unlocal :: Index (Local ':+ scope) -> Index scope
 unlocal index = case split index of

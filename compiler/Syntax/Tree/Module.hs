@@ -7,9 +7,8 @@ module Syntax.Tree.Module (Module (..), assumeName, parse) where
 import Data.Text (pack)
 import qualified Data.Vector.Strict as Strict.Vector
 import Error (mismatchedModuleNames)
-import Syntax.Extensions (Extensions (linearTypes))
 import Syntax.Lexer (FullQualifiers (..), Qualifiers (..), constructorIdentifier, variableIdentifier)
-import qualified Syntax.Linear as Linear
+import Syntax.Extensions (Extensions)
 import Syntax.Parser (Parser, position, token, (<|>))
 import Syntax.Position (Position)
 import Syntax.Tree.Declarations (Declarations)
@@ -72,11 +71,6 @@ parse = headed <|> headerless
             modulePosition,
             name,
             exports,
-            -- Linear functions are checked where they are written, and
-            -- the declarations are what they were.
-            declarations =
-              if linearTypes extensions
-                then Linear.check declarations `seq` declarations
-                else declarations
+            declarations
           }
     body = token "where" *> Declarations.parse

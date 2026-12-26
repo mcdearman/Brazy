@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 {-# LANGUAGE RoleAnnotations #-}
 
 module Semantic.Check.Go.Declarations where
@@ -11,11 +12,10 @@ import Semantic.Stage (Check, Resolve)
 import qualified Semantic.Tree.Declarations as Semantic
 import qualified Semantic.Unify as Unify
 
-data Result s scope
-  = !(Context s (Scope.Declaration ':+ scope))
-      :&
-      !(Unify.Solve s (Semantic.Local Group Check scope))
-
-infix 5 :&
+data Result s scope = Checked
+  { inner :: !(Context s (Scope.Declaration ':+ scope)),
+    checked :: !(Unify.Solve s (Semantic.Local Group Check scope)),
+    closing :: ST s ()
+  }
 
 check :: Context s scope -> Semantic.Local Group Resolve scope -> ST s (Result s scope)

@@ -25,12 +25,12 @@ import Syntax.Parser
     (<**>),
     (<|>),
   )
-import qualified Syntax.Lexer as Lexer (Lexeme (CloseRegionArrow, LinearArrow, OpenRegionArrow))
+import qualified Syntax.Lexer as Lexer (Lexeme (CloseRegionArrow, LinearArrow, Multiplying, OpenRegionArrow))
 import Syntax.Position (Position)
 import Syntax.Printer (Printed)
 import qualified Syntax.Printer as Printer
 import Syntax.Tree.Marked (Marked ((:@)))
-import qualified Syntax.Variable as Variable (parseTypeOperator)
+import qualified Syntax.Variable as Variable (parseTypeOperator, parseTypeVariable)
 import qualified Syntax.Tree.Marked as Marked
 import {-# SOURCE #-} Syntax.Tree.Scheme (Scheme)
 import {-# SOURCE #-} qualified Syntax.Tree.Scheme as Scheme
@@ -94,17 +94,17 @@ data Type position
   | -- |
     -- > t -> t
     -- > t %1 -> t
+    -- > t %m -> t
     --
-    -- A function. One written @%1 ->@, where the @LinearTypes@ extension
-    -- is on, is linear: it uses its parameter exactly once. That is checked
-    -- (see "Syntax.Linear") and is nothing to what comes after, which takes
-    -- it for any other function.
+    -- A function. Where the @LinearTypes@ extension is on, a multiplicity
+    -- may be written on the arrow: one written @%1 ->@ is linear, and uses
+    -- its parameter exactly once.
     Function
       { startPosition :: !position,
         parameter :: !(Type position),
         operatorPosition :: !position,
-        result :: !(Type position),
-        linear :: !Bool
+        multiplicity :: !(Maybe (Multiplicity position)),
+        result :: !(Type position)
       }
   | -- |
     -- > !t -> t
@@ -112,6 +112,7 @@ data Type position
       { startPosition :: !position,
         parameter :: !(Type position),
         operatorPosition :: !position,
+        multiplicity :: !(Maybe (Multiplicity position)),
         result :: !(Type position)
       }
   | -- |
@@ -138,7 +139,32 @@ data Type position
       { startPosition :: !position,
         parameterScheme :: !(Scheme position),
         operatorPosition :: !position,
+        multiplicity :: !(Maybe (Multiplicity position)),
         result :: !(Type position)
+      }
+  | -- |
+    -- > forall a. t
+    -- > (forall a. C a => t)
+    --
+    -- A type with a @forall@ of its own, where a type goes: after an arrow,
+    -- or in brackets as what a type is given, as in @[forall a. a -> a]@.
+    Quantified
+      { startPosition :: !position,
+        scheme :: !(Scheme position)
+      }
+  | -- |
+    -- > newtype (forall a. t)
+    -- > newtype (exists a. t)
+    --
+    -- An anonymous newtype, as QML's quantified types are: a type of its
+    -- own around what it holds, which is made and taken apart by saying
+    -- @newtype@, never by itself. What it holds is any type; one with a
+    -- forall is first-class polymorphism, and one with an @exists@ hides
+    -- the types it names. An existential's inner type is a 'Quantified'.
+    Anonymous
+      { startPosition :: !position,
+        existential :: !Bool,
+        inner :: !(Type position)
       }
   | -- |
     -- > 'C
@@ -206,11 +232,16 @@ instance FreeTypeVariables Type where
     List {element} -> freeTypeVariables element
     Tuple {elements} -> concatMap freeTypeVariables elements
     Call {function, argument} -> freeTypeVariables function ++ freeTypeVariables argument
-    Function {parameter, result} -> freeTypeVariables parameter ++ freeTypeVariables result
-    StrictFunction {parameter, result} -> freeTypeVariables parameter ++ freeTypeVariables result
+    Function {parameter, multiplicity, result} ->
+      freeTypeVariables parameter ++ freeMultiplicityVariables multiplicity ++ freeTypeVariables result
+    StrictFunction {parameter, multiplicity, result} ->
+      freeTypeVariables parameter ++ freeMultiplicityVariables multiplicity ++ freeTypeVariables result
     RegionFunction {parameter, region, result} ->
       freeTypeVariables parameter ++ freeTypeVariables region ++ freeTypeVariables result
-    SchemeFunction {parameterScheme, result} -> Scheme.free parameterScheme ++ freeTypeVariables result
+    SchemeFunction {parameterScheme, multiplicity, result} ->
+      Scheme.free parameterScheme ++ freeMultiplicityVariables multiplicity ++ freeTypeVariables result
+    Quantified {scheme} -> Scheme.free scheme
+    Anonymous {inner} -> freeTypeVariables inner
     Lifted {} -> mempty
     LiftedCons {} -> mempty
     LiftedList {items} -> foldMap freeTypeVariables items
@@ -220,32 +251,64 @@ instance FreeTypeVariables Type where
     Type {universe} -> freeTypeVariables universe
     Star {} -> []
 
+-- |
+-- A multiplicity written on an arrow.
+data Multiplicity position
+  = -- | @%1@, or the @⊸@ that has it.
+    Linear !position
+  | -- | @%m@: a multiplicity that is a type, such as @Many@, a variable or
+    -- @(MultMul m n)@.
+    Multiplicity !position !(Type position)
+  deriving (Show)
+
+-- |
+-- The arrow of a function, with the multiplicity written on it.
+parseArrow :: Parser (Maybe (Multiplicity Position))
+parseArrow =
+  asum
+    [ Nothing <$ token "->",
+      Just . Linear <$> position <* token' Lexer.LinearArrow,
+      Just <$> (Multiplicity <$> position <* token' Lexer.Multiplying <*> parse3 <* token "->")
+    ]
+
+printArrow :: Maybe (Multiplicity unit) -> Printed
+printArrow = \case
+  Nothing -> Printer.token "->"
+  Just Linear {} -> Printer.token' Lexer.LinearArrow
+  Just (Multiplicity _ multiplicity) -> mconcat [Printer.token' Lexer.Multiplying, print3 multiplicity, Printer.token "->"]
+
+freeMultiplicityVariables :: Maybe (Multiplicity position) -> [Marked.VariableIdentifier position]
+freeMultiplicityVariables = \case
+  Just (Multiplicity _ multiplicity) -> freeTypeVariables multiplicity
+  _ -> []
+
 -- type
 parse :: Parser (Type Position)
 parse =
   asum
-    [ position <**> try (strictFunction <$ bang <*> parse3 <*> position <* token "->") <*> parse,
+    [ quantified <$> position <*> Scheme.parseForall,
+      position <**> try (strictFunction <$ bang <*> parse3 <*> position <*> parseArrow) <*> parse,
       position
-        <**> try (schemeFunction <$> (betweenParens Scheme.parseQuantified <|> Scheme.parseLevity) <*> position <* token "->")
+        <**> try (schemeFunction <$> (betweenParens Scheme.parseQuantified <|> Scheme.parseLevity) <*> position <*> parseArrow)
         <*> parse,
-      arrow <$> parse1 <*> position <*> optional (asum [plainArrow <$> (token "->" *> parse), linearArrow <$> (token' Lexer.LinearArrow *> parse), Right <$> regionArrow])
+      arrow <$> parse1 <*> position <*> optional (asum [plainArrow <$> parseArrow <*> parse, Right <$> regionArrow])
     ]
   where
-    strictFunction parameter operatorPosition startPosition result =
-      StrictFunction {startPosition, parameter, operatorPosition, result}
-    schemeFunction parameterScheme operatorPosition startPosition result =
-      SchemeFunction {startPosition, parameterScheme, operatorPosition, result}
+    quantified startPosition scheme = Quantified {startPosition, scheme}
+    strictFunction parameter operatorPosition multiplicity startPosition result =
+      StrictFunction {startPosition, parameter, operatorPosition, multiplicity, result}
+    schemeFunction parameterScheme operatorPosition multiplicity startPosition result =
+      SchemeFunction {startPosition, parameterScheme, operatorPosition, multiplicity, result}
     regionArrow = (,) <$> (token' Lexer.OpenRegionArrow *> parse <* token' Lexer.CloseRegionArrow) <*> parse
-    plainArrow result = Left (False, result)
-    linearArrow result = Left (True, result)
+    plainArrow multiplicity result = Left (multiplicity, result)
     arrow typex _ Nothing = typex
-    arrow parameter operatorPosition (Just (Left (linear, result))) =
+    arrow parameter operatorPosition (Just (Left (multiplicity, result))) =
       Function
         { startPosition = startPosition parameter,
           parameter,
           operatorPosition,
-          result,
-          linear
+          multiplicity,
+          result
         }
     arrow parameter operatorPosition (Just (Right (region, result))) =
       RegionFunction
@@ -258,13 +321,12 @@ parse =
 
 print :: Type unit -> Printed
 print = \case
-  StrictFunction {parameter, result} -> mconcat [Printer.token "!", print3 parameter, Printer.token "->", print result]
-  SchemeFunction {parameterScheme, result} -> mconcat [Scheme.printParameter parameterScheme, Printer.token "->", print result]
+  StrictFunction {parameter, multiplicity, result} -> mconcat [Printer.token "!", print3 parameter, printArrow multiplicity, print result]
+  SchemeFunction {parameterScheme, multiplicity, result} -> mconcat [Scheme.printParameter parameterScheme, printArrow multiplicity, print result]
+  Quantified {scheme} -> Scheme.printParameter scheme
   RegionFunction {parameter, region, result} ->
     mconcat [print1 parameter, Printer.token' Lexer.OpenRegionArrow, print region, Printer.token' Lexer.CloseRegionArrow, print result]
-  Function {parameter, result, linear}
-    | linear -> mconcat [print1 parameter, Printer.token' Lexer.LinearArrow, print result]
-    | otherwise -> mconcat [print1 parameter, Printer.token "->", print result]
+  Function {parameter, multiplicity, result} -> mconcat [print1 parameter, printArrow multiplicity, print result]
   typex -> print1 typex
 
 -- infixed
@@ -287,6 +349,9 @@ parse2 = typex <$ token "type" <*> position <*> parse3 <|> foldl1 call <$> some 
 
 print2 :: Type unit -> Printed
 print2 = \case
+  Anonymous {existential = True, inner = Quantified {scheme}} ->
+    mconcat [Printer.token "newtype", Printer.token "(", Scheme.printExists scheme, Printer.token ")"]
+  Anonymous {inner} -> mconcat [Printer.token "newtype", print3 inner]
   Type {universe} -> mconcat [Printer.token "type", print3 universe]
   Call {function, argument} -> mconcat [print2 function, print3 argument]
   typex -> print3 typex
@@ -295,16 +360,20 @@ print2 = \case
 parse3 :: Parser (Type Position)
 parse3 =
   asum
-    [ variable <$> Marked.parse,
+    [ variable <$> ((:@) <$> position <*> Variable.parseTypeVariable),
       constructor <$> Marked.parse,
       -- A type operator written alone, in brackets.
       constructor <$> try (betweenParens ((:@) <$> position <*> Variable.parseTypeOperator)),
       unit <$> position <* try (betweenParens (pure ())),
+      -- A scheme with a context and no forall, in brackets. One with a
+      -- forall is a type 'parse' takes, in brackets as any type may be.
+      quantified <$> position <*> try (betweenParens Scheme.parseConstrained),
       arrow <$> position <* try (betweenParens (token "->")),
       tuple <$> position <*> betweenParens (Left <$> some (token ",") <|> Right <$> sepByComma parse),
       listing <$> position <* try (betweenBrackets (pure ())),
       list <$> position <*> betweenBrackets parse,
       star <$> position <* token "*",
+      anonymous <$> position <* token "newtype" <*> asum [try (betweenParens existential), (,) False <$> parse3],
       try $
         token "'"
           *> asum
@@ -328,6 +397,9 @@ parse3 =
     tuple _ (Right [e]) = e
     tuple startPosition (Right (e : e1 : es)) = Tuple {startPosition, elements = Strict.fromList'' e e1 es}
     star startPosition = Star {startPosition}
+    quantified startPosition scheme = Quantified {startPosition, scheme}
+    anonymous startPosition (existential, inner) = Anonymous {startPosition, existential, inner}
+    existential = (,) True <$> (quantified <$> position <*> Scheme.parseExists)
 
 print3 :: Type unit -> Printed
 print3 = \case

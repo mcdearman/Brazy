@@ -14,6 +14,8 @@ import qualified Data.Vector.Strict as Strict.Vector
 import qualified Semantic.Check.Instanciate.Class as ClassInstance
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Context (Context (..))
+import qualified Semantic.Check.Linear as Linear
+import Data.Foldable (traverse_)
 import Semantic.Check.Instanciate.Data (DataInstance (..))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import qualified Semantic.Check.Instanciate.Entry as EntryInstance (takenWith)
@@ -23,7 +25,6 @@ import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Check.Temporary.SelectorInfo as SelectorInfo
 import qualified Semantic.Tree.Info.Selector as Solved.SelectorInfo (SelectorInfo (..))
-import Error (unsupportedFeaturePolymorphicComponents)
 import Semantic.Check.Binding.Term (TermBinding (..), Type (..))
 import qualified Semantic.Check.Binding.Type as TypeBinding
 import qualified Semantic.Index.Constructor as Constructor
@@ -52,14 +53,18 @@ check ::
   Semantic.CallHead given layout' Resolve scope ->
   ST s (Given arguments layout s scope)
 check context@Context {termEnvironment} typex Semantic.Variable {variablePosition, variable = index} = do
-  let TermBinding binding = termEnvironment Term.! index
+  let TermBinding {typex = binding, counted} = termEnvironment Term.! index
+  -- A linear name's use is counted.
+  traverse_ (Linear.used context variablePosition) counted
   binding >>= \case
     Wobbly scheme -> do
       (typex', instanciation) <- Unify.instanciate context variablePosition scheme
+      typex' <- Linear.weakened context typex'
       Unify.unify context variablePosition typex typex'
       pure $ variable context variablePosition index instanciation
     Rigid scheme -> do
       (typex', instanciation) <- instanciate context variablePosition scheme
+      typex' <- Linear.weakened context typex'
       Unify.unify context variablePosition typex typex'
       pure $ variable context variablePosition index instanciation
 check context@Context {typeEnvironment} typex Semantic.Constructor {constructorPosition, constructor = index} =
@@ -72,7 +77,9 @@ check context@Context {typeEnvironment} typex Semantic.Constructor {constructorP
       Simple.Data.instanciate ConstructorInstance.Build context constructorPosition datax
     let instancex = constructors Strict.Vector.! constructorIndex
         base = DataInstance.constructed instancex typeIndex
-        typex' = ConstructorInstance.function instancex base
+    -- A constructor is linear in what it holds, and may be used where a
+    -- function that is not is wanted.
+    typex' <- Linear.weakened context (ConstructorInstance.function instancex base)
     ConstructorInstance.mark context instancex
     Unify.unify context constructorPosition typex typex'
     constructorInfo <- ConstructorInstance.built context instancex
@@ -102,7 +109,8 @@ check
           pure $ case selectorInfo of
             Solved.SelectorInfo.Uniform {} -> Solved.SelectorInfo.Constrained {instanciation}
             Solved.SelectorInfo.Newtype -> Solved.SelectorInfo.ConstrainedNewtype {instanciation}
-            _ -> unsupportedFeaturePolymorphicComponents selectorPosition
+            Solved.SelectorInfo.Disjoint {select} -> Solved.SelectorInfo.ConstrainedDisjoint {select, instanciation}
+            other -> other
       pure $ \arguments ->
         Solved.Selector
           { selectorPosition,

@@ -866,17 +866,71 @@ The order to take it in:
         needed of it is what it requires. `Eq` and `Ord` look at two values
         with the evidence of the first, so a constructor that hides a type
         and requires something cannot be compared (test `derive-required`)
-  - [ ] What is not done. The other classes are not derived for a type
-        with a constructor that requires a class: `Read`, `Enum`, `Bounded`
-        and `Ix` would make values, and have to give the evidence, and
-        `Functor` and the rest would make them at other types. A branch
-        that cannot be reached is taken without a word, where GHC warns.
-        Where that is found is plain: making a type that is matched the
-        same as what a constructor makes (`Semantic.Unify.refine`) meets
-        two types that cannot be the same. But the checker has no way to
-        say anything but an error: it is cells checked when first needed,
-        across every module, and a warning would have to be kept with what
-        is checked and gathered where the compiler reports
+  - [x] The other classes, for a type with a constructor that requires a
+        class (test `derive-constrained`; bad tests `DeriveRequiredLast`,
+        `DeriveMadeIndexed`, `DeriveMadeHidden`, `DeriveRequiredMissing`).
+        The decision is made per class by what its derived code does with
+        a constructor. Code that only looks at a value (`Show`, `Eq`,
+        `Ord`, as before, and `Foldable`) takes it apart and needs nothing
+        the constructor requires, or uses the evidence the value holds.
+        Code that makes a value (`Read`, `Bounded`, `Enum`, `Ix`'s way
+        back, `Functor`, `Traversable`) has to give the constructor its
+        evidence, and has none of its own: it asks the instance for it
+        (`Semantic.Check.Temporary.Pattern.building`). So an instance from
+        a `deriving` clause of these classes requires what each
+        constructor requires, beside what the fields need, and one written
+        on its own line has to say so or is refused (`ConstraintError`).
+        This is sound when the evidence the instance has is the evidence
+        the constructor needs, which holds when the constructor makes the
+        type at the type's own parameters. So derived code refuses
+        (`CannotDerive`) to make a value with a constructor that makes its
+        type at types of its own choosing (`Number :: Int -> Number Int`),
+        hides a type, or says two types are the same: it would make a
+        value of a type nothing says, or of the wrong type. Master took
+        `deriving (Read)` for such a constructor, and `read "Number 3" ::
+        Number Bool` gave a value of the wrong type; that is now refused.
+        `Functor` and `Traversable` make the constructor again at another
+        last parameter, so they are refused where it requires something of
+        the last parameter (`fmap show (Shown x)` would need `Show` of the
+        new type, which nothing gives) or of a type it hides; a
+        requirement of the other parameters is fine
+        (`Keyed :: Ord k => k -> a -> Keyed k a` derives all three).
+        Alternatives: Read and Bounded could pick the constructor's evidence
+        from a context made at the result type, which is the same as what
+        is done here for an ordinary constructor; refusing the whole class
+        for any constructor with a context, as before, was the other way.
+        A field of a constructor declared with its whole type is now read
+        in the type's parameters by `Functor` too
+        (`Core.Tree.Constructor.inParameters`, shared with what an instance
+        from a clause requires): `data P a where P :: l -> a -> a -> P a`
+        derived `Foldable` that folded the wrong fields before
+- [x] Warnings from the checker, and a warning for a branch that can never
+      be reached (G2), as GHC's `-Winaccessible-code` has it. The checker
+      is cells checked when first needed, across every module
+      (`Graph.Topological`), so it cannot stop to say anything. The cells
+      now share one list to put warnings in (`loebCollecting`, reached
+      through the context's `warnings`), and checking gives back the
+      modules and that list (`Semantic.Check.Go.Module.check`). The list is
+      read when it is first looked at, so `Main` looks at it once the
+      modules are checked through: after `--check`, beside the warnings of
+      Sequent for a native program or an object, after the LLVM for a whole
+      program, and when a program run on AxCut ends. Warnings are said in
+      the order of where they are, each once (`Semantic.Check.Warning`).
+      A match on a constructor warns where the type it makes and the type
+      of what is matched cannot be the same (`Semantic.Unify.refined`: two
+      different type constructors, or a variable that would be a type it is
+      part of), and so does a written signature whose equality constraints
+      cannot hold, `(Int ~ Bool) =>` (test `gadt-unreachable`; tools/test.sh
+      checks that each line marked "never" there is warned of and nothing
+      else)
+  - Decisions. A warning is not an error and stops nothing; there is no
+    flag to turn one into an error or off. An equation in an instance's
+    method or an annotation that cannot hold is not warned of: only what a
+    signature of a declaration says (a class's method can be meant for only
+    some instances). Derived instances look at every constructor and warn of
+    nothing. A list shared by the cells was chosen over keeping warnings in
+    each checked declaration, which would have meant a field in every kind
+    of checked tree that holds a match, for the same result
 - [x] Equality constraints, `(a ~ b) =>`, in the type of a function, a
       local binding, a class's method, an instance, an annotation, an
       argument's scheme and a field's scheme, checked as the GHC paper
@@ -948,12 +1002,15 @@ The order to take it in:
       mostly writes `C $ x` for these, so the last thing a constructor is
       given may be given through a function whose type says it can only
       apply (test `polymorphic-components`)
-  - [ ] What is not done. Such a constructor cannot be used without what it
-        holds there, as a function. A selector cannot take out something
-        whose type requires something: a pattern has to. Nothing but a name
-        can be matched against such a thing, a binding cannot name one, a
-        constructor declared with its whole type cannot hold one by name,
-        and no instance is derived for a type that holds one
+  - [x] What was not done is done now (P4 under "First-class polymorphism
+        and subsumption" in Track B): such a constructor is a function
+        whose parameter has the field's scheme, so it can be used without
+        what it holds, given fewer arguments, or given to `map`; a selector
+        takes out a field with a context in any place; a match inside one
+        takes it with evidence; a GADT record field may have a scheme. No
+        instance is derived for a type that holds one, since the class is
+        not had by the polymorphic type (a precise ConstraintError, as in
+        GHC)
 - [x] An instance that requires a parameter to be a particular type,
       `instance (logical ~ Void) => Functor (TypeF logical)`. Eight
       instances in the compiler's source are written this way. Such a
@@ -2208,11 +2265,13 @@ Missing:
       nothing; one on a lazy pattern is only the lazy pattern, where GHC
       evaluates first, and one inside a lazy pattern does nothing (test
       `bang-patterns`, which agrees with GHC)
-- [ ] Strict functions. In Hazy's README this is the type `!a -> b`, a
-      function that is given its argument evaluated: it is parsed, and
-      refused where it is checked. A strict field in a GADT constructor's
-      type, `C :: !Int -> T`, works already. What a strict function type
-      means is Freddy's strictness in types (Track B)
+- [x] Strict functions. In Hazy's README this is the type `!a -> b`, a
+      function that is given its argument evaluated. It is one case of a
+      parameter with a scheme of its own: the parameter's scheme is `!a`
+      (see "First-class polymorphism and subsumption" in Track B). A
+      strict function is not used where a lazy one is wanted, nor the other
+      way round, as Freddy asked on Dec 26 (P2 in Track B; tests
+      `strict-functions`, `subsumption`)
 - [x] Remaining builtin instances. Programs that use the standard classes
       on the standard types (tuples to twelve, functions, `Maybe`,
       `Either`, `Ordering`, `()`, the numbers, words and `Int`s of each
@@ -2274,6 +2333,48 @@ Planned toggles and TODOs:
       `headerless-module`, which agrees with GHC)
 - [x] Top-level documentation for every module. Each module of the
       compiler says, above its header, what it is for and where it sits
+      (Dec 26: `Verbose`, `Core.Tree.Expression1` and
+      `Semantic.Check.Go.Constraints` had none, or a plain comment, and
+      have it now; `Syntax.Linear` (since replaced by
+      `Semantic.Check.Linear`), `Sequent.Common` and
+      `Semantic.Check.Warning`, which came later, have `UnorderedRecords`
+      for their records)
+- [x] `forall` is an ordinary name of a term (Dec 26, audit). Hazy's lexer
+      reserved it everywhere, so `let forall = 3` did not parse; Haskell
+      2010 reserves it nowhere, and GHC only in types. It is now lexed as a
+      variable, and a type takes it as the start of a scheme and never as a
+      type variable (`Syntax.Variable.parseTypeVariable`). Tests: run test
+      `haskell2010-names` (a top-level function, a parameter, a `let` and a
+      generator named `forall`), `test/bad/parse/ForallTypeVariable.hs`
+- [x] The monomorphism restriction's second rule (Dec 26, audit). A
+      definition at the top of a module that the first rule keeps from
+      being generalized, as `x = 1 + 2` is, was defaulted as soon as it was
+      checked, so a use at `Int` elsewhere in the module was refused. The
+      report (4.5.5, rule 2) works out such type variables from the whole
+      module first. Declarations here are checked when they are first
+      needed, so there is no moment when a module is done; what stands for
+      it is the moment a type variable of the top of a module would be
+      defaulted (`Semantic.Check.Context.settle`, called from
+      `Semantic.Unify.Solve`): every definition of the module that is not
+      being checked already is checked first, and while a group of
+      definitions at the top is solved, the others see it at the types it
+      is being solved at, as definitions in a `let` see each other's
+      (`Semantic.Check.Monomorphic`). Only a type variable of the top of a
+      module does this, and those exist only while the group they belong
+      to is solved, so nothing else is checked in another order. Another
+      module sees the type after defaulting, as the report says of what a
+      module exports. Tests: run test `monomorphism-module` (an `x` that a
+      later signature makes an `Int` though `show` and an instance use it
+      first, a `Double` worked out the same way, and ones that are
+      defaulted), `test/bad/check/MonomorphicTwoTypes.hs` (uses at `Int`
+      and `Double`).
+
+      Alternatives: checking each module's declarations in the order of
+      their dependencies and defaulting at its end, as GHC does, would
+      undo the lazy table that lets declarations of every module be checked
+      as they are needed; giving the restricted definition's type to its
+      users unsolved, without defaulting until Core is made, would let
+      another module work it out too, which the report does not.
 
 ## Track B: further experiments
 
@@ -2410,7 +2511,56 @@ declaration in a class's default obeys the strict rules.
 - The check for local cycles is where Core is made, not in the checker,
   because only Core has the uses in a form small enough to walk; so
   `--check` alone does not report it, as with `InvalidInline`.
-- [ ] Carry strategies through Core into Sequent
+- [x] Carry strategies through Core into Sequent. Two places, as the
+      design above says: what a strict binder holds is never a thunk.
+  - A strict local definition that is a group of its own (it uses no
+    definition that uses it, through lambdas or not) is evaluated where its
+    group is made and bound by value, `mu~ !x`, instead of being a thunk in
+    the `let`'s `LetRec` that was forced on entry. The `let` is made group
+    by group, in the order of `Core.Tree.Declarations.groups`, so that a
+    by-value name is bound before any function or thunk that refers to it
+    is made. A strict definition that is a lambda is a function, which is a
+    value, and is not forced either. What is left a thunk and forced is a
+    strict definition that uses itself, or another that uses it, through a
+    lambda, and every strict definition of a `let` that has local instances,
+    whose uses are not looked at (`Sequent.FromCore.generateDeclarations`).
+    A local of an unboxed type (K4 to K6) is never a thunk either: in its
+    group's place it is worked out and bound as its words, after whatever
+    it needs, and one that gets back to itself, or is in a group of more
+    than one, has no value and stops the program with `<<loop>>`, as
+    `Sequent.FromCore.entering` does where a `let` has local instances
+    (chosen when this was merged with K4 to K6). One that uses itself
+    other than through a lambda is refused at compile time already
+    (`StrictRecursive`), so this is only met through a lambda, where a
+    boxed strict local would be a thunk forced after its group. The
+    alternative would be to refuse any unboxed local in such a group.
+  - A lambda at the head of a definition binds a parameter by value where
+    the definition's type says it is strict, as `!a -> b` does, or a scheme
+    at the strict levity once a class's default is put in an instance
+    (`Sequent.FromCore.lambdaWith`, `strictParameters`). That holds for the
+    definitions of a module and of a `let`, and for an annotated expression.
+    The callee then never forces it. It is sound because every call of a
+    function of such a type is one the checker marked to evaluate its
+    argument first (`Semantic.Evaluated`, `Semantic.EvaluatedAt`), and the
+    calls the compiler makes itself keep to that: the parameters
+    `Core.Eta` adds to a definition written with fewer arguments are
+    lambdas at its head, so they are bound by value by the same rule and
+    hand values on; the clauses of a definition with different numbers of
+    arguments are called with its own parameters; a function that is put
+    where it is called (`inline`) is compiled as a lambda that binds by
+    need; `Sequent.Hoist` makes captured names parameters by need, which
+    may hold values; and `Sequent.Inline` only writes an argument in place of
+    a by-value parameter when it is a name or a number, which here is a
+    name bound by value. A binder by need may always be given a value, so
+    anywhere the type is not known, as in an instance's method or a lambda
+    inside an expression, the parameter stays by need.
+  - Test `strict-values`; `tools/test.sh` checks with `--debug-sequent`
+    that its strict parameter and its strict local are never forced (with
+    the compiler before this, the parameter was forced on each use).
+  - What is not done: a class method's parameters (`m :: !a -> Int`) are
+    bound by need in the instances' definitions, as the method's type is not
+    looked at there; and a lambda that is not at the head of a definition,
+    as one a `case` gives back, binds by need.
 - [ ] Tests that tell by need from by name by counting evaluations, since
       their output is otherwise the same
 - [ ] Multi-argument functions: a function of known arity called with all its
@@ -2557,38 +2707,187 @@ made, and notes that linear and uniqueness types are not the same thing: a
 linear function promises to use what it is given once, and a unique value
 is one that nothing else holds. Reuse wants the second.
 
-- [x] R1. Linear arrows, checked, changing nothing (README, "Linear
-      Types"). `a %1 -> b` under the `LinearTypes` pragma, lexed as GHC
-      has it: a `%` straight before a `1`, with an arrow after them. The
-      arrow is a `Function` with `linear` set in the syntax, and is resolved
-      as any other, so the LLVM of a program is the same with and without
-      its `%1`s (checked by hand on the `linear-types` test). The check,
-      `Syntax.Linear`, runs on each module's syntax where the pragma is on,
-      before names are resolved: each clause of a function whose signature
-      has a linear arrow, top level or local, uses each linear parameter
-      exactly once in each branch, and what a case takes apart of a linear
-      value is linear in turn (tests `linear-types`, bad tests `Linear*`).
-      Not done, and refused where it is met rather than let through:
-  - A linear name may only be given to a constructor or to a function whose
-    signature, in the same module, is linear in it. A function of another
-    module is not known to be, so the check would have to run after names
-    are resolved, with the signatures of every module, to know it.
-  - A lambda, a local definition, a guard, a do block or a comprehension
-    that uses a linear name is refused. GHC allows a lambda whose own arrow
-    is linear, and a `let` used once; both want the multiplicity of the
-    arrow in the types, so that the checker works it out.
-  - An operator chain of more than two operands, unless every operator is a
-    constructor, since fixities are not known before names are resolved.
-  - Multiplicity polymorphism, `a %m -> b`, and `%Many`.
-  - Classes and instances: a method's signature is not looked at.
-  - A constructor is taken as linear in all its fields, as GHC takes one
-    declared without a signature of its own; one declared with `->` in a
-    GADT is taken as linear too.
+- [x] R1. Linear types, counted by the type checker, changing nothing in
+      the code that is made (README, "Linear Types"). Under the
+      `LinearTypes` pragma an arrow may be written `a %1 -> b`, GHC's
+      `a ⊸ b`, `a %Many -> b`, `a %m -> b` for a multiplicity variable, or
+      `a %(MultMul m n) -> b`. Freddy's notes (Dec 24: wary of linear types
+      changing generation, and linearity is not uniqueness; Dec 26: his
+      `multiplicity :: a %x -> a` example, and "I limit multiplicity to have
+      a closed world of One or Many. This allows boolean unification to be
+      used for type checking linear types") are what this follows. Tests:
+      `linear-types` (every construct, with a module of linear functions,
+      `Pairs`), `linear-multiplicity` (multiplicity polymorphism and
+      inference), round trip tests `MultiplicityProduct` and
+      `MultiplicityBranches`, and bad tests `Linear*` (26 of them).
 
-  Doing it properly is putting the multiplicity in Core's arrow, a type of
-  kind `Multiplicity` that unifies as `One`, `Many` or a variable, and
-  counting uses as the checker goes. Since that would change the type of
-  every function, it is left until it is wanted.
+  *The arrow.* Core's `Function` and `SchemeFunction` carry the arrow's
+  multiplicity, first: `Function multiplicity parameter result`. It is the
+  one thing on the arrow beside the parameter. Strictness and levity stay
+  in the parameter's scheme (`Forall.function`, `!a -> b` is a
+  `SchemeFunction` whose scheme is strict) and representation stays in
+  kinds (PR 167 puts nothing on the arrow). A multiplicity is a type of its
+  own kind, `Multiplicity` (a constant of `Core.Tree.Type`, as `Levity`
+  is), whose only members are `One` and `Many`, built from them with
+  `MultMul` (GHC's name for the product), `MultMin`, `MultXor` and
+  `MultNot`; `GHC.Types`, a new module of the runtime, exports them all,
+  so `import GHC.Types (MultMul)` is the same line in Brazy and in GHC.
+  `a -> b` is `Many`, and the type `(->)` alone is the arrow of `Many`.
+  The kind's two members make a multiplicity a Boolean: `One` false,
+  `Many` true, the product is or, and that one multiplicity is at most
+  another (`One` is below `Many`) is implication, which is the equation
+  `q = MultMul p q`. `Semantic.Unify.Region` does Boolean unification for
+  both of its algebras now, regions and multiplicities, with the same port
+  of Freddy's unifier; one made with an operator goes to it, `One` and
+  `Many` alone are unified as any constructor, so a program's plain
+  arrows cost nothing more than before.
+  - *Alternatives.* A multiplicity in the scheme of the parameter, beside
+    the levity (`Value {levity, multiplicity}`): it would keep `Function`
+    as it was, but a plain `Function` would have to be `Many` and a linear
+    one a `SchemeFunction`, two shapes for one arrow, which is what the
+    brief said to avoid. GHC's `FUN m a b`, a type constructor given the
+    multiplicity: it makes `(->)` partial application and instances on
+    arrows simple, but every pass that takes arrows apart would read
+    `Call (Call (Call FUN m) a) b`. An open kind of multiplicities, with
+    `Zero` or `Affine` among them: not a Boolean, so not solved by this
+    unifier, and Freddy's note is for the closed world.
+
+  *Counting* (`Semantic.Check.Linear`, with what it keeps in
+  `Semantic.Check.Binding.Linear`). The checker counts as it goes, as
+  Linear Haskell does, but splits Linear Haskell's usage environments
+  into what can be known without types and what cannot:
+  - How many times a name is used in each branch is counted with a plain
+    counter per name (the context holds the counters in scope), set back
+    for each branch of a `case`, conditional, guards, multiway `if`, a
+    function's clauses and a lambda case, and joined after: the same
+    count in each, or uneven.
+  - Each use is inside the arguments of some functions. The context holds
+    the multiplicities of the arguments it is inside (`scaled`), and each
+    use asks that their product be at most what the name is bound at. A
+    product of different branches is the greatest of them, so this is
+    Linear Haskell's condition that the sum of the uses is at most the
+    multiplicity, once the count says the name is used once in each
+    branch; where it is used more often, or unevenly, or not at all, what
+    it is bound at has to be `Many`, which `close` asks where its scope
+    ends. Each condition is a Boolean equation, solved by the unifier at
+    once, in the scope it belongs to.
+  - A name bound by a function's parameter is bound at the arrow's
+    multiplicity, and what its pattern names in turn; a field's
+    multiplicity is multiplied in (a field that is not linear is bound at
+    `Many`). A `case` takes what it takes apart at a multiplicity of its
+    own, worked out from what its patterns name, so `case p of (x, ()) ->
+    x` uses a linear `p` once. A local definition (in `let`, `where`, a
+    `do` or a guard) is bound at one of its own, and what it is defined
+    as is inside it, so `let y = x in y` uses `x` once and a local
+    function that holds a linear name may be called once. GHC 9.12 does
+    the same for `let` and `where`.
+  - A pattern of what may be linear has to keep all of it: `_`, a record
+    pattern that leaves a field out, a lazy pattern and `x@p` make it
+    `Many`. What may be used more than once is inside `Many`: a guard or
+    a pattern guard, what comes before and after in a `do` block (the
+    monad's bind is not linear), a comprehension, the base of a record
+    update, what `negate` and `runST` are given; a selector is a plain
+    function.
+  - Where no signature says, arrows are of new unknowns (a lambda's, a
+    lambda case's, a section's, a function's with no signature), worked
+    out and generalized as any type is, so `composed f g x = f (g x)` is
+    worked out to be `(b %m -> c) %k -> (a %n -> b) %(MultMul m s) -> a
+    %(MultMul (MultMul n m) t) -> c` and can be given where a linear
+    composition is wanted. A multiplicity still unknown that has to be at
+    least another is made their product with a new one, the most general
+    answer and the plainest to read (`Region.atMost`). An unknown left
+    over is `Many`. Where `LinearTypes` is off nothing is counted and
+    every new arrow is `Many`, so programs without the pragma check as
+    they did.
+  - A constructor is linear in its fields, as in GHC. A field declared with
+    its type may say otherwise, `C :: a %Many -> T`, and where `LinearTypes`
+    is on a field declared with a plain arrow is not linear, as in GHC; a
+    field of a constructor declared the usual way is always linear.
+  - A function may be used where one of more multiplicity is wanted: a use
+    of a variable or a constructor takes each arrow of what it is, after
+    any number of arguments, to be a new unknown at least what it is
+    (`weakened`; one still to be worked out is left as it is), and
+    subsumption at what a call gives asks the arrow's multiplicity to be
+    at most the one wanted. So `map Just xs` and `map swap ps` are taken,
+    where GHC 9.12 takes the first only.
+  - Class methods are checked against their signatures as any definition
+    is, and an imported function's type says what it is linear in.
+  - *Alternatives.* Usage environments returned by every function of the
+    checker, as GHC and the paper do: each function of 30 modules would
+    give back a map from names to multiplicities, and names are indexes
+    that shift with each scope. Counting in a pass of its own after the
+    checker: the multiplicities of what is applied are only known while
+    the checker works, so unknown multiplicities could not be worked out
+    from uses. A check of the syntax, as R1 first was: it could not see another
+    module's functions, lambdas or local definitions.
+
+  *Generated code.* Nothing is made of a multiplicity once the program is
+  checked: Sequent, AxCut and LLVM take arrows apart as they did. The LLVM
+  of `linear-types` and of `linear-multiplicity` (1.1 MB and 0.8 MB) is
+  byte for byte the same as that of the two programs with every `%1`,
+  `%m`, `%(MultMul m n)`, `%Many` and `⊸` taken out and the pragma line
+  left blank, and the same as master's compiler makes of those;
+  `tools/test.sh` checks the first of these each time it runs.
+
+  *GHC and the closed world.* Freddy's example, `multiplicity :: a %x -> a;
+  multiplicity x = x`, is taken by GHC 9.12.4 (`~/bin/ghc`) as it is by
+  Brazy: it compiles and prints `'c'`. So it is not where the two differ.
+  They differ where a multiplicity is a product. This compiles unchanged
+  in both:
+
+  ```haskell
+  {-# LANGUAGE LinearTypes #-}
+  module Main where
+
+  import GHC.Types (MultMul)
+
+  compose :: (b %m -> c) -> (a %n -> b) -> a %(MultMul m n) -> c
+  compose f g x = f (g x)
+
+  main :: IO ()
+  main = print (compose (+ 1) (* 2) (3 :: Int))
+  ```
+
+  Brazy runs it and prints `7`. GHC 9.12.4 refuses it:
+
+  ```
+  Main.hs:7:13: error: [GHC-25897]
+      * Couldn't match type `n' with `m' arising from multiplicity of `x'
+        `n' is a rigid type variable bound by
+          the type signature for:
+            compose :: forall b (m :: GHC.Types.Multiplicity) c a
+                              (n :: GHC.Types.Multiplicity).
+                       (b %m -> c) -> (a %n -> b) -> a %(MultMul m n) -> c
+  ```
+
+  GHC's solver turns the condition that `x` is used at most at `MultMul m
+  n` into an equation of `m` and `n` and gives up; with `MultMul n m` it
+  refuses it the same way. In the closed world the condition is `MultMul
+  (MultMul n m) (MultMul m n) = MultMul m n`, which holds whatever `m` and
+  `n` are. GHC 9.12.4 also refuses `either' :: (a %m -> b) -> (a %n -> b)
+  -> Bool -> a %(MultMul m n) -> b; either' f g c x = if c then f x else g
+  x` ("Couldn't match type `n' with `m'"), `twice :: (a %m -> b) -> a
+  %(MultMul m m) -> b; twice f x = f x` ("Couldn't match type `m' with
+  `MultMul m m'"), and `linearly = composed` where `composed` has no
+  signature ("Couldn't match type `Many' with `One'": GHC works out no
+  multiplicities for a definition with no signature). Brazy takes all four
+  (test `linear-multiplicity`).
+
+  Not done, or done differently from GHC:
+  - A multiplicity on a `let`, `let %1 x = ...`, is not written: a local
+    definition's is always worked out.
+  - Pattern bindings are lazy, so what one takes apart is at `Many`: the
+    right-hand side a pattern binding's names share is never counted as
+    used, and so has to be `Many`.
+  - A `do` block with a monad whose bind is linear (GHC's `QualifiedDo`)
+    is not known: everything after an action is at `Many`.
+  - The types that Boolean unification works out may be written with
+    `MultMin` and `MultNot`, as regions are with `/\` and `Not`: either'
+    with no signature is worked out to be at `MultMul m (MultMul s (MultMin
+    n (MultNot m)))`, which is `m`, `n` or more, written as the unifier
+    found it.
+  - Mutually recursive local definitions, and the names a pattern binding
+    makes, are not counted as one: they are bound at `Many`.
 
 - [ ] R2. Uniqueness, studied before anything is made of it. No code is
       changed by this step; this is how it would go.
@@ -2660,16 +2959,20 @@ is one that nothing else holds. Reuse wants the second.
 - **Linearity in the type system.** Aith has linear types at the inline level
   (multiplicity on the arrow, as in Linear Haskell) and unique types at the
   runtime level. The linear IR already tracks last use dynamically; types
-  would let the compiler guarantee reuse and drop the count checks. Begun:
-  see "Linearity and uniqueness" above.
+  would let the compiler guarantee reuse and drop the count checks. Linear
+  types are done (R1, Dec 26: multiplicity on Core's arrow, counted by the
+  checker); uniqueness, which reuse wants, is R2. See "Linearity and
+  uniqueness" above.
 - **Boolean unification.** Aith's mechanism for checking linearity and
   regions while keeping principal types. A prerequisite for the item above
   and for regions. Done for regions (B1, B2, Dec 24): `Semantic.Unify.Boolean`
   is a port of Freddy's `Boolean_Unification` (commit 23366bf), stricter and
   writing each answer into its unknown's box in `ST`, and
   `Semantic.Unify.Region` uses it where a region is written with an
-  operator. Not done: linearity, and showing a worked out region more
-  simply than as a sum of products where or and and do not do.
+  operator. Done for linearity too (R1, Dec 26): a multiplicity is `One`
+  or `Many`, so the same unifier works multiplicities out. Not done:
+  showing a worked out region or multiplicity more simply than as a sum of
+  products where or and and do not do.
 - **Representation through kinds.** A type's kind says how its values are
   kept, so unboxed values are typed without monomorphization. Built: see K4
   under "Unboxed types and struct".
@@ -2717,11 +3020,388 @@ is one that nothing else holds. Reuse wants the second.
   state of `ST` is a region, `r \/ s` and `r /\ s` are builtin, and
   `Control.Monad.ST.Region` has `region`, `Pointer` and `new`, `read`,
   `write` and `modify`; `a -[s]> b` is `a -> ST s b` under the `Regions`
-  pragma. Not done: a region is not yet memory of its own that is given
-  back whole where `region` ends, so a pointer is reference counted as an
-  `STRef` is; arrays in a region; and Aith's direct ST arrows, which run
-  their effects when applied rather than giving an action.
-- **First-class polymorphism** beyond polymorphic components.
+  pragma.
+
+  - [x] A4. All of a region can be written (Dec 26, Freddy asked "Is there
+        syntax for false, true and ! (not) for lifetimes?"). The checker
+        already worked regions out with false, true and exclusive or, and
+        could show them, but a program could not write them. Now
+        `Control.Monad.ST.Region` exports, besides `\/` and `/\`:
+        `Nowhere`, the empty region (false); `Everywhere`, the whole one
+        (true); `Not r`, everything not in `r`; and `r <+> s`, exclusive or,
+        `infixr 2` as `\/` is. Errors show types as a program writes them:
+        builtins unqualified (`ST`, not `Hazy.ST`), the operators of regions
+        between what they are given, bracketed where they must be or where
+        or and exclusive or are mixed, and a worked out region with `Not`
+        where it reads better than exclusive or (`Semantic.Unify.Boolean.shape`
+        now tries an atom's negation too). The test suite checks that a type
+        an error shows can be written back as a signature and is then shown
+        the same (`test/roundtrip`, "Round Trip" in `tools/test.sh`); tests
+        `region-syntax`, `test/good/RegionLaws.hs` (contradiction, excluded
+        middle, double negation, De Morgan, units, exclusive or), and
+        `test/bad/check/RegionNot.hs`, `RegionNowhere.hs`, `RegionXor.hs`.
+
+        The spelling, and what was turned down:
+        - Names that read as places, `Nowhere` and `Everywhere`, since a
+          region is a set of places and `ST Nowhere a` reads as an action
+          that touches nothing. Turned down: `True` and `False` (types of
+          those names would be confused with the constructors, lifted or
+          not, and GHC's DataKinds reads an unticked `True` in a type as the
+          lifted one); `None` and `All` (`All` is `Data.Monoid.All`, so a
+          module importing both could not write it unqualified); Aith's
+          `true` and `false` (a type is not lower case in Haskell).
+        - `Not r`, a type constructor, since Haskell has no prefix operators
+          in types. Turned down: Aith's `!r` (a `!` is strictness where a
+          type starts, so `ST (!r) a` already means something else to the
+          parser, and `f :: !r` would be ambiguous); `~r` (laziness, as in
+          `~!s`); `¬r` (not ASCII, and needs a lexeme of its own).
+        - `<+>` for exclusive or, the sum of the Boolean ring as `+` is in
+          `Semantic.Unify.Boolean`, and as Aith wrote it `(+)`. Turned down:
+          `+` (GHC uses it for numbers in types, and it reads as union);
+          a prefix `Xor r s` (it is shown often, as a sum of products, and
+          reads better between its two); Aith's `&` and `|` for and and or
+          (`|` is reserved in Haskell, and `\/` and `/\` were already
+          there). It is at the precedence of `\/`, as Haskell has no level
+          between 2 and 3, so `r <+> s \/ t` is `r <+> (s \/ t)`; that is
+          why errors bracket the two when they are mixed.
+
+  - [x] A5. Pointers and ST arrows are the compiler's own (Dec 26, Freddy:
+        "I want to make ST arrows and region type checked pointers builtins
+        like in Aith"). `Pointer r a` is a builtin type
+        (`Type2.Pointer`, `Builtin.Pointer`), with no constructors, made
+        and used by primitives of `Hazy` that have its safe types:
+        `primPointerNew :: a -> ST (r \/ s) (Pointer r a)`,
+        `primPointerRead`, `primPointerWrite` and `primPointerSame`, which
+        `Control.Monad.ST.Region` gives out as `new`, `read` and `write`.
+        Before, it was a type of the library over the untyped references
+        of `Hazy`, which say nothing of regions. Its `Eq` is a builtin
+        instance (`Hazy.Helper`'s `HelperPointer`), so pointers of two
+        regions are never compared. The ST arrow `a -[s]> b` is the
+        builtin type `Type2.STArrow` given its parameter, region and
+        result, no longer resolved to `a -> ST s b`: the unifier takes the
+        two to be the same (`Semantic.Unify.Type.stArrow`), and so does
+        `function`, which applications ask, so an ST arrow is given where a
+        function whose result is an action is wanted and the other way
+        round. A type is kept as it was written, so an error shows
+        `(a -[s]> ()) -> a -[s]> ()` as it was written (round trip test
+        `STArrow`). Core keeps it too, and after checking only a foreign
+        import's type is looked into, which refuses an ST arrow as it
+        refuses any `ST` type. Tests `region-builtins`, `test/bad/check/
+        STArrowResult.hs` and `PointerEqual.hs`.
+
+        The syntax stays `a -[s]> b` behind the `Regions` pragma: `-[`,
+        `]` and `>` are tokens Haskell already has, the region sits where
+        Freddy's sketch put it, and nothing in Haskell 2010 is written so
+        (`x -[1] !! 0` is still an expression). Freddy's `Int* [s]` is
+        `Pointer s Int`, since a type is applied before what it is given
+        and `*` is a kind in GHC, and `*x` is `read x`, since `(*x)` is a
+        section.
+
+        Not taken: Aith's direct-style arrows, whose effects happen when
+        they are applied, with no action in between. In Haskell an `ST`
+        action is a value that `>>=` runs, and a lazy program decides when
+        an application is evaluated, not where it is written; effects on
+        application would need an effect on every expression and a strict
+        order of evaluation, which is Aith's world and not Haskell 2010's.
+        An ST arrow here is the function whose result is that action, as
+        Haskell's `ST` already has it, and the checker knows it as such.
+
+  - [x] A6. A region with memory of its own (Dec 26, Freddy: "The rest of
+        legacy Haskell can stay reference counted as more of these region
+        primitives get added"). `arena :: (forall r. Arena r -> ST (r \/ s)
+        a) -> ST s a` runs an action in a new region, as `region` does, and
+        gives it the region's memory; `allocate :: Arena r -> a -> ST (r \/
+        s) (Pointer r a)` makes a place there. The places are given back
+        together when the action is over, and are not reference counted:
+        the types say that nothing of `r` is part of what the action gives,
+        so nothing touches a place after that. Everything else, `new`'s
+        pointers too, is counted as before. In the Rust runtime
+        (`heap.rs`, "Regions"), a region is a number and a list of its
+        places; a place is a block of one field like a reference's, so
+        `read`, `write` and `==` are the same primitives, with a header
+        whose top bit says it is not counted, so the compiled code's
+        `hazy_share` and `hazy_erase` skip it. When the region ends, each
+        place gives up what it holds and is kept for later regions. Places
+        that refer to each other, which counting could never give back,
+        are given back too (test `region-memory`, `ring`). The checks of
+        `HAZY_CHECK` count what live places hold. The AxCut machine keeps
+        places as references, and marks those of a region that has ended,
+        so that a program that uses one is stopped (`test/region-ended`,
+        which only `unsafeInterleaveST` can write; "Checking that a place
+        of a region that has ended is not used" in `tools/test.sh`). Tests
+        `region-memory` (AxCut and native, checked) and
+        `test/bad/check/RegionArenaEscape.hs`.
+
+        Choices:
+        - The memory is given to the action, as an `Arena r`, rather than
+          being the innermost region's. Which region a place is in is the
+          checker's to say: `new` may make a place of any region that the
+          action may touch, an outer one too, which outlives the inner
+          region. Only the type says which, and types are gone when the
+          program runs, so the region has to be passed as a value. An
+          implicit one, a constraint `Allocates r` that `arena` gives its
+          action, would do the same with dictionaries; the explicit value
+          is the smaller change and says plainly where memory comes from.
+          `region` and `new` are kept as they were, counted.
+        - A thunk can outlive the scope that made it (the open question
+          below). Here that is harmless: a value that holds a place after
+          its region ended can never read it, as reading is an action of
+          the region, but giving the value up reads the place's header. So
+          the words of a place are never given back to the heap, which
+          could make a counted block of them, nor to the system: they are
+          kept, with their header saying they are not counted, for places
+          of regions that begin later. A program's memory for places is as
+          much as its regions ever held at once. Giving the words back to
+          the system would need to know that nothing refers to them, which
+          is what counting was for.
+        - A region whose action throws never ends: its places are kept, and
+          what they hold is never given up. `ST` has no way to catch, so
+          the program is over then unless it is inside `IO`'s `catch`.
+        - `unsafeInterleaveST` can put a read off until after the region
+          has ended. Natively that reads whatever the place holds then: a
+          constructor with no fields, or a value of a later region. That is
+          as unsafe as the function's name says.
+        - What is given back at the end costs one step for each place, to
+          give up what it holds; what is saved is the counting of every
+          reference to a place, and the places themselves, which were
+          blocks of the heap.
+
+  Not done: arrays in a region; and regions for values other than places,
+  such as the constructors an action builds, which would need the code
+  generator to allocate from a region's memory where the checker says a
+  value cannot leave it.
+- **First-class polymorphism** beyond polymorphic components: see the
+  next section (P1 to P4, and anonymous newtypes, F1).
+
+### First-class polymorphism and subsumption
+
+Freddy (review of Dec 24): "Strict functions come out of allowing function
+arguments to have type schemes. You could implement GHC's PTIAT or related
+and strict functions just pop out! See the fragment from Quick Look", and
+"First class polymorphism is sorta already here with polymorphic component
+newtypes and even more with PTIAT".
+
+- [x] P1. A strict function is a function whose parameter has a scheme.
+      Core's type of a function whose parameter has a scheme of its own,
+      `SchemeFunction`, holds `!a` as the scheme `a` at the strict levity,
+      the same way it holds `forall a. a -> a`, `forall a. Num a => a` and
+      `~!s a`. The builtin type constructor `StrictArrow` that Core had for
+      `!a -> b` is gone, and errors still write such a type `!a -> b`.
+      Only a scheme that is a plain lazy type is a plain `Function`.
+- [x] P2. Subsumption as "Practical type inference for arbitrary-rank
+      types" (PTIAT) has it, deep and with eta-expansion, in
+      `Semantic.Check.Subsume`. Where a call, a variable or an annotated
+      expression is found at one type and wanted at another, functions are
+      compared deeply: what they give the same way round, what they are
+      given the other way round, as each parameter's scheme says. What
+      makes the expression the type wanted is a coercion that is put
+      around it once types are worked out:
+
+      - a strict function where a lazy one is wanted, and a lazy one
+        where a strict one is wanted, are refused (see below);
+      - a parameter with a `forall` wanted at another scheme: the scheme
+        the function wants is taken with type variables of its own (deep
+        skolemisation) and the argument instantiated to fit, so
+        `(forall a. [a] -> [a]) -> Int` is used where
+        `(forall a. a -> a) -> Int` is wanted, `(Int -> Int) -> Int` where
+        `(forall a. a -> a) -> Int` is, and
+        `(forall a. (Show a, Eq a) => a -> String) -> String` where
+        `(forall a. Show a => a -> String) -> String` is, with the evidence
+        passed on.
+
+      Choices made here. A type not known yet to be a function is unified
+      with what is found, with nothing put around it, so subsumption never
+      guesses a shape and inference is what it was wherever no function
+      type is known. Eta-expansion is GHC's old deep subsumption, which
+      GHC 9 gave up for simple subsumption because it can change when
+      `seq` sees bottom; here it is only done for a parameter with a
+      `forall`. Lists, pairs and other type constructors are not looked
+      into.
+
+      Strict and lazy functions (Dec 26). PR 150 first made a strict
+      function usable where a lazy one is wanted, by eta-expanding it, so
+      that `map strictF xs` worked, and a lazy one where a strict one is
+      wanted as it was. Freddy (Dec 26, through Chris): "`map strictF xs`
+      being refused seems fine, the types don't match right?" So the two
+      levities of the parameters are made the same instead
+      (`Semantic.Check.Subsume.given`): `!Int -> Int` is not
+      `Int -> Int`, either way round, deep inside a type too. The error
+      says why and suggests the lambda, `\x -> strictF x`, which is a
+      lazy function that calls the strict one and evaluates the element
+      only when it is applied (`Semantic.Unify.Error.Strictness`, still a
+      UnificationError). Tests: `test/bad/check/StrictForLazy.hs`
+      (`useLazy constant`), `LazyForStrict.hs` (`useStrict double`), and
+      `map (\x -> strictF x) xs` and the others written with lambdas in
+      run test `subsumption`. With this, no function is ever made where
+      the program did not write one because of strictness, so `seq` never
+      sees a difference there.
+- [x] P3. Types with a `forall` of their own wherever a type goes, and
+      Quick Look. Core has a type `Quantified` for a scheme where a type
+      goes: after an arrow, `Int -> forall a. a -> a`, and as what a type
+      is given, `[forall a. a -> a]`, `Maybe (forall a. a -> a)`,
+      `(forall a. a -> a, Int)`. It is written as a signature writes a
+      scheme, after an arrow or in brackets (a scheme with a context and
+      no `forall`, `(Num a => a)`, in brackets too). A value of one is held
+      as a polymorphic field is, lazily, as a function of its evidence if
+      it has a context. A plain function whose parameter is one is the
+      same as a function whose parameter has that scheme, and a field
+      written `T (forall a. a -> a)` is still a polymorphic field.
+
+      - An expression wanted at such a type is checked whatever its
+        variables are (the scheme is skolemised), as what a polymorphic
+        field holds is. A function type that gives one after some
+        arguments is skolemised deeply: a call or a variable checked
+        against `Int -> forall a. a -> a` is checked as `\x -> e x`, so
+        `back = front` works with `front :: forall a. Int -> a -> a`.
+      - A call whose function gives one after some of its arguments is
+        taken at types there and given the rest: `choose 1 'c'` with
+        `choose :: Int -> forall a. a -> a`, and `head ids 3`.
+      - What is found at such a type and wanted at a type known to be
+        something else is taken at types that fit (subsumption); wanted at
+        a type not worked out yet, it stays polymorphic, so
+        `let g = choose 0 in (g 'x', g False)` works.
+      - Quick Look ("A quick look at impredicativity", Serrano, Hage,
+        Peyton Jones and Vytiniotis), in `Semantic.Check.QuickLook`:
+        before a call's arguments are checked one at a time, each argument
+        that is a variable, given arguments or not, is looked at for its
+        type, and so is the type the call is wanted at; where the
+        function's parameter or result has a type not worked out yet in a
+        place where the argument or the wanted type has a `forall`, that
+        type is made the polymorphic one. So `id : ids`, `ids ++ [id]`,
+        `Just id :: Maybe (forall a. a -> a)`, `pair $ id`, `map pair []`
+        and `map pair [id, \x -> x]` work, and `strictF $ 3` works by
+        subsumption.
+
+      Choices made here. Brazy's unifier lets a type not worked out yet
+      become a polymorphic one even outside Quick Look (it already let one
+      become a function whose parameter has a scheme), so Quick Look here
+      only decides the order things are found in, never what is allowed;
+      it is sound because a polymorphic value is held the same way as any
+      value of a type variable. Quick Look looks only at variables (given
+      arguments or not), not at constructors or lambdas, and learns only
+      where the other side has a `forall`, never fails, and the
+      arguments are then checked from the left as before. Unlike GHC, no
+      `ImpredicativeTypes` pragma is needed: no Haskell 2010 program has a
+      `forall` in a type. A tuple's type is now made what is wanted before
+      its elements are checked, so that an element can be wanted at a
+      polymorphic type. `!(forall x. !x)` is refused with its own error,
+      `NestedStrictness`, where it was a parse error.
+- [x] P4. No more "unsupported polymorphic components". A constructor
+      whose field has a `forall` or a context of its own has the type of a
+      function whose parameter has that scheme, so it can be used as any
+      function: `mk = P`, `part = P id`, `T 3` with the polymorphic field
+      left, `map Id [id, id]`, `zipWith P [id] [length]`, `map N [1, 2]`
+      for `data N = N (forall a. Num a => a)`. Matching inside a field with
+      a context (`case n of N 3 -> ...`) takes it with the evidence the
+      match needs, as a selector does, and a selector of such a field in
+      different places in different constructors works
+      (`ConstrainedDisjoint`). A GADT constructor written as a record may
+      give a field a scheme. The error `unsupportedFeaturePolymorphicComponents`
+      is gone. What is still refused, each with an error that says why:
+      `!(forall x. !x)` and `~!s (!t)` (a strictness inside another,
+      NestedStrictness); a levity on a field with a context,
+      `~!s (forall a. Num a => a)` (ConstrainedLevity: such a field is a
+      function of its evidence, always a value; Freddy: "constrained type
+      schemes are not allowed inside strict or levity polymorphic fields");
+      deriving a class for a type with a polymorphic field (ConstraintError,
+      the class of the polymorphic type); and a polymorphic constructor
+      passed to a function that takes its argument at one type,
+      ``Any `twice` (\_ -> ())`` (UnificationError). A `!` on a field with
+      a context is accepted and changes nothing, as in GHC (Freddy: "not
+      allowed (or slightly ignored)"); Brazy ignores it rather than refuse
+      it, since GHC code writes it.
+- [x] F1. Anonymous newtypes, as QML has them ("QML: Explicit First-Class
+      Polymorphism for ML", Russo and Vytiniotis; Freddy: "Aith
+      implemented QML which is just anonymous newtypes"). `newtype t` is a
+      type of its own around `t`, made with the expression `newtype e` and
+      taken apart with the pattern `newtype p`:
+
+      ```haskell
+      type Identity = newtype (forall a. a -> a)
+      pair :: Identity -> (Int, Bool)
+      pair (newtype f) = (f 1, f True)
+      ids = [newtype id, newtype (\x -> x)] :: [Identity]
+
+      type Counter = newtype (exists s. (s, s -> s, s -> Int))
+      counter = newtype (0 :: Int, (+ 1), id) :: Counter
+      run (newtype (start, step, out)) = out (step (step start))
+      ```
+
+      QML's universal type `∀α.τ` is `newtype (forall a. t)`, and its
+      existential `∃α.τ` is `newtype (exists a. t)`; its introduction
+      `{σ} e` is `newtype e` where the type is known (from a signature, a
+      constructor's field, or `newtype (e :: forall a. t)`), and its
+      elimination `e {σ}` and `open {∃..} x = u in e` are the pattern
+      `newtype p`. Where nothing says which newtype is wanted, one is made
+      around the type found, monomorphic, as QML never infers a quantified
+      type: `newtype 'c' :: newtype Char`. Matching a universal one names
+      the scheme, as a polymorphic field's pattern does (QML needs the
+      annotation at elimination too; Brazy takes it from the type of what
+      is matched, which is always known there or an error). Matching an
+      existential one makes the types it hides stand for themselves alone,
+      as a GADT constructor's hidden types do, so they may not escape
+      (EscapingType) and a binding may not open one (RefiningBinding).
+
+      Choices made here. The syntax uses the keyword `newtype`, which no
+      Haskell 2010 expression, pattern or type can hold, so it needs no
+      pragma; `exists` is a keyword only right after `newtype (`. Two
+      anonymous newtypes are the same type if what they hold is: schemes
+      are compared up to the names of their variables, as QML compares
+      them. Nothing is left of the newtype where the program runs: a
+      universal one is the polymorphic value (a function of its evidence
+      if it has a context), and an existential one is what it holds.
+      An existential cannot require anything of what it hides
+      (`exists a. Show a => t`): that would hold evidence beside the value,
+      as a GADT constructor's context does, and is left out to keep the
+      newtype nothing at run time. In Core the types are the builtins
+      `AnonymousForall t` and `AnonymousExists (forall a. t)`, so the
+      unifier needs nothing new.
+- [x] P5. Parameters on type schemes, under `{-# LANGUAGE SchemeParameters #-}`.
+      Freddy (review of Dec 24): "I was thinking about bolting on parameters
+      to type schemes because at runtime they're already uncurried",
+      `f :: forall a. (Num a, x :: a, y :: a). a; f = x + y`. Built as one
+      opinionated version:
+
+      ```haskell
+      f :: forall a. (Num a, x :: a, y :: a). a
+      f = x + y                       -- f 1 2 :: Int is 3
+
+      g :: (n :: !Int, h :: forall b. b -> b). (Int, Bool)
+      g = (h n, h True)               -- g 3 id
+
+      scale :: (factor :: Int). Int -> Int
+      scale z = factor * z            -- map (scale 10) [1, 2, 3]
+      ```
+
+      Design calls. A named parameter is a parameter of the function, after
+      the evidence for the context and before any parameter the scheme's
+      type has, so to the rest of the program `f`'s type is
+      `forall a. Num a => a -> a -> a`: callers give the parameters
+      positionally, in the order the scheme names them, and may give fewer
+      (they are curried in the source, as any function is). That is what
+      "already uncurried at run time" buys: the parameters sit beside the
+      dictionaries, so a known call that gives them all is one call (the
+      Sequent's uncurrying, M5), with no closure between the evidence and
+      the values. Each parameter has a scheme of its own, as any argument
+      may: `(x :: !Int)` is given evaluated, `(f :: forall b. b -> b)` is
+      polymorphic, `(x :: ~!s a)` is at a levity. The definition binds them
+      by name: a definition of something whose signature names parameters
+      gets them as its first parameters, in every equation, so they are in
+      scope in guards and `where` as any parameter is, and the equation may
+      take more parameters after them. A class's default definition binds
+      them too. An instance does not say its method's signature again, so
+      it takes them as ordinary parameters, by position. The context ends
+      with `.` as Freddy wrote it, or with `=>`. A context of named
+      parameters alone, `(x :: Int). Int`, is not the by-name `() =>`: the
+      value is a function of its parameters, by need. Callers cannot give
+      them by name (`f {x = 1}`): naming at the call is left out, since
+      order is what the run time uses and records already name things.
+      Only a declaration's signature may name parameters, not an annotated
+      expression or a field, since only a definition can bind them. Without
+      the pragma a named parameter is refused (UnsupportedFeature) though no
+      Haskell 2010 program could be read differently, because Freddy called
+      this "a future thing for me to test", so it is an experiment that
+      must be asked for.
 
 ## Open questions
 

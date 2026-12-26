@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- Checking a set of declarations, of terms, types and instances, as one
 -- table of cells tied together (see "Graph.Topological"): each is checked
@@ -23,6 +24,8 @@ import qualified Semantic.Check.Go.Declaration as Declaration
 import Semantic.Check.Go.Definition4 (Solve (Solve))
 import qualified Semantic.Check.Go.Definition4 as Definition4
 import qualified Semantic.Check.Go.Instance as Instance
+import qualified Semantic.Check.Linear as Linear
+import Data.Foldable (traverse_)
 import qualified Semantic.Check.Go.TypeDeclaration as TypeDeclaration (check)
 import qualified Semantic.Check.Go.TypeDeclarationExtra as TypeDeclarationExtra (check)
 import Semantic.Functor2 (Proper (..), traverse2)
@@ -75,6 +78,8 @@ checkImpl ::
     Instance solve'' (ST s) Group Check scope
   ) ->
   (declarations (ST s) -> Context s scope) ->
+  -- | The context a term's definition is checked in, given its place.
+  (Int -> declarations (ST s) -> Context s scope) ->
   Declarations Identity Void locality Identity Group Resolve scope ->
   Declarations solve logical locality (Topological.Formula declarations s) Group Check scope
 checkImpl
@@ -87,10 +92,11 @@ checkImpl
   reflection3
   reflection4
   information
+  termInformation
   Declarations {terms, types, typeExtras, dataInstances, classInstances} =
     Declarations
       { terms =
-          let check index = Declaration.check (termLink index) solve reflection1 information
+          let check index = Declaration.check index (termLink index) solve reflection1 (termInformation index)
            in Vector.imap check terms,
         types =
           let check index = TypeDeclaration.check typeIndexLink (typeLink index) reflection2 information
@@ -136,12 +142,16 @@ checkImpl
     where
       typeIndex = Type0.normal . typeIndexLink . typeLink
 
-data Result s scope
-  = !(Context s (Scope.Declaration ':+ scope))
-      :&
-      !(Unify.Solve s (Semantic.Local Group Check scope))
-
-infix 5 :&
+-- |
+-- Declarations that are checked: the context they are in scope in, what
+-- they are once solved, and what is done where their scope ends, which
+-- ends the scope of the names among them that are counted (see
+-- "Semantic.Check.Linear").
+data Result s scope = Checked
+  { inner :: !(Context s (Scope.Declaration ':+ scope)),
+    checked :: !(Unify.Solve s (Semantic.Local Group Check scope)),
+    closing :: ST s ()
+  }
 
 lookupTerm ::
   Proper (Declarations solve logical Locality.Local) layout stage scope loeb ->
@@ -171,8 +181,13 @@ lookupClassInstance (Proper Declarations {classInstances}) local index = classIn
 
 check :: Context s scope -> Semantic.Local Group Resolve scope -> ST s (Result s scope)
 check context (Semantic.Local declarations) = do
-  let Declarations {types = written} = declarations
-      locals (Proper declarations) = localBindings (TypeDeclaration.source <$> written) context declarations
+  let Declarations {types = written, terms} = declarations
+  counts <- Linear.local context terms
+  let counted = Linear.counter <$> counts
+      locals (Proper declarations) = localBindings (TypeDeclaration.source <$> written) counted context declarations
+      -- What each term is defined as is checked inside the multiplicity it
+      -- is bound at.
+      informed index declarations = Linear.defining (counts Vector.! index) (locals declarations)
   Proper declarations <-
     loebST $
       Proper $
@@ -186,10 +201,16 @@ check context (Semantic.Local declarations) = do
           lookupDataInstance
           lookupClassInstance
           locals
+          informed
           declarations
-  let context = locals (fmap2 (Morph $ pure . runIdentity) $ Proper declarations)
-  declarations <- pure $ solve context declarations
-  pure $ context :& (Local <$> declarations)
+  let inner = locals (fmap2 (Morph $ pure . runIdentity) $ Proper declarations)
+  declarations <- pure $ solve inner declarations
+  pure
+    Checked
+      { inner,
+        checked = Local <$> declarations,
+        closing = traverse_ (Linear.closeCounted context) [counted | Just counted <- Vector.toList counted]
+      }
 
 solve ::
   Context s (Scope.Declaration ':+ scope) ->

@@ -5,6 +5,7 @@
 -- to have.
 module Semantic.Check.Temporary.TypePattern where
 
+import qualified Semantic.Check.Binding.Linear as Linearity
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Strict.Maybe as Strict (Maybe)
 import qualified Data.Vector.Strict as Strict (Vector)
@@ -41,7 +42,7 @@ augment parameters = augmentWith (shifted <$> parameters)
 -- Bring variables into scope, given their names, and their kinds in the
 -- scope of the variables themselves.
 augmentWith :: Strict.Vector (VariableIdentifier, Unify.Type s (Local ':+ scope)) -> Context s scope -> Context s (Local ':+ scope)
-augmentWith scheme Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising}
+augmentWith scheme Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity}
   | scheme <- Strict.Vector.toLazy scheme =
       Context
         { termEnvironment = Term.Local termEnvironment,
@@ -49,7 +50,10 @@ augmentWith scheme Context {termEnvironment, localEnvironment, typeEnvironment, 
           typeEnvironment = Type.Local typeEnvironment,
           equalities = shiftEquality <$> equalities,
           defaulting = shiftDefaulting defaulting,
-          generalising
+          generalising,
+          warnings,
+          settling,
+          linearity = Linearity.shift linearity
         }
   where
     wobbly (name, wobbly) =

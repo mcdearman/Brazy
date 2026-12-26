@@ -129,19 +129,40 @@ equal scheme1 scheme2 =
 
 -- |
 -- The type of a function whose parameter has a scheme. One whose scheme is
--- no more than a type at a levity that is known is a plain function, or
--- one that is given its argument evaluated, @!a -> b@.
-function :: ForallOver TypeF Void scope -> TypeF Void scope -> TypeF Void scope
-function scheme@ForallOver {parameters, constraints, equations, result} given
+-- no more than a lazy type is a plain function. Every other is a
+-- 'Type.SchemeFunction', a strict function @!a -> b@ among them: its
+-- parameter's scheme is @!a@, a type at the strict levity, so strictness
+-- is one of the things a parameter's scheme can say and not a type
+-- constructor of its own.
+function :: TypeF Void scope -> ForallOver TypeF Void scope -> TypeF Void scope -> TypeF Void scope
+function multiplicity scheme@ForallOver {parameters, constraints, equations, result} given
   | null parameters,
     null equations,
-    Value {levity} <- constraints =
-      let plain = Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result
-       in case levity of
-            Type.Constructor Type2.Lazy -> Type.Function plain given
-            Type.Constructor Type2.Strict -> Type.Constructor Type2.StrictArrow `Type.Call` plain `Type.Call` given
-            _ -> Type.SchemeFunction scheme given
-  | otherwise = Type.SchemeFunction scheme given
+    Value {levity = Type.Constructor Type2.Lazy} <- constraints =
+      Type.Function multiplicity (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result) given
+  | otherwise = Type.SchemeFunction multiplicity scheme given
+
+-- |
+-- A scheme as a type where a type goes. One with no variables of its own
+-- that requires nothing is that type.
+quantified :: ForallOver TypeF Void scope -> TypeF Void scope
+quantified ForallOver {parameters, constraints, equations, result}
+  | null parameters,
+    null equations,
+    Value {} <- constraints =
+      Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result
+quantified scheme = Type.Quantified scheme {constraints = lazily (constraints scheme)}
+  where
+    -- What is held where a type goes is held lazily, as a field is.
+    lazily = \case
+      Value {} -> Value {levity = Type.lazy}
+      required -> required
+
+-- |
+-- The type of a function given its argument evaluated, @!a -> b@: one whose
+-- parameter's scheme is @a@ at the strict levity.
+strictFunction :: TypeF logical scope -> TypeF logical scope -> TypeF logical scope -> TypeF logical scope
+strictFunction multiplicity parameter given = Type.SchemeFunction multiplicity (mono Type.strict parameter) given
 
 -- |
 -- The logical variables of a scheme, wherever they are in it.

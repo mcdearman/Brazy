@@ -19,7 +19,8 @@ import {-# SOURCE #-} qualified Semantic.Resolve.Temporary.TypeInfix as Infix (f
 import Semantic.Stage (Equal (..), Resolve)
 import Semantic.Tree.Type (Synonym (..), Type (..))
 import Syntax.Position (Position)
-import qualified Syntax.Tree.Type as Syntax (Type (..))
+import qualified Data.Strict.Maybe as Strict
+import qualified Syntax.Tree.Type as Syntax (Multiplicity (..), Type (..))
 import qualified Syntax.Tree.TypeInfix as Syntax.TypeInfix
 import Prelude hiding (Bool (False, True))
 
@@ -45,6 +46,7 @@ resolve context = \case
       Type3.Large -> Large {startPosition, unsupported = Refl}
       Type3.Universe -> Universe {startPosition, unsupported = Refl}
       Type3.Levity -> Levity {startPosition}
+      Type3.Multiplicity -> Multiplicity {startPosition}
       Type3.Representation -> Representation {startPosition}
       -- It is a kind only once it is given a representation.
       Type3.Represented -> partialSynonym startPosition
@@ -99,50 +101,49 @@ resolve context = \case
         function = resolve context function,
         argument = resolve context argument
       }
-  Syntax.Function {startPosition, parameter, operatorPosition, result} ->
+  Syntax.Function {startPosition, parameter, operatorPosition, multiplicity, result} ->
     Function
       { startPosition,
         parameter = resolve context parameter,
         operatorPosition,
+        multiplicity = resolveMultiplicity context multiplicity,
         result = resolve context result
       }
-  Syntax.StrictFunction {startPosition, parameter, operatorPosition, result} ->
+  Syntax.StrictFunction {startPosition, parameter, operatorPosition, multiplicity, result} ->
     StrictFunction
       { startPosition,
         parameter = resolve context parameter,
         operatorPosition,
+        multiplicity = resolveMultiplicity context multiplicity,
         result = resolve context result
       }
-  -- An ST arrow is a function whose result is an action in its region.
+  -- An ST arrow is kept as it is written, as the builtin type of ST arrows
+  -- given what it is made of: the checker takes it to be a function whose
+  -- result is an action in its region.
   Syntax.RegionFunction {startPosition, parameter, operatorPosition, region, result} ->
-    Function
-      { startPosition,
-        parameter = resolve context parameter,
-        operatorPosition,
-        result =
-          Call
+    let call function argument = Call {startPosition, function, argument}
+        arrow =
+          Constructor
             { startPosition = operatorPosition,
-              function =
-                Call
-                  { startPosition = operatorPosition,
-                    function =
-                      Constructor
-                        { startPosition = operatorPosition,
-                          constructorPosition = operatorPosition,
-                          constructor = Type2.ST,
-                          synonym = NoSynonym
-                        },
-                    argument = resolve context region
-                  },
-              argument = resolve context result
+              constructorPosition = operatorPosition,
+              constructor = Type2.STArrow,
+              synonym = NoSynonym
             }
-      }
-  Syntax.SchemeFunction {startPosition, parameterScheme, operatorPosition, result} ->
+     in arrow `call` resolve context parameter `call` resolve context region `call` resolve context result
+  Syntax.SchemeFunction {startPosition, parameterScheme, operatorPosition, multiplicity, result} ->
     SchemeFunction
       { startPosition,
         parameterScheme = Scheme.resolve context parameterScheme,
         operatorPosition,
+        multiplicity = resolveMultiplicity context multiplicity,
         result = resolve context result
+      }
+  Syntax.Anonymous {startPosition, existential, inner} ->
+    Anonymous {startPosition, existential, inner = resolve context inner}
+  Syntax.Quantified {startPosition, scheme} ->
+    Quantified
+      { startPosition,
+        scheme = Scheme.resolve context scheme
       }
   Syntax.Lifted {startPosition = constructorPosition@startPosition, lifted} ->
     Constructor
@@ -211,3 +212,20 @@ resolve context = \case
         unsupported = Refl
       }
   Syntax.Star {startPosition} -> SmallType {startPosition}
+
+-- |
+-- The multiplicity written on an arrow: @%1@ is @One@, and any other is the
+-- type it is written as. Where none is written, it is @Many@, which is
+-- 'Strict.Nothing'.
+resolveMultiplicity :: Resolved.Context scope -> Maybe (Syntax.Multiplicity Position) -> Strict.Maybe (Type Position Resolve scope)
+resolveMultiplicity context = \case
+  Nothing -> Strict.Nothing
+  Just (Syntax.Linear startPosition) ->
+    Strict.Just
+      Constructor
+        { startPosition,
+          constructorPosition = startPosition,
+          constructor = Type2.MultiplicityOne,
+          synonym = NoSynonym
+        }
+  Just (Syntax.Multiplicity _ multiplicity) -> Strict.Just (resolve context multiplicity)

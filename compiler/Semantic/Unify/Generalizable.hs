@@ -65,14 +65,17 @@ collecting mask naming = collect
           function <- collect function
           argument <- collect argument
           pure (function ++ argument)
-        Type.Function argument result -> do
+        Type.Function multiplicity argument result -> do
+          multiplicity <- collect multiplicity
           argument <- collect argument
           result <- collect result
-          pure $ argument ++ result
-        Type.SchemeFunction scheme result -> do
+          pure $ multiplicity ++ argument ++ result
+        Type.SchemeFunction multiplicity scheme result -> do
+          multiplicity <- collect multiplicity
           scheme <- traverse (collect . Type.Logical) (Forall.logicals scheme)
           result <- collect result
-          pure $ concat scheme ++ result
+          pure $ multiplicity ++ concat scheme ++ result
+        Type.Quantified scheme -> concat <$> traverse (collect . Type.Logical) (Forall.logicals scheme)
         Type.Type universe -> do
           collect universe
         Type.Constraint -> pure []
@@ -80,4 +83,5 @@ collecting mask naming = collect
         Type.Large -> pure []
         Type.Universe -> pure []
         Type.Levity -> pure []
+        Type.Multiplicity -> pure []
         Type.Representation -> pure []

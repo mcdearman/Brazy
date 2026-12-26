@@ -119,7 +119,8 @@ same solved left right = case (known solved left, known solved right) of
   (Call function argument, Call function' argument') -> do
     solved <- same solved function function'
     same solved argument argument'
-  (Function parameter result, Function parameter' result') -> do
+  (Function multiplicity parameter result, Function multiplicity' parameter' result') -> do
+    solved <- same solved multiplicity multiplicity'
     solved <- same solved parameter parameter'
     same solved result result'
   (Type universe, Type universe') -> same solved universe universe'
@@ -158,6 +159,7 @@ occurs :: Known scope -> Int -> Held scope -> Bool
 occurs solved index typex = case known solved typex of
   Variable (Local.Shift (Local.Local index')) -> index == index'
   Call function argument -> occurs solved index function || occurs solved index argument
-  Function parameter result -> occurs solved index parameter || occurs solved index result
+  Function multiplicity parameter result ->
+    occurs solved index multiplicity || occurs solved index parameter || occurs solved index result
   Type universe -> occurs solved index universe
   _ -> False

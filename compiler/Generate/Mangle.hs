@@ -80,6 +80,7 @@ mangleInstance run brand name target = Text.Lazy.toStrict $ Builder.toLazyText b
       Type2.ST -> fromString "Hazy.ST"
       Type2.IO -> fromString "Hazy.IO"
       Type2.Ptr -> fromString "Hazy.Ptr"
+      Type2.Pointer -> fromString "Hazy.Pointer"
       Type2.FunPtr -> fromString "Hazy.FunPtr"
       Type2.Int8 -> fromString "Hazy.Int8"
       Type2.Int16 -> fromString "Hazy.Int16"
@@ -91,8 +92,9 @@ mangleInstance run brand name target = Text.Lazy.toStrict $ Builder.toLazyText b
       Type2.Word32 -> fromString "Hazy.Word32"
       Type2.Word64 -> fromString "Hazy.Word64"
       Type2.RealWorld -> fromString "Hazy.RealWorld"
+      Type2.AnonymousForall -> fromString "Hazy.Newtype"
+      Type2.AnonymousExists -> fromString "Hazy.Exists"
       Type2.Arrow -> fromString "(->)"
-      Type2.StrictArrow -> fromString "(!->)"
       Type2.List -> fromString "[]"
       Type2.NonEmpty -> fromString "NonEmpty"
       Type2.Tuple n -> mconcat [fromString "(", mconcat $ replicate n $ fromString ",", fromString ")"]
@@ -138,8 +140,16 @@ mangleInstance run brand name target = Text.Lazy.toStrict $ Builder.toLazyText b
       Type2.RegionJoin -> fromString "Hazy.RegionJoin"
       Type2.RegionMeet -> fromString "Hazy.RegionMeet"
       Type2.RegionXor -> fromString "Hazy.RegionXor"
+      Type2.RegionNot -> fromString "Hazy.RegionNot"
+      Type2.STArrow -> fromString "Hazy.STArrow"
       Type2.RegionNone -> fromString "Hazy.RegionNone"
       Type2.RegionAll -> fromString "Hazy.RegionAll"
+      Type2.MultiplicityOne -> fromString "Hazy.One"
+      Type2.MultiplicityMany -> fromString "Hazy.Many"
+      Type2.MultiplicityJoin -> fromString "Hazy.MultMul"
+      Type2.MultiplicityMeet -> fromString "Hazy.MultMin"
+      Type2.MultiplicityXor -> fromString "Hazy.MultXor"
+      Type2.MultiplicityNot -> fromString "Hazy.MultNot"
     qualify :: FullyQualifiedConstructorIdentifier -> Builder
     qualify (Local :.. root :.=. name) =
       mconcat

@@ -228,6 +228,7 @@ constrain fallthough doneSingle doneCall constrain = table
     table Type2.Ord Type2.Ptr [_] = single
     table Type2.Show Type2.Ptr [_] = single
     table Type2.Eq Type2.FunPtr [_] = single
+    table Type2.Eq Type2.Pointer [_, _] = single
     table Type2.Ord Type2.FunPtr [_] = single
     table Type2.Show Type2.FunPtr [_] = single
     table Type2.Functor Type2.IO [] = single

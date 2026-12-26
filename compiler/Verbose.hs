@@ -1,4 +1,9 @@
--- Lazy verboseness
+-- |
+-- Printing what the compiler is doing (parsing, making indexes, resolving)
+-- without changing what it works out. 'Debug' is the class of monads that
+-- can say so; 'Identity' says nothing, and 'Verbose' prints, lazily: what a
+-- step works out is only worked out when it is looked at, so its message
+-- comes then.
 module Verbose
   ( Verbose,
     runVerbose,

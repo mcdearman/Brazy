@@ -54,6 +54,8 @@ import qualified Package
 import Repl (Compiler (..), repl)
 import qualified Repl (source)
 import qualified Semantic.Check.Go.Module as Module (check)
+import Semantic.Check.Warning (Warning)
+import qualified Semantic.Check.Warning as Warning
 import qualified Semantic.Layout as Layout
 import qualified Semantic.Resolve.Go.Module as Module (resolve)
 import qualified Semantic.Scope as Scope
@@ -216,11 +218,16 @@ stage2x ::
   IO (Vector (Semantic.Module Identity Layout.Group Stage.Resolve Scope.Global))
 stage2x _ = pure . Module.connect
 
+-- |
+-- Check the modules. What checking them warns of comes with them, and is
+-- known once they are checked through.
 stage3 ::
   Debug ->
   Vector (Semantic.Module Identity Layout.Normal Stage.Resolve Scope.Global) ->
-  IO (Vector (Semantic.Module Identity Layout.Normal Stage.Check Scope.Global))
-stage3 _ = pure . Module.seperate . Module.check . Module.connect
+  IO (Vector (Semantic.Module Identity Layout.Normal Stage.Check Scope.Global), [Warning])
+stage3 _ modules = do
+  let (checked, warnings) = Module.check (Module.connect modules)
+  pure (Module.seperate checked, warnings)
 
 stage4 ::
   Debug ->
@@ -489,6 +496,8 @@ main'' args = case getOpt order options args of
     let system = Vector.fromList $ concatMap loadPackage packages
     include <- Vector.fromList . concat <$> traverse (loadModules extensions) (toList include)
     modules <- Vector.fromList . concat <$> traverse (loadModules extensions) (toList modules)
+    -- What checking warns of, once the modules are checked.
+    warned <- newIORef []
     let headers = system <> include
         split = length headers
         all = headers <> modules
@@ -520,12 +529,13 @@ main'' args = case getOpt order options args of
           Check -> do
             all <- stage1 debug all
             all <- stage2 debug all
-            all <- stage3 debug all
+            all <- checkWarned all
             forceModules "Checking" show progress Semantic.name (Vector.drop split all)
+            warnChecked
           Simplify -> do
             all <- stage1 debug all
             all <- stage2 debug all
-            all <- stage3 debug all
+            all <- checkWarned all
             all <- stage4 debug all
             forceModules "Simplifying" show progress Core.name (Vector.drop split all)
           Sequent -> do
@@ -540,6 +550,9 @@ main'' args = case getOpt order options args of
             (program, _) <- whole all
             hSetEncoding stdout utf8
             AxCut.run $ AxCut.lower program
+            -- Everything the program reaches has been checked by the time
+            -- it ends.
+            warnChecked
           -- Every definition of the modules that are not a package's is
           -- checked, as they would be compiled to an object: a package is
           -- checked by itself.
@@ -565,6 +578,7 @@ main'' args = case getOpt order options args of
                 let lowered = AxCut.lower program
                 checkCycles (AxCut.definitions lowered)
                 emit (target ++ ".ll") $ LLVM.generate (machine lends) lowered
+                warnChecked
                 finishWith (Status.finished progress (packageName target)) "clang" $
                   [clangLevel, "-Wno-override-module"]
                     ++ sections
@@ -575,6 +589,7 @@ main'' args = case getOpt order options args of
                 Sequent.Unit {own, shared, lends, arities, unshared} <-
                   Sequent.reached (Sequent.start Runtime.main) <$> unit all
                 warn unshared
+                warnChecked
                 let defined = AxCut.lowerUnit arities own
                     shared' = AxCut.lowerUnit arities shared
                 checkCycles (Map.union defined shared')
@@ -619,13 +634,14 @@ main'' args = case getOpt order options args of
             if stale then removeFile listed else pure ()
             all <- stage1 debug all
             all <- stage2 debug all
-            all <- stage3 debug all
+            all <- checkWarned all
             all <- stage4 debug all
             let indexes = [length system .. length all - 1]
                 units = Sequent.units indexes all
                 names = [moduleName (Core.name (all Vector.! index)) | index <- indexes]
                 lowered = [(AxCut.lowerUnit arities own, AxCut.lowerUnit arities shared) | Sequent.Unit {own, shared, arities} <- units]
             for_ units $ \Sequent.Unit {unshared} -> warn unshared
+            warnChecked
             checkCycles (Map.unions (concat [[own, shared] | (own, shared) <- lowered]))
             Workers.sideBySide $ \start ->
               for_ (zip3 names units lowered) $ \(name, Sequent.Unit {lends}, (defined, shared)) -> do
@@ -645,7 +661,7 @@ main'' args = case getOpt order options args of
           Generate target -> do
             all <- stage1 debug all
             all <- stage2 debug all
-            all <- stage3 debug all
+            all <- checkWarned all
             let code = Vector.drop split all
             forceModules "Checking" show progress Semantic.name code
             let copy checked loaded = do
@@ -669,7 +685,7 @@ main'' args = case getOpt order options args of
         whole all = do
           all <- stage1 debug all
           all <- stage2 debug all
-          all <- stage3 debug all
+          all <- checkWarned all
           all <- stage4 debug all
           pure $ Sequent.complete Runtime.main all
         -- The modules that are not a package's, as a unit to be linked with
@@ -677,7 +693,7 @@ main'' args = case getOpt order options args of
         unit all = do
           all <- stage1 debug all
           all <- stage2 debug all
-          all <- stage3 debug all
+          all <- checkWarned all
           all <- stage4 debug all
           pure $ Sequent.unit [length system .. length all - 1] all
         -- What native code is generated for.
@@ -736,6 +752,16 @@ main'' args = case getOpt order options args of
             for_ faults $ \finding -> hPutStrLn stderr $ "cycle: " ++ Cycles.describe finding
             hPutStrLn stderr $ Prelude.show (length faults) ++ " places where a value could come to hold itself"
             exitFailure
+        -- Check the modules, keeping what checking warns of to say once
+        -- they are checked through.
+        checkWarned all = do
+          (all, warnings) <- stage3 debug all
+          writeIORef warned warnings
+          pure all
+        -- Say what checking warned of.
+        warnChecked = do
+          warnings <- readIORef warned
+          for_ (Warning.arrange warnings) $ \warning -> Status.warning progress (Warning.describe warning)
         -- Tell of each value that is no longer shared with itself.
         warn unshared = for_ unshared $ \(Sequent.Unshared global local) ->
           Status.warning progress $
@@ -831,7 +857,7 @@ main'' args = case getOpt order options args of
           rest <- stage1 debug (Vector.singleton (entered text))
           all <- pure (parsedHeaders <> Vector.fromList modules <> rest)
           all <- stage2 debug all
-          all <- stage3 debug all
+          (all, _) <- stage3 debug all
           all <- stage4 debug all
           pure (map source loaded, all)
         label = \case

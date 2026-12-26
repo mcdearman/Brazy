@@ -81,6 +81,34 @@ for good in $(sources test/good); do
     $HAZY "$good"
 done
 
+# A type that the checker shows can be written back in a signature. Each
+# program here ends with "shown :: ()" and "shown = e", so that the checker
+# shows the type of e in its error. That type is then written as the
+# signature of a name defined as e, and the checker must take it and show
+# the same type for that name. The regions it works out are what this
+# tests: they are shown as a program writes them.
+echo "=== Round Trip ==="
+mkdir -p .test/roundtrip
+shown() {
+    $HAZY --check "$1" 2>&1 | sed -n 's/^.*couldn.t match `( )` with `\(.*\)`$/\1/p'
+}
+for roundtrip in $(sources test/roundtrip); do
+    echo "Writing back $(basename $roundtrip)"
+    expression=$(sed -n 's/^shown = //p' "$roundtrip")
+    type=$(shown "$roundtrip") || true
+    [ -n "$type" ]
+    pasted=".test/roundtrip/$(basename $roundtrip)"
+    {
+        sed '/^shown/d' "$roundtrip"
+        printf 'pasted :: %s\npasted = %s\n\nshown :: ()\nshown = pasted\n' "$type" "$expression"
+    } > "$pasted"
+    again=$(shown "$pasted") || true
+    if [ "$type" != "$again" ]; then
+        echo "The type shown was $type, and written back it is $again"
+        exit 1
+    fi
+done
+
 # Run the execution tests on the AxCut machine. It is what says a program
 # is compiled rightly: it runs AxCut as AxCut is written, with nothing made
 # of it. The programs were run as Javascript for that, before there was
@@ -93,6 +121,37 @@ for run_dir in test/run/*/; do
     $HAZY -q "test/run/$run" --run-axcut > ".test/$run/axcut"
     diff "test/run/$run/result" ".test/$run/axcut"
 done
+
+# Linear types change nothing in the code that is made: the LLVM of the
+# linear test programs is the same, byte for byte, with every multiplicity
+# taken out of them and the pragma's line left blank.
+echo "Checking that multiplicities change no code"
+for run in linear-types linear-multiplicity; do
+    mkdir -p ".test/plain/$run"
+    for source in test/run/$run/*.hs; do
+        sed -e 's/ %1 -> / -> /g' -e 's/ %Many -> / -> /g' -e 's/ ⊸ / -> /g' \
+            -e 's/ %[a-z] -> / -> /g' -e 's/ %(Mult[A-Za-z]* [a-z] [a-z]) -> / -> /g' \
+            -e 's/^{-# LANGUAGE LinearTypes #-}$//' -e 's/^import GHC.Types.*$//' \
+            "$source" > ".test/plain/$run/$(basename "$source")"
+    done
+    if grep -q '%\|⊸' .test/plain/$run/*.hs; then
+        echo "A multiplicity was left in $run"
+        exit 1
+    fi
+    $HAZY -q "test/run/$run" --debug-llvm > ".test/plain/$run.linear.ll"
+    $HAZY -q ".test/plain/$run" --debug-llvm > ".test/plain/$run.plain.ll"
+    cmp ".test/plain/$run.linear.ll" ".test/plain/$run.plain.ll"
+done
+
+# A place of a region with memory of its own may not be used after the
+# region has ended. The checker sees to that, and only an unsafe function
+# can do it; the AxCut machine stops a program that does.
+echo "Checking that a place of a region that has ended is not used"
+if $HAZY -q test/region-ended --run-axcut 2> .test/region-ended; then
+    echo "A place of a region was used after the region ended"
+    exit 1
+fi
+grep -q "after the region ended" .test/region-ended
 
 # Check that nothing the packages make can come to hold itself. The test
 # programs are checked in the same way as they are compiled to be checked,
@@ -137,6 +196,18 @@ echo "Checking that a value that is no longer shared with itself is warned of"
 $HAZY -q "test/run/cycles" --native ".test/native/cycles" --checked 2> ".test/native/cycles.warnings"
 grep -q "refers to itself" ".test/native/cycles.warnings"
 
+# A branch that can never be reached is warned of where it is checked, and
+# so is a signature that can never be used: each line marked "never", and
+# nothing else
+echo "Checking that what can never be reached is warned of"
+$HAZY -q --check "test/run/gadt-unreachable/Main.hs" 2> ".test/native/gadt-unreachable.warnings"
+expected=$(grep -n -- '-- never$' test/run/gadt-unreachable/Main.hs | cut -d: -f1 | tr '\n' ' ')
+found=$(grep -o 'Main.hs:[0-9]*' ".test/native/gadt-unreachable.warnings" | cut -d: -f2 | tr '\n' ' ')
+if [ "$expected" != "$found" ]; then
+    echo "Warned of lines $found where lines $expected can never be reached"
+    exit 1
+fi
+
 # An inline function is put where it is used, and leaves no definition of
 # its own in the LLVM, nor another name for one
 echo "Checking that an inline function leaves nothing behind"
@@ -144,6 +215,21 @@ $HAZY -q "test/run/inline-functions" --debug-llvm > ".test/native/inline-functio
 grep -q '^define i32 @main' ".test/native/inline-functions.ll"
 if grep -Eq '^(define .*)?@"(Main\.(square|sumSquares|twice|shown|spread)|Area\.area)' ".test/native/inline-functions.ll"; then
     echo "An inline function has a definition of its own"
+    exit 1
+fi
+
+# What a strict binder holds is a value, so nothing forces it: a strict
+# parameter of choose, and the strict local factor of scaled
+echo "Checking that a strict binder is never forced"
+$HAZY -q "test/run/strict-values" --debug-sequent > ".test/native/strict-values.sequent"
+awk '/^@Main\.choose/{p=1;print;next} /^@|^entry/{p=0} p' ".test/native/strict-values.sequent" > ".test/native/strict-values.choose"
+grep -q '^@Main\.choose' ".test/native/strict-values.choose"
+if grep -q 'force' ".test/native/strict-values.choose"; then
+    echo "A strict parameter is forced"
+    exit 1
+fi
+if grep -q 'factor[^ ]* | force' ".test/native/strict-values.sequent"; then
+    echo "A strict local definition is forced"
     exit 1
 fi
 

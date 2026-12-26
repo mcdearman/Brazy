@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- Two thunks that work out the same thing are one, as GHC's common
 -- subexpressions are. A tree whose two halves are made by the same call,

@@ -1,6 +1,6 @@
 {-# LANGUAGE LinearTypes #-}
 module LinearLambda where
 
--- A lambda may be called any number of times.
-later :: a %1 -> a
-later x = (\_ -> x) ()
+-- A lambda that uses what is linear may be called once, not twice.
+later :: a %1 -> (a, a)
+later x = let f = \() -> x in (f (), f ())

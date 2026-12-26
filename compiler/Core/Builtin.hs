@@ -25,6 +25,7 @@ import {-# SOURCE #-} qualified Builtin.Num as Num
 import {-# SOURCE #-} qualified Builtin.Ord as Ord
 import {-# SOURCE #-} qualified Builtin.Ordering as Ordering
 import {-# SOURCE #-} qualified Builtin.IO as IO
+import {-# SOURCE #-} qualified Builtin.Pointer as Pointer
 import {-# SOURCE #-} qualified Builtin.Ptr as Ptr
 import {-# SOURCE #-} qualified Builtin.FunPtr as FunPtr
 import {-# SOURCE #-} qualified Builtin.Int8 as Int8
@@ -74,6 +75,7 @@ kind pure typex constructor = \case
     Type2.Ratio -> dataKind
     Type2.IO -> dataKind
     Type2.Ptr -> dataKind
+    Type2.Pointer -> dataKind
     Type2.FunPtr -> dataKind
     Type2.Int8 -> dataKind
     Type2.Int16 -> dataKind
@@ -85,10 +87,11 @@ kind pure typex constructor = \case
     Type2.Word32 -> dataKind
     Type2.Word64 -> dataKind
     Type2.RealWorld -> Type.typex
+    Type2.AnonymousForall -> Type.typex -#> Type.typex
+    Type2.AnonymousExists -> Type.typex -#> Type.typex
     Type2.Char -> Type.typex
     Type2.ST -> Type.typex -#> Type.typex -#> Type.typex
     Type2.Arrow -> Type.typex -#> Type.typex -#> Type.typex
-    Type2.StrictArrow -> Type.typex -#> Type.typex -#> Type.typex
     Type2.Integer -> Type.typex
     Type2.Int -> Type.typex
     Type2.Float -> Type.typex
@@ -130,8 +133,16 @@ kind pure typex constructor = \case
     Type2.RegionJoin -> Type.typex -#> Type.typex -#> Type.typex
     Type2.RegionMeet -> Type.typex -#> Type.typex -#> Type.typex
     Type2.RegionXor -> Type.typex -#> Type.typex -#> Type.typex
+    Type2.RegionNot -> Type.typex -#> Type.typex
+    Type2.STArrow -> Type.typex -#> Type.typex -#> Type.typex -#> Type.typex
     Type2.RegionNone -> Type.typex
     Type2.RegionAll -> Type.typex
+    Type2.MultiplicityOne -> Type.Multiplicity
+    Type2.MultiplicityMany -> Type.Multiplicity
+    Type2.MultiplicityJoin -> Type.Multiplicity -#> Type.Multiplicity -#> Type.Multiplicity
+    Type2.MultiplicityMeet -> Type.Multiplicity -#> Type.Multiplicity -#> Type.Multiplicity
+    Type2.MultiplicityXor -> Type.Multiplicity -#> Type.Multiplicity -#> Type.Multiplicity
+    Type2.MultiplicityNot -> Type.Multiplicity -#> Type.Multiplicity
     where
       dataKind = Data.kind $ index id (error "bad index") real
       classKind = Class.kind $ index id (error "bad index") real
@@ -154,6 +165,7 @@ instance Builtin Data where
     Type2.Ratio -> pure Ratio.definition
     Type2.IO -> pure IO.definition
     Type2.Ptr -> pure Ptr.definition
+    Type2.Pointer -> pure Pointer.definition
     Type2.FunPtr -> pure FunPtr.definition
     Type2.Int8 -> pure Int8.definition
     Type2.Int16 -> pure Int16.definition

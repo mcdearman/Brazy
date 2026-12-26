@@ -15,7 +15,8 @@ import Data.Foldable (toList)
 import Data.STRef (modifySTRef, newSTRef, readSTRef, writeSTRef)
 import qualified Core.Foreign as Foreign
 import qualified Core.Tree.Constraints as Simple.Constraints (simplify)
-import qualified Core.Tree.Forall as Forall (simplify)
+import Core.Tree.Forall (ForallOver (..))
+import qualified Core.Tree.Forall as Forall (Map (..), map, simplify)
 import qualified Core.Tree.Type as Core
 import qualified Core.Tree.Type as Simple (simplify)
 import qualified Core.Tree.TypeLambda as Simple (TypeLambdaOver (..))
@@ -35,6 +36,7 @@ import Semantic.Check.Context (Context (..), groupTermBindings, postponed)
 import qualified Semantic.Check.Binding.Type as TypeBinding
 import qualified Semantic.Index.Table.Type as Table.Type
 import qualified Semantic.Check.Mask as Mask
+import Semantic.Check.Monomorphic (Monomorphic (..))
 import qualified Semantic.Check.ValueForm as ValueForm
 import qualified Semantic.Check.Representation as Known (known)
 import qualified Semantic.Check.Scheme as Solved.Scheme
@@ -63,7 +65,6 @@ checkAnnotation ::
   -- it is kept.
   Bool ->
   Context s scope ->
-  Position ->
   Solved.Scheme Position Check scope ->
   ( Context s (Local ':+ scope) ->
     Unify.Type s (Local ':+ scope) ->
@@ -73,17 +74,18 @@ checkAnnotation ::
 checkAnnotation
   bound
   context
-  position
   Solved.Scheme
-    { parameters,
+    { startPosition,
+      parameters,
       constraints,
       result
     }
   go =
     do
       let typex = Substitute.Type.logical $ Simple.simplify result
-      context <- Solved.Scheme.augmentNominal position parameters constraints Mask.Runtime context
-      representation <- Known.known context position typex
+      -- What the signature says is said where it is written.
+      context <- Solved.Scheme.augmentNominal startPosition parameters constraints Mask.Runtime context
+      representation <- Known.known context startPosition typex
       definition <- go context typex
       pure $ do
         definition <- definition
@@ -95,7 +97,7 @@ checkAnnotation
             representation <- representation
             case representation of
               Boxed -> pure (Simple.Constraints.simplify constraints)
-              _ -> lazyUnboxed position
+              _ -> lazyUnboxed startPosition
           _ -> do
             representation <- representation
             -- What is not boxed is always evaluated, and Core is told how it
@@ -121,7 +123,10 @@ data Solve solve logical s scope = Solve
       ST s (typef logical scope),
     -- | What is solved, where it is solved at once, as a module's
     -- declarations are. A strict one has to be a value form.
-    solved :: Maybe (Run solve)
+    solved :: Maybe (Run solve),
+    -- | What the declarations at the top of a module share (see
+    -- "Semantic.Check.Monomorphic").
+    monomorphic :: Maybe (Monomorphic s scope)
   }
 
 -- |
@@ -133,7 +138,8 @@ delay =
   Solve
     { solve = pure,
       logical = \_ _ -> pure,
-      solved = Nothing
+      solved = Nothing,
+      monomorphic = Nothing
     }
 
 now :: Solve Identity Void s scope
@@ -141,18 +147,21 @@ now =
   Solve
     { solve = fmap Identity . Unify.runSolve,
       logical = \context position -> Unify.runSolve . Unify.solve context position,
-      solved = Just (Run runIdentity)
+      solved = Just (Run runIdentity),
+      monomorphic = Nothing
     }
 
 check ::
   (Functor solve) =>
+  -- | The place of the declaration among the declarations it is with.
+  Int ->
   Position ->
   Solve solve logical s scope ->
   (declarations (ST s) -> Definition4 solve' logical locality (ST s) Layout.Group Check scope) ->
   (declarations (ST s) -> Context s scope) ->
   Definition4 Identity Void locality Identity Layout.Group Resolve scope ->
   Definition4 solve logical locality (Topological.Formula declarations s) Layout.Group Check scope
-check position Solve {solve, logical, solved} reflection information = \case
+check declaration position Solve {solve, logical, solved, monomorphic} reflection information = \case
   Annotated (Identity scheme) ::: body ->
     Annotated
       Topological.Formula
@@ -165,7 +174,7 @@ check position Solve {solve, logical, solved} reflection information = \case
         }
       ::: Topological.Formula
         { cycle = cyclicalTypeChecking position,
-          run = \declarations -> do
+          run = \declarations -> checkingWith monomorphic declaration $ do
             let context = information declarations
                 self = reflection declarations
             case self of
@@ -191,7 +200,7 @@ check position Solve {solve, logical, solved} reflection information = \case
                     marshalled <- Foreign.callThrough (Builtin.index pure content) foreignPosition target symbol (Forall.simplify scheme)
                     marshalled `seq` pure (Tree.Definition3.Label info (Definition2.Exported call {Definition2.marshalled = Just marshalled} exported))
                   _ -> pure definition
-                definition <- checkAnnotation True context position scheme $ \context typex ->
+                definition <- checkAnnotation True context scheme $ \context typex ->
                   Definition3.checkManual position context typex definition
                 definition <- solve definition
                 case solved of
@@ -210,7 +219,7 @@ check position Solve {solve, logical, solved} reflection information = \case
     Group
       Topological.Formula
         { cycle = cyclicalTypeChecking position,
-          run = \declarations -> do
+          run = \declarations -> checkingWith monomorphic declaration $ do
             let context = information declarations
             -- A definition's type requires what the definition requires, as
             -- the Haskell report has it, if every definition here is of a
@@ -267,12 +276,29 @@ check position Solve {solve, logical, solved} reflection information = \case
                           Just set -> Set <$> sequence set
                           Nothing -> error "a definition that was put off was never checked"
                   pure $ types Unify.::: solved
-            set <- solve set
-            types <- logical context position types
+            -- While they are solved, the definitions of the module see
+            -- the types they are being solved at.
+            let ForallOver {result = Types each} = types
+                members = [Forall.map (Forall.Map (\(Types types) -> types Strict.Vector.! place)) types | place <- [0 .. length each - 1]]
+                shown = case monomorphic of
+                  Just Monomorphic {solving} -> solving declaration members
+                  Nothing -> id
+            (set, types) <- shown $ do
+              set <- solve set
+              types <- logical context position types
+              pure (set, types)
             pure $ Solved types :::: (Implicit.Check <$> set)
         }
     where
       Identity (_ :::: Identity (Implicit.Resolve (Set set))) = group
+
+-- |
+-- Check a definition, marked as being checked where it is at the top of a
+-- module.
+checkingWith :: Maybe (Monomorphic s scope) -> Int -> ST s a -> ST s a
+checkingWith monomorphic index = case monomorphic of
+  Just Monomorphic {checking} -> checking index
+  Nothing -> id
 
 solveDefinition ::
   Context s scope ->

@@ -6,6 +6,7 @@
 -- of a levity it names.
 module Semantic.Resolve.Go.Entry where
 
+import qualified Data.Strict.Maybe as Strict
 import Semantic.Resolve.Context (Context)
 import qualified Semantic.Resolve.Go.Scheme as Scheme
 import qualified Semantic.Resolve.Go.Type as Type
@@ -39,6 +40,7 @@ resolve context = \case
       { startPosition,
         entry = Scheme.resolve context entry,
         strict = Lazy,
+        multiplicity = Strict.Nothing,
         representation = Inferred
       }
   Syntax.Lazy {startPosition, entry} ->
@@ -46,6 +48,7 @@ resolve context = \case
       { startPosition,
         entry = Scheme.resolve context entry,
         strict = Lazy,
+        multiplicity = Strict.Nothing,
         representation = Inferred
       }
   Syntax.Strict {startPosition, entry} ->
@@ -53,6 +56,7 @@ resolve context = \case
       { startPosition,
         entry = Scheme.resolve context entry,
         strict = Strict,
+        multiplicity = Strict.Nothing,
         representation = Inferred
       }
   Syntax.Polymorphic {startPosition, levity, entry} ->
@@ -63,6 +67,7 @@ resolve context = \case
           Polymorphic
             { levity = Type.resolve context levity
             },
+        multiplicity = Strict.Nothing,
         representation = Inferred
       }
 

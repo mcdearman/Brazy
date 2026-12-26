@@ -70,6 +70,7 @@ module Error
     orderDependentUsage,
     cyclicalImports,
     unificationError,
+    strictnessMismatch,
     representationError,
     varyingRepresentation,
     nonUniqueConstraints,
@@ -100,12 +101,13 @@ module Error
     orphanInstance,
     improperBindingGroup,
     cannotDerive,
-    derivingRequired,
+    derivingMade,
     derivingHidden,
     partialSynonym,
     derivingNonEnum,
     strictDeclaration,
     nestedStrictness,
+    schemeParametersOff,
     strictValueForm,
     strictRecursive,
     constrainedLevity,
@@ -115,12 +117,12 @@ module Error
     linearUsedMore,
     linearBranches,
     linearPattern,
+    linearUnder,
     inlineUnknown,
     inlineRecursive,
     unsupportedFeatureRunST,
     unsupportedFeatureConstraintedTypeDefaulting,
     unsupportedFeatureStrictFunctions,
-    unsupportedFeaturePolymorphicComponents,
     unsupportedFeatureGADTs,
     superclassEquality,
     unsupportedForeignType,
@@ -480,6 +482,22 @@ cyclicalImports :: Position -> a
 cyclicalImports position =
   errorAt CyclicalImports position $ fromString "unresolvable cyclical imports"
 
+-- |
+-- A strict function, @!a -> b@, where a lazy one, @a -> b@, is wanted, or
+-- the other way round. They are different types, and a lambda makes one
+-- into the other.
+strictnessMismatch :: Position -> Builder -> Builder -> a
+strictnessMismatch position left right =
+  errorAt UnificationError position $ mconcat builders
+  where
+    builders =
+      [ fromString "unification error: couldn't match `",
+        left,
+        fromString "` with `",
+        right,
+        fromString "`: a function that is given its argument evaluated, as !a -> b says, is not one that is given it as it is, a -> b; to use one where the other is wanted, call it in a lambda, as in \\x -> f x"
+      ]
+
 unificationError :: Position -> Builder -> Builder -> a
 unificationError position left right =
   errorAt UnificationError position $ mconcat builders
@@ -659,15 +677,18 @@ cannotDerive position instancex = errorAt CannotDerive position $ mconcat builde
         instancex
       ]
 
-derivingRequired :: Position -> a
-derivingRequired position =
-  errorAt CannotDerive position $
-    fromString "cannot derive an instance for a type with a constructor that requires something of its types"
-
 derivingHidden :: Position -> a
 derivingHidden position =
   errorAt CannotDerive position $
     fromString "cannot derive an instance that compares two values of a constructor that hides a type and requires something of it"
+
+-- | Derived code that would make a value with a constructor that does not
+-- make its type at the type's parameters.
+derivingMade :: Position -> String -> a
+derivingMade position className =
+  errorAt CannotDerive position $
+    fromString className
+      <> fromString ": derived code cannot make a value with a constructor that makes its type at types of its own choosing, hides a type, or says two types are the same"
 
 partialSynonym :: Position -> a
 partialSynonym position = errorAt PartialSynonym position $ fromString "not enough type synonym arguments"
@@ -703,31 +724,47 @@ lazyUnboxedField position =
   errorAt LazyUnboxed position $
     fromString "a field of an unboxed type, such as Int# or Double#, holds a value, so it cannot be lazy: write ! before its type"
 
--- | A linear name that is not used.
-linearUnused :: Position -> Builder -> a
-linearUnused position name =
-  errorAt NonLinear position $
-    name <> fromString " is linear, so it has to be used exactly once, but it is never used"
+-- |
+-- What a counted name is said to be: a linear name, or a local definition
+-- that holds what is linear.
+linearly :: Bool -> Builder -> Builder
+linearly defined name
+  | defined = name <> fromString " is defined with what is linear, so it has to be used exactly once,"
+  | otherwise = name <> fromString " is linear, so it has to be used exactly once,"
 
--- | A linear name that is used more than once, or where it may be.
-linearUsedMore :: Position -> Builder -> a
-linearUsedMore position name =
+-- | A linear name that is not used.
+linearUnused :: Position -> Bool -> Builder -> a
+linearUnused position defined name =
   errorAt NonLinear position $
-    name
+    linearly defined name <> fromString " but it is never used"
+
+-- | A linear name that is used more than once.
+linearUsedMore :: Position -> Bool -> Builder -> a
+linearUsedMore position defined name =
+  errorAt NonLinear position $
+    linearly defined name <> fromString " but it is used more than once"
+
+-- |
+-- A linear name used where it may be used more than once: in what is given
+-- to a function that is not linear in it, or in something that is.
+linearUnder :: Position -> Bool -> Builder -> a
+linearUnder position defined name =
+  errorAt NonLinear position $
+    linearly defined name
       <> fromString
-        " is linear, so it has to be used exactly once, but it is used more than once, or where it may be: in a lambda, a local definition, a guard, a do block or a comprehension, or given to a function or operator that is not known to be linear in it (only a signature in the same module says so)"
+        " but it is used where it may be used more than once: in what is given to a function that is not linear in what it is given, or in a local definition, a guard, a do block or a comprehension, which may be run more than once"
 
 -- | A linear name that one branch uses and another does not.
-linearBranches :: Position -> Builder -> a
-linearBranches position name =
+linearBranches :: Position -> Bool -> Builder -> a
+linearBranches position defined name =
   errorAt NonLinear position $
-    name <> fromString " is linear, so each branch has to use it exactly once, but some branches here use it and others do not"
+    linearly defined name <> fromString " in each branch, but some branches here use it and others do not"
 
 -- | A pattern of something linear that does not keep all of it.
 linearPattern :: Position -> a
 linearPattern position =
   errorAt LinearPattern position $
-    fromString "what is linear has to be used whole: its pattern may take it apart with constructors and name what it holds, but not leave any of it with _, be lazy with ~, or name it twice with @"
+    fromString "what is linear has to be used whole: its pattern may take it apart with constructors and name what it holds, but not leave any of it with _ or out of a record pattern, be lazy with ~, or name it twice with @"
 
 -- | An inline declaration of something that is not a function of the module.
 inlineUnknown :: Position -> a
@@ -746,11 +783,17 @@ nestedStrictness position =
   errorAt NestedStrictness position $
     fromString "a strictness cannot be inside another, as in !(!t): give it once"
 
+-- |
+-- Parameters named in a signature's context where the extension that
+-- allows them is off.
+schemeParametersOff :: Position -> a
+schemeParametersOff position =
+  errorAt UnsupportedFeature position $
+    fromString "parameters named in a signature need {-# LANGUAGE SchemeParameters #-}"
+
 strictFunctions = fromString "strict functions"
 
 gadts = fromString "GADTs"
-
-polymorphicComponents = fromString "PolymorphicComponents"
 
 constraintedTypeDefaulting = fromString "constrained type defaulting"
 
@@ -770,10 +813,6 @@ unsupportedFeatureConstraintedTypeDefaulting =
 unsupportedFeatureStrictFunctions :: Position -> a
 unsupportedFeatureStrictFunctions =
   unsupportedFeature strictFunctions
-
-unsupportedFeaturePolymorphicComponents :: Position -> a
-unsupportedFeaturePolymorphicComponents =
-  unsupportedFeature polymorphicComponents
 
 unsupportedFeatureGADTs :: Position -> a
 unsupportedFeatureGADTs = unsupportedFeature gadts

@@ -5,6 +5,7 @@ module Semantic.Check.Go.Definition where
 import Control.Monad.ST (ST)
 import Semantic.Check.Context (Context, postponing)
 import qualified Semantic.Check.Go.Function as Function
+import qualified Semantic.Check.Linear as Linear
 import Semantic.Layout (Group)
 import Semantic.Stage (Check, Resolve)
 import qualified Semantic.Tree.Definition as Semantic (Definition (..))
@@ -25,14 +26,18 @@ clauses ::
   Unify.Type s scope ->
   Semantic.Definition Group Resolve scope ->
   ST s (Unify.Solve s (Solved.Definition Group Check scope))
-clauses context typex = \case
-  Semantic.Alternative {definition = function, alternative} -> do
-    function <- Function.check context typex function
-    alternative <- clauses context typex alternative
-    pure $ do
-      definition <- function
-      alternative <- alternative
-      pure Solved.Alternative {definition, alternative}
-  Semantic.Definition function -> do
-    function <- Function.check context typex function
-    pure $ Solved.Definition <$> function
+clauses context typex definition = do
+  -- The clauses are branches, only one of which is taken.
+  checked <- Linear.branches context (Function.check context typex <$> functions definition)
+  pure (rebuild checked)
+  where
+    functions = \case
+      Semantic.Alternative {definition = function, alternative} -> function : functions alternative
+      Semantic.Definition function -> [function]
+    rebuild = \case
+      [function] -> Solved.Definition <$> function
+      function : rest -> do
+        definition <- function
+        alternative <- rebuild rest
+        pure Solved.Alternative {definition, alternative}
+      [] -> error "a definition with no clauses"

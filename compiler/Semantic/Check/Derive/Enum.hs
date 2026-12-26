@@ -30,6 +30,7 @@ import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Instanciate.Data (DataInstance (..))
 import Semantic.Check.Simple.Data (instanciateMark)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
+import qualified Semantic.Check.Temporary.Pattern as Apart (building)
 import qualified Semantic.Index.Constructor as Constructor
 import qualified Semantic.Index.Evidence as Index.Evidence
 import qualified Semantic.Index.Local as Local
@@ -90,15 +91,17 @@ toEnum' ::
   Context s scope ->
   Position ->
   Type2.Index scope ->
+  DataInstance s scope ->
   Strict.Vector (ConstructorInstance s scope) ->
   ST s (Unify.Solve s (Expression scope))
-toEnum' context _ typeIndex constructors
+toEnum' context position typeIndex datax constructors
   | let singleton ConstructorInstance {entries} = null entries,
     all singleton constructors = do
+      made <- traverse (Apart.building "Enum" context position datax) constructors
       pure $ do
-        let fromInt constructorIndex constructor =
+        let fromInt constructorIndex made =
               do
-                info <- ConstructorInfo.solve context $ ConstructorInstance.info constructor
+                info <- ConstructorInfo.solve context made
                 let index =
                       Constructor.Index
                         { typeIndex,
@@ -113,7 +116,7 @@ toEnum' context _ typeIndex constructors
                       check = Expression.eq eqInt lambdaVariable $ Expression.int constructorIndex
                       done = Expression.simplifyConstructorExact (shift index) (shift info) Strict.Vector.empty
                    in Statements.ifx check done
-        declarations <- sequence $ zipWith fromInt [0 ..] (toList constructors)
+        declarations <- sequence $ zipWith fromInt [0 ..] (toList made)
         pure $
           Expression.lambda $
             Expression.Join
@@ -121,7 +124,7 @@ toEnum' context _ typeIndex constructors
                   let branch left right = Statements.Branch {left, right}
                    in foldr branch Statements.Bottom declarations
               }
-toEnum' _ position _ _ = derivingNonEnum position
+toEnum' _ position _ _ _ = derivingNonEnum position
 
 fromEnum,
   toEnum ::
@@ -140,10 +143,10 @@ fromEnum context position typeIndex datax = do
       pure fromEnum
     pure $ Generated $ Solved $ TypeLambda.monoLazy body
 toEnum context position typeIndex datax = do
-  DataInstance {types, constructors} <- instanciateMark context position (shift datax)
+  datay@DataInstance {types, constructors} <- instanciateMark context position (shift datax)
   let unify index typex = Unify.unify context position typex (Simple.Variable $ Local.Local index)
   sequence $ zipWith unify [0 ..] (toList types)
-  body <- toEnum' context position (shift typeIndex) constructors
+  body <- toEnum' context position (shift typeIndex) datay constructors
   pure $ do
     body <- body
     pure $ Generated $ Solved $ TypeLambda.monoLazy $ body
@@ -160,11 +163,12 @@ enumFrom ::
   Data scope ->
   ST s (Unify.Solve s (MethodConcrete Auto layout Check scope))
 enumFrom context position evidence typeIndex datax = do
-  DataInstance {types, constructors} <- instanciateMark context position (shift datax)
+  datay@DataInstance {types, constructors} <- instanciateMark context position (shift datax)
   let unify index typex = Unify.unify context position typex (Simple.Variable $ Local.Local index)
   sequence $ zipWith unify [0 ..] (toList types)
+  maxMade <- Apart.building "Enum" context position datay (Strict.Vector.last constructors)
   pure $ do
-    maxInfo <- ConstructorInfo.solve context $ ConstructorInstance.info (Strict.Vector.last constructors)
+    maxInfo <- ConstructorInfo.solve context maxMade
     let max =
           shift $
             Expression.simplifyConstructorExact
@@ -197,12 +201,14 @@ enumFromThen ::
   Data scope ->
   ST s (Unify.Solve s (MethodConcrete Auto layout Check scope))
 enumFromThen context position evidence typeIndex datax = do
-  DataInstance {types, constructors} <- instanciateMark context position (shift datax)
+  datay@DataInstance {types, constructors} <- instanciateMark context position (shift datax)
   let unify index typex = Unify.unify context position typex (Simple.Variable $ Local.Local index)
   sequence $ zipWith unify [0 ..] (toList types)
+  minMade <- Apart.building "Enum" context position datay (Strict.Vector.head constructors)
+  maxMade <- Apart.building "Enum" context position datay (Strict.Vector.last constructors)
   pure $ do
-    minInfo <- ConstructorInfo.solve context $ ConstructorInstance.info (Strict.Vector.head constructors)
-    maxInfo <- ConstructorInfo.solve context $ ConstructorInstance.info (Strict.Vector.last constructors)
+    minInfo <- ConstructorInfo.solve context minMade
+    maxInfo <- ConstructorInfo.solve context maxMade
     fromEnum <- fromEnum' context (shift typeIndex) constructors
     let max =
           shift $

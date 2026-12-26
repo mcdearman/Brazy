@@ -8,22 +8,20 @@ module Semantic.Check.Instanciate.Entry where
 
 import Control.Monad.ST (ST)
 import Core.Tree.Constraints (ConstraintsF (..))
-import Core.Tree.Entry (Entry, EntryF (..))
-import qualified Core.Tree.Entry as Entry (levity)
+import Core.Tree.Entry (Entry, EntryF (Entry, entry, representation))
+import qualified Core.Tree.Entry as Entry (levity, multiplicity)
 import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Instanciation (StrategyF (..))
 import qualified Core.Tree.Instanciation as Instanciation (strategy)
-import qualified Core.Tree.Forall as Forall (mono)
+import qualified Core.Tree.Forall as Forall (mono, strictFunction)
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector (empty)
 import qualified Core.Substitute as Substitute
 import Core.Representation (Representation (Boxed))
 import qualified Core.Representation as Representation (strictly)
-import Core.Tree.Type ((#), (-#>))
-import qualified Core.Tree.Type as Type (constructor, strict)
-import qualified Semantic.Index.Type2 as Type2
-import Error (unsupportedFeaturePolymorphicComponents)
+import qualified Core.Tree.Type as Type (one, strict)
+import Core.Tree.Type (TypeF (Function, Quantified, SchemeFunction))
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import qualified Semantic.Check.Mask as Mask
 import Semantic.Scope (Environment (..), Local, Singleton (..))
@@ -33,28 +31,21 @@ import Syntax.Position (Position)
 
 data EntryInstance s scope = EntryInstance
   { position :: !Position,
-    -- | The type of what is held, when that is a type. When it has a
-    -- @forall@ of its own this is not to be asked for: whatever asks takes
-    -- what is held for something of one type, and that is not done.
+    -- | The type of what is held. When it has a @forall@ of its own this
+    -- is that scheme as a type, 'Quantified'.
     entry :: Unify.Type s scope,
     -- | The type of what is held, as a type that may have a @forall@.
     scheme :: !(Unify.Forall s scope),
     -- | Whether it has one.
     quantified :: !Bool,
     levity :: !(Unify.Type s scope),
+    -- | Its multiplicity: @One@ for what a constructor is linear in.
+    multiplicity :: !(Unify.Type s scope),
     -- | How it is kept. A constructor says so of everything it holds. What a
     -- function is given is only said to be boxed here, and is asked of its
     -- type where that matters.
     representation :: !Representation
   }
-
--- |
--- The type of a function that is given what a constructor holds. What is
--- not boxed is always evaluated, so it is given that way.
-arrowTo :: EntryInstance s scope -> Unify.Type s scope -> Unify.Type s scope
-arrowTo EntryInstance {entry, representation} result = case representation of
-  Boxed -> entry -#> result
-  _ -> Type.constructor Type2.StrictArrow # entry # result
 
 -- |
 -- The levity of what a constructor holds, as Core is told it: for what is
@@ -75,12 +66,13 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
           scheme = Forall.mono (Type.Substitute.substitute types levity) entry,
           quantified = False,
           levity = Type.Substitute.substitute types levity,
+          multiplicity = Type.Substitute.substitute types (Entry.multiplicity held),
           representation
         }
   | otherwise =
       EntryInstance
         { position,
-          entry = unsupportedFeaturePolymorphicComponents position,
+          entry = Quantified (Type.Substitute.substitute types scheme),
           scheme = Type.Substitute.substitute types scheme,
           quantified = True,
           -- What requires something is a function of the evidence for it.
@@ -88,6 +80,7 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
           -- be worked out to be it, so that it can be given the evidence
           -- wherever it is taken out.
           levity = Type.Substitute.substitute types levity,
+          multiplicity = Type.Substitute.substitute types (Entry.multiplicity held),
           representation
         }
   where
@@ -95,8 +88,32 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
     levity = Entry.levity held
 
 -- |
+-- The type of a constructor as a function, from what it holds in one place
+-- to the rest of its type. A place that holds something with a @forall@ of
+-- its own is a parameter with that scheme, so a constructor can be used
+-- unapplied or given fewer arguments than it holds, as any function can.
+-- What is not boxed is always evaluated, so it is given that way, @!a -> b@.
+-- Any other place is a plain parameter: the constructor holds what it is
+-- given strictly or not, and is a function either way. A constructor is
+-- linear in what it holds, as in GHC: its arrows are @One@, and a use of it
+-- may take them to be more (see "Semantic.Check.Linear").
+holding :: EntryInstance s scope -> Unify.Type s scope -> Unify.Type s scope
+holding instancex = holdingAt (multiplicity instancex) instancex
+
+-- |
+-- The same, with arrows of a multiplicity given: a constructor made a type,
+-- as its kind has it, has plain ones.
+holdingAt :: Unify.Type s scope -> EntryInstance s scope -> Unify.Type s scope -> Unify.Type s scope
+holdingAt multiplicity EntryInstance {entry, scheme, quantified, representation}
+  | quantified = SchemeFunction multiplicity scheme
+  | otherwise = case representation of
+      Boxed -> Function multiplicity entry
+      _ -> Forall.strictFunction multiplicity entry
+
+-- |
 -- What a function is given, as the scheme of its parameter says: it is
--- checked, and bound by the function, as what a constructor holds is. A
+-- checked, and bound by the function, as what a constructor holds is. Its
+-- multiplicity is the function's arrow's, which is kept beside it. A
 -- scheme with no variables of its own that requires nothing is a type at a
 -- levity.
 given :: Position -> Unify.Forall s scope -> EntryInstance s scope
@@ -109,15 +126,17 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
             scheme,
             quantified = False,
             levity,
+            multiplicity = Type.one,
             representation = Boxed
           }
     | otherwise ->
         EntryInstance
           { position,
-            entry = unsupportedFeaturePolymorphicComponents position,
+            entry = Quantified scheme,
             scheme,
             quantified = True,
             levity,
+            multiplicity = Type.one,
             representation = Boxed
           }
   -- What requires something is given as a function of the evidence for it,
@@ -125,10 +144,11 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
   Constraints {} ->
     EntryInstance
       { position,
-        entry = unsupportedFeaturePolymorphicComponents position,
+        entry = Quantified scheme,
         scheme,
         quantified = True,
         levity = Type.strict,
+        multiplicity = Type.one,
         representation = Boxed
       }
   where
@@ -137,20 +157,6 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
         { mapType = id,
           category = Substitute.SubstituteLocal Shift.Id (Substitute.Types Strict.Vector.empty) Singleton
         }
-
--- |
--- The type of what is held, where it is taken out with nothing said of what
--- type it is taken at: a type with a @forall@ is taken at types that are
--- yet to be found. One that requires something cannot be taken out this
--- way, because there is nowhere here to say what evidence it is given.
-taken :: Context s scope -> Position -> EntryInstance s scope -> ST s (Unify.Type s scope)
-taken context position EntryInstance {entry, scheme, quantified}
-  | not quantified = pure entry
-  | otherwise = do
-      (typex, instanciation) <- Unify.instanciate context position scheme
-      case Instanciation.strategy instanciation of
-        Mono {} -> pure typex
-        Instanciation {} -> unsupportedFeaturePolymorphicComponents position
 
 -- |
 -- The type of what is held, where it is taken out, and, if its scheme

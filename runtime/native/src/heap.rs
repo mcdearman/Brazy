@@ -73,6 +73,24 @@
 //!
 //! A definition at the top of a program is not counted.
 //!
+//! # Regions
+//!
+//! A region of `Control.Monad.ST.Region` that has memory of its own (its
+//! `arena`) keeps the places made in it here, each a block of one field
+//! like a reference's, and gives them all back when it ends, giving up
+//! what they hold. A place is not counted: the checker sees to it that no
+//! action touches a place after its region has ended, so the program never
+//! needs to know when the last reference to one goes. But a value can
+//! still refer to a place after its region has ended, as a thunk that
+//! captured one and was never forced can, and giving up that reference
+//! reads the place's header. So the words of a place are never given back
+//! to the heap, which could make another block of them, nor to the system:
+//! they are kept for the places of regions that begin later, and the header
+//! of a place says it is not counted for as long as the program runs. A
+//! place of a region that has ended holds a constructor with no fields,
+//! which holds nothing. The places are not among the blocks of the heap, so
+//! the checks find them only as what holds the values in them.
+//!
 //! # No collector
 //!
 //! Counting never frees blocks that refer to each other in a circle. There
@@ -299,6 +317,13 @@ struct Heap {
     /// The functions of C that wrappers made, each by its address, with the
     /// place of the two values it calls, which the program holds there.
     wrapped: HashMap<u64, *mut Value>,
+    /// The places of the regions that have not ended, by the number of
+    /// each region. The number of a region that has ended is in `ended`,
+    /// to be given to a region that begins later.
+    regions: Vec<Vec<*mut u64>>,
+    ended: Vec<usize>,
+    /// The places of regions that have ended, for regions that begin later.
+    spare: Vec<*mut u64>,
     /// Whether every allocation is to be done here, to be sampled or
     /// counted for a check.
     always: u64,
@@ -343,6 +368,9 @@ fn heap() -> &'static mut Heap {
                 roots: Vec::new(),
                 catching: Vec::new(),
                 wrapped: HashMap::new(),
+                regions: Vec::new(),
+                ended: Vec::new(),
+                spare: Vec::new(),
                 always: (setting("HAZY_CHECK").is_some() || setting("HAZY_PROFILE").is_some()) as u64,
                 check: setting("HAZY_CHECK").map(|value| value.parse().unwrap_or(1).max(1)),
                 since: 0,
@@ -493,6 +521,11 @@ impl Heap {
             reach(*slot, &mut stack);
             reach(*slot.add(1), &mut stack);
         }
+        for places in &self.regions {
+            for &place in places {
+                reach(*place.add(1), &mut stack);
+            }
+        }
         while let Some(block) = stack.pop() {
             for &child in children(block) {
                 reach(child, &mut stack);
@@ -551,6 +584,11 @@ impl Heap {
         for &slot in self.wrapped.values() {
             refer(*slot, "a wrapper");
             refer(*slot.add(1), "a wrapper");
+        }
+        for places in &self.regions {
+            for &place in places {
+                refer(*place.add(1), "a place of a region");
+            }
         }
         for &block in blocks {
             let counted = references(*block);
@@ -628,6 +666,56 @@ pub fn abandon(again: Value) {
             }
         }
     }
+}
+
+/// A region with memory of its own begins, and is given a number.
+pub fn region_begin() -> usize {
+    let heap = heap();
+    match heap.ended.pop() {
+        Some(number) => number,
+        None => {
+            heap.regions.push(Vec::new());
+            heap.regions.len() - 1
+        }
+    }
+}
+
+/// How many places are made at a time, when there are none spare.
+const PLACES: usize = 256;
+
+/// A new place in a region, holding a value that the caller lends it.
+pub fn region_place(number: usize, value: Value) -> Value {
+    let heap = heap();
+    let place = match heap.spare.pop() {
+        Some(place) => place,
+        None => {
+            let words = Vec::<u64>::with_capacity(2 * PLACES).leak().as_mut_ptr();
+            for index in 1..PLACES {
+                heap.spare.push(unsafe { words.add(2 * index) });
+            }
+            words
+        }
+    };
+    unsafe {
+        *place = header(DATA, 0, 1) | IMMORTAL;
+        *place.add(1) = share(value);
+    }
+    heap.regions[number].push(place);
+    place as Value
+}
+
+/// A region ends: each of its places gives up what it holds, and is kept
+/// for a region that begins later.
+pub fn region_end(number: usize) {
+    let places = std::mem::take(&mut heap().regions[number]);
+    for &place in &places {
+        let held = unsafe { *place.add(1) };
+        unsafe { *place.add(1) = nullary(0) };
+        release(held);
+    }
+    let heap = heap();
+    heap.spare.extend(places);
+    heap.ended.push(number);
 }
 
 /// The functions of C that wrappers made.

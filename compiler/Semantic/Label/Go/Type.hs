@@ -1,7 +1,10 @@
 -- |
 -- Turning a resolved type back into a syntax tree: each index is replaced
 -- by the name a "Semantic.Label.Context" has for it, and each builtin by
--- its name qualified with @Hazy@. Error messages print types this way.
+-- its name, unqualified, as a program writes it. Error messages print types
+-- this way, so that a type an error shows can be written back in a
+-- signature: the operators of regions are written between what they are
+-- given, with brackets only where they are needed.
 module Semantic.Label.Go.Type where
 
 import Data.Text (pack)
@@ -30,7 +33,9 @@ import qualified Syntax.Tree.Scheme as Syntax.Scheme (Scheme (..))
 import qualified Syntax.Tree.TypePattern as Syntax.TypePattern (TypePattern (..))
 import Syntax.Lexer (constructorIdentifier, operatorType)
 import Syntax.Tree.Marked (Marked (..))
-import qualified Syntax.Tree.Type as Syntax (Type (..))
+import qualified Syntax.Tree.Type as Syntax (Multiplicity (..), Type (..))
+import qualified Data.Strict.Maybe as Strict
+import qualified Syntax.Tree.TypeInfix as TypeInfix (Infix (..))
 import Syntax.Variable
   ( Constructor (ConstructorIdentifier),
     QualifiedConstructor ((:=)),
@@ -38,7 +43,6 @@ import Syntax.Variable
     Qualifiers (..),
   )
 import Prelude hiding (Bool (False, True))
-import qualified Prelude (Bool (False))
 
 label :: Label.Context scope -> Type unit Resolve scope -> Syntax.Type ()
 label context = \case
@@ -115,12 +119,12 @@ label context = \case
           count = count - 1
         }
     Type2.NonEmpty -> builtin "NonEmpty"
-    Type2.StrictArrow -> builtin "StrictArrow"
     Type2.Bool -> builtin "Bool"
     Type2.Char -> builtin "Char"
     Type2.ST -> builtin "ST"
     Type2.IO -> builtin "IO"
     Type2.Ptr -> builtin "Ptr"
+    Type2.Pointer -> builtin "Pointer"
     Type2.FunPtr -> builtin "FunPtr"
     Type2.Int8 -> builtin "Int8"
     Type2.Int16 -> builtin "Int16"
@@ -132,6 +136,8 @@ label context = \case
     Type2.Word32 -> builtin "Word32"
     Type2.Word64 -> builtin "Word64"
     Type2.RealWorld -> builtin "RealWorld"
+    Type2.AnonymousForall -> builtin "Newtype"
+    Type2.AnonymousExists -> builtin "Exists"
     Type2.Integer -> builtin "Integer"
     Type2.Int -> builtin "Int"
     Type2.Ratio -> builtin "Ratio"
@@ -173,9 +179,17 @@ label context = \case
     Type2.Kept -> builtin "Kept"
     Type2.RegionJoin -> operator "\\/"
     Type2.RegionMeet -> operator "/\\"
-    Type2.RegionXor -> builtin "Xor"
-    Type2.RegionNone -> builtin "None"
-    Type2.RegionAll -> builtin "All"
+    Type2.RegionXor -> operator "<+>"
+    Type2.RegionNot -> builtin "Not"
+    Type2.STArrow -> builtin "STArrow"
+    Type2.RegionNone -> builtin "Nowhere"
+    Type2.RegionAll -> builtin "Everywhere"
+    Type2.MultiplicityOne -> builtin "One"
+    Type2.MultiplicityMany -> builtin "Many"
+    Type2.MultiplicityJoin -> builtin "MultMul"
+    Type2.MultiplicityMeet -> builtin "MultMin"
+    Type2.MultiplicityXor -> builtin "MultXor"
+    Type2.MultiplicityNot -> builtin "MultNot"
     where
       builtin name =
         Syntax.Constructor
@@ -197,33 +211,70 @@ label context = \case
       { startPosition = (),
         elements = fmap (label context) elements
       }
+  Call {function = Call {function = Call {function = Constructor {constructor = Type2.STArrow}, argument = parameter}, argument = region}, argument = result} ->
+    Syntax.RegionFunction
+      { startPosition = (),
+        parameter = label context parameter,
+        operatorPosition = (),
+        region = label context region,
+        result = label context result
+      }
+  Call {function = Call {function = Constructor {constructor}, argument = left}, argument = right}
+    | Just (name, precedence) <- regionOperator constructor ->
+        Syntax.Operator
+          { startPosition = (),
+            -- The printer brackets an operator on the left.
+            left = label context left,
+            typeOperator = () :@ hazy :=. operatorType (pack name),
+            right = case (right, label context right) of
+              -- The operators are all to the right, so the same one on the
+              -- right needs no brackets, and nor does one that binds more
+              -- tightly. Or and exclusive or bind as tightly as each other,
+              -- and are bracketed when they are mixed, to be read easily.
+              ( Call {function = Call {function = Constructor {constructor = inner}}},
+                Syntax.Operator {left, typeOperator, right}
+                )
+                  | Just (_, precedence') <- regionOperator inner,
+                    inner == constructor || precedence' > precedence ->
+                      TypeInfix.Operator {startPosition = (), left, typeOperator, right}
+              (_, labeled) -> TypeInfix.Type labeled
+          }
   Call {function, argument} ->
     Syntax.Call
       { startPosition = (),
         function = label context function,
         argument = label context argument
       }
-  Function {parameter, result} ->
+  Function {parameter, multiplicity, result} ->
     Syntax.Function
       { startPosition = (),
         parameter = label context parameter,
         operatorPosition = (),
-        result = label context result,
-        linear = Prelude.False
+        multiplicity = labelMultiplicity context multiplicity,
+        result = label context result
       }
-  StrictFunction {parameter, result} ->
+  StrictFunction {parameter, multiplicity, result} ->
     Syntax.StrictFunction
       { startPosition = (),
         parameter = label context parameter,
         operatorPosition = (),
+        multiplicity = labelMultiplicity context multiplicity,
         result = label context result
       }
-  SchemeFunction {parameterScheme, result} ->
+  SchemeFunction {parameterScheme, multiplicity, result} ->
     Syntax.SchemeFunction
       { startPosition = (),
         parameterScheme = labelScheme context parameterScheme,
         operatorPosition = (),
+        multiplicity = labelMultiplicity context multiplicity,
         result = label context result
+      }
+  Anonymous {existential, inner} ->
+    Syntax.Anonymous {startPosition = (), existential, inner = label context inner}
+  Quantified {scheme} ->
+    Syntax.Quantified
+      { startPosition = (),
+        scheme = labelScheme context scheme
       }
   LiftedList {items} ->
     Syntax.LiftedList
@@ -280,8 +331,34 @@ label context = \case
       { startPosition = (),
         constructor = () :@ hazy :=. constructorIdentifier (pack "Levity")
       }
+  Multiplicity {} ->
+    Syntax.Constructor
+      { startPosition = (),
+        constructor = () :@ hazy :=. constructorIdentifier (pack "Multiplicity")
+      }
   where
-    hazy = Local :. constructorIdentifier (pack "Hazy")
+    -- A builtin is written as a program writes it, without a module.
+    hazy = Local
+
+-- |
+-- The multiplicity of an arrow as it is written: none for @Many@, @%1@ for
+-- @One@, and @%m@ for any other.
+labelMultiplicity :: Label.Context scope -> Strict.Maybe (Type unit Resolve scope) -> Maybe (Syntax.Multiplicity ())
+labelMultiplicity context = \case
+  Strict.Nothing -> Nothing
+  Strict.Just Constructor {constructor = Type2.MultiplicityMany} -> Nothing
+  Strict.Just Constructor {constructor = Type2.MultiplicityOne} -> Just (Syntax.Linear ())
+  Strict.Just multiplicity -> Just (Syntax.Multiplicity () (label context multiplicity))
+
+-- |
+-- The name and precedence of an operator of regions, which are all to the
+-- right, as "Semantic.Resolve.Builtin" makes them.
+regionOperator :: Type2.Index scope -> Maybe (String, Int)
+regionOperator = \case
+  Type2.RegionJoin -> Just ("\\/", 2)
+  Type2.RegionMeet -> Just ("/\\", 3)
+  Type2.RegionXor -> Just ("<+>", 2)
+  _ -> Nothing
 
 -- |
 -- A scheme as syntax, its variables named as it names them.

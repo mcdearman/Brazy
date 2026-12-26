@@ -45,7 +45,7 @@ import Semantic.Check.Instanciate.Entry (EntryInstance (..))
 import Semantic.Tree.Info.Constructor (ConstructorInfo (..))
 import Semantic.Check.Simple.Data (instanciateApart)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
-import qualified Semantic.Check.Temporary.Pattern as Apart (within)
+import qualified Semantic.Check.Temporary.Pattern as Apart (building, within)
 import qualified Semantic.Index.Constructor as Constructor (Index (..), tuple)
 import qualified Semantic.Index.Evidence as Index.Evidence
 import qualified Semantic.Index.Local as Local
@@ -124,7 +124,7 @@ through context position typeIndex datax = do
     found
       | not (null found),
         all nullary found -> do
-          back <- Enum.toEnum' context position (shift typeIndex) constructors
+          back <- Enum.toEnum' context position (shift typeIndex) datay constructors
           pure $ do
             to <- Enum.fromEnum' context (shift typeIndex) constructors
             back <- back
@@ -136,6 +136,7 @@ through context position typeIndex datax = do
                 }
     [constructorx@ConstructorInstance {entries}]
       | length entries <= 5 -> do
+          laidOut <- Apart.building "Ix" context position datay constructorx
           inside <- Apart.within context position datay (shift typeIndex) constructorx
           let held = [entry | EntryInstance {entry} <- toList entries]
               count = length held
@@ -145,7 +146,12 @@ through context position typeIndex datax = do
           evidence <- Unify.constrain inside position Type2.Ix typex
           pure $ do
             evidence <- Unify.solveEvidence context position evidence
+            -- A value is taken apart as it is laid out, with the evidence
+            -- it holds after what it holds, and made with the evidence the
+            -- instance has.
             info <- ConstructorInfo.solve context $ ConstructorInstance.info constructorx
+            madeInfo <- ConstructorInfo.solve context laidOut
+            let evident = length (ConstructorInstance.asked constructorx)
             let constructor = Constructor.Index {typeIndex = shift typeIndex, constructorIndex = 0}
                 matched =
                   Match
@@ -158,7 +164,7 @@ through context position typeIndex datax = do
                         Pattern.Constructor
                           { constructorPosition = (),
                             constructor,
-                            patterns = Strict.Vector.replicate count Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
+                            patterns = Strict.Vector.replicate (count + evident) Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                             constructorInfo = Solved info,
                             failable = Unused
                           }
@@ -170,13 +176,13 @@ through context position typeIndex datax = do
                 to = function matched $ case held' of
                   [one] -> one
                   _ -> tuple held'
-                made = Expression.simplifyConstructorExact (shift constructor) (shift info) (Strict.Vector.fromList held')
+                made = Expression.simplifyConstructorExact (shift constructor) (shift madeInfo) (Strict.Vector.fromList held')
                 back = case count of
                   1 ->
                     Expression.lambda $
                       Expression.simplifyConstructorExact
                         (shift constructor)
-                        (shift info)
+                        (shift madeInfo)
                         (Strict.Vector.singleton Expression.lambdaVariable)
                   _ -> function (matchTuple count) made
             pure Through {evidence, to, back}

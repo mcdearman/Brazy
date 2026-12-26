@@ -12,10 +12,12 @@ import qualified Core.Tree.Type as Core
 import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (for_, toList)
 import Data.Traversable (for)
-import qualified Data.Strict.Maybe as Strict (Maybe (..))
 import qualified Data.Vector.Strict as Strict.Vector
 import Error (superclassEquality)
-import Semantic.Check.Context (Context)
+import Semantic.Check.Context (Context (..))
+import Semantic.Check.Binding.Linear (Linearity (..))
+import qualified Data.Strict.Maybe as Strict
+import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Check.Go.Constraint as Constraint
 import qualified Semantic.Check.Go.Constraints as Constraints
 import qualified Semantic.Check.Go.Constructor as Constructor
@@ -26,7 +28,6 @@ import qualified Semantic.Check.Temporary.Scheme as Scheme (kinded, within)
 import qualified Semantic.Check.Temporary.TypePattern as Temporary
 import qualified Semantic.Check.Temporary.TypePattern as TypePattern
 import qualified Semantic.Index.Local as Local
-import qualified Semantic.Index.Type2 as Type2
 import Semantic.Scope (Environment (..))
 import qualified Semantic.Scope as Scope
 import Semantic.Shift (shift)
@@ -39,7 +40,7 @@ import qualified Semantic.Tree.Entry as Written (Entry (..))
 import qualified Semantic.Tree.StrictnessAnnotation as Held (StrictnessAnnotation (..))
 import qualified Semantic.Tree.GADTConstructor as Semantic (GADTConstructor (..))
 import qualified Semantic.Tree.Scheme as Semantic (Scheme (..))
-import qualified Semantic.Tree.Type as Semantic (Type (..))
+import qualified Semantic.Tree.Type as Semantic (Synonym (NoSynonym), Type (..))
 import Semantic.Tree.TypeDefinition (TypeDefinition (..))
 import Semantic.Tree.TypePattern (TypePattern (..))
 import qualified Semantic.Unify as Unify
@@ -204,21 +205,38 @@ own context brand Semantic.GADTConstructor {position, name, syntax, typex} = do
     -- function with a scheme for its parameter is given is held as that
     -- scheme says, as a field written with it would be.
     taken = \case
-      Semantic.Function {startPosition, parameter, result} ->
+      Semantic.Function {startPosition, parameter, multiplicity, result} ->
         let (held, made) = taken result
-         in (plain startPosition Semantic.Lazy parameter : held, made)
-      Semantic.StrictFunction {startPosition, parameter, result} ->
+         in (plain startPosition Semantic.Lazy (fielded startPosition multiplicity) parameter : held, made)
+      Semantic.StrictFunction {startPosition, parameter, multiplicity, result} ->
         let (held, made) = taken result
-         in (plain startPosition Semantic.Strict parameter : held, made)
-      Semantic.SchemeFunction {startPosition, parameterScheme, result} ->
+         in (plain startPosition Semantic.Strict (fielded startPosition multiplicity) parameter : held, made)
+      Semantic.SchemeFunction {startPosition, parameterScheme, multiplicity, result} ->
         let (held, made) = taken result
             strict = case Semantic.constraints parameterScheme of
               Semantic.Value {levity} -> Held.Polymorphic {levity}
               Semantic.Strict -> Held.Strict
               _ -> Held.Lazy
-         in (Written.Entry {startPosition, entry = parameterScheme, strict, representation = Inferred} : held, made)
+         in (Written.Entry {startPosition, entry = parameterScheme, strict, multiplicity = fielded startPosition multiplicity, representation = Inferred} : held, made)
       made -> ([], made)
-    plain startPosition strictness parameter =
+    -- The multiplicity of a field is that of its arrow. Where linear names
+    -- are counted, an arrow with none written is a plain one, as in GHC:
+    -- the field is not linear, and @%1 ->@ makes one that is. Elsewhere
+    -- every field is linear.
+    fielded startPosition = \case
+      Strict.Just multiplicity -> Strict.Just multiplicity
+      Strict.Nothing
+        | counting ->
+            Strict.Just
+              Semantic.Constructor
+                { startPosition,
+                  constructorPosition = startPosition,
+                  constructor = Type2.MultiplicityMany,
+                  synonym = Semantic.NoSynonym
+                }
+        | otherwise -> Strict.Nothing
+    Context {linearity = Linearity {counting}} = context
+    plain startPosition strictness multiplicity parameter =
       Written.Entry
         { startPosition,
           entry =
@@ -232,6 +250,7 @@ own context brand Semantic.GADTConstructor {position, name, syntax, typex} = do
           strict = case strictness of
             Semantic.Strict -> Held.Strict
             _ -> Held.Lazy,
+          multiplicity,
           representation = Inferred
         }
     -- What a type is applied to.

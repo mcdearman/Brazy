@@ -7,18 +7,22 @@
 -- context a pattern's variables are bound in.
 module Semantic.Check.Temporary.Pattern where
 
-import Control.Monad (foldM, when, zipWithM)
+import qualified Semantic.Check.Binding.Linear as Linearity
+import Control.Monad (foldM, unless, when, zipWithM)
 import Control.Monad.ST (ST)
+import Data.STRef (modifySTRef)
 import qualified Core.Builtin as Builtin
 import qualified Core.Tree.Class as Class (Class (..))
 import qualified Core.Tree.Constraint as Constraint (ConstraintF (..))
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import qualified Core.Tree.Forall as Core (mono)
+import Core.Tree.Forall (ForallOver (..))
+import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono, levity))
 import qualified Core.Tree.Forall as Forall (simplify)
 import Semantic.Check.Scheme (instanciate)
 import qualified Semantic.Check.TypeAnnotation as Annotation
-import qualified Core.Tree.Type as Core (Type, TypeF (Constructor), char, constructor, list, typex)
+import qualified Core.Tree.Type as Core (Type, TypeF (Constructor, Quantified), char, constructor, list, typex)
 import Core.Tree.TypeDeclaration (assumeClass, assumeData)
 import qualified Core.Tree.Type as Type (lazy, strict)
 import qualified Core.Type.Substitute as Type.Substitute
@@ -31,18 +35,20 @@ import qualified Data.Vector.Strict as Strict (Vector)
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict.Vector
 import Error
-  ( derivingRequired,
+  ( derivingMade,
     lazyUnboxed,
     mismatchedConstructorArguments,
     refiningBinding,
-    unsupportedFeaturePolymorphicComponents,
   )
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Context (Context (..), shiftDefaulting)
+import qualified Semantic.Check.Warning as Warning
 import Semantic.Check.Instanciate.Data (DataInstance (DataInstance))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
-import qualified Semantic.Check.Instanciate.Entry as EntryInstance (taken)
+import qualified Semantic.Check.Instanciate.Entry as EntryInstance (given, multiplicity, takenWith)
+import qualified Semantic.Check.Anonymous as Anonymous
+import Semantic.Unify.Type (instanced)
 import qualified Semantic.Check.Simple.Data as Simple.Data
 import Core.Representation (Representation (Boxed))
 import qualified Core.Representation as Representation (strictly)
@@ -51,6 +57,9 @@ import Semantic.Check.Mask (Erasure (Known))
 import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import Semantic.Check.Binding.Term (TermBinding (TermBinding), Type (..))
+import qualified Semantic.Check.Binding.Term as TermBinding
+import qualified Semantic.Shift0 as Shift0
+import Semantic.Check.Binding.Linear (Counted (..))
 import qualified Semantic.Check.Binding.Type as TypeBinding
 import qualified Semantic.Index.Constructor as Constructor
 import qualified Semantic.Index.Table.Local as Local
@@ -85,6 +94,8 @@ data Pattern s scope
         -- | Whether what it is matched against is evaluated first: a bang
         -- pattern.
         forced :: !Prelude.Bool,
+        -- | How the uses of its name are counted, if it is linear.
+        counted :: !(Maybe (Counted s scope)),
         -- | How it is kept.
         representation :: !(Unify.Solve s Representation)
       }
@@ -93,7 +104,16 @@ data Pattern s scope
     Polymorphic
       { position :: !Position,
         scheme :: !(Unify.Forall s scope),
-        names :: !(Map Variable Position)
+        names :: !(Map Variable Position),
+        counted :: !(Maybe (Counted s scope))
+      }
+  | -- | What an anonymous newtype that hides types holds, matched: the
+    -- pattern for it, matched with those types standing for themselves
+    -- alone, as a constructor's hidden types are.
+    Opened
+      { position :: !Position,
+        opening :: ![Unify.Type s scope],
+        inner :: !(Pattern s scope)
       }
   | Match
       { startPosition :: !Position,
@@ -102,6 +122,10 @@ data Pattern s scope
         typex :: !(Unify.Type s scope),
         irrefutable :: !Prelude.Bool,
         match :: !(Bindings s scope),
+        -- | How what is matched is taken before it is matched, where it is
+        -- something a constructor holds whose scheme requires something:
+        -- at which types, and with what evidence.
+        taken :: !(Maybe (Unify.Instanciation s scope)),
         representation :: !(Unify.Solve s Representation)
       }
 
@@ -120,7 +144,9 @@ data Bindings s scope
         constructorPosition :: !Position,
         constructor :: !(Constructor.Index scope),
         patterns :: !(Strict.Vector (Pattern s scope)),
-        constructorInfo :: !(ConstructorInfo s scope)
+        constructorInfo :: !(ConstructorInfo s scope),
+        -- | The multiplicity of each thing the constructor holds.
+        multiplicities :: !(Strict.Vector (Unify.Type s scope))
       }
   | Record
       { -- | What matching on the constructor tells of the type variables
@@ -138,7 +164,9 @@ data Bindings s scope
         -- | How many things the constructor holds, apart from evidence.
         arity :: !Int,
         fields :: !(Strict.Vector (Field s scope)),
-        constructorInfo :: !(ConstructorInfo s scope)
+        constructorInfo :: !(ConstructorInfo s scope),
+        -- | The multiplicity of each thing the constructor holds.
+        multiplicities :: !(Strict.Vector (Unify.Type s scope))
       }
   | -- | A number. The evidence it is compared with is in the scope of the
     -- whole pattern, where what the constructors before it hold is named.
@@ -202,6 +230,7 @@ given :: (Bound -> Bound) -> Pattern s scope -> [Equality s (Scope.Pattern ':+ s
 given path = \case
   Wildcard {} -> []
   Polymorphic {} -> []
+  Opened {inner} -> given path inner
   Match {match} -> case match of
     Constructor {required, patterns} ->
       holding path (length patterns) required
@@ -253,19 +282,22 @@ under index known Place {path} = Place {path = path . Bound.Select index, known}
 -- what holds of types is read from it: nothing the pattern names may be
 -- looked up yet, since the pattern is not all checked.
 inside :: Place s scope -> Context s scope -> Context s (Scope.Pattern ':+ scope)
-inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
+inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} =
   Context
     { termEnvironment = Term.Pattern unchecked termEnvironment,
       localEnvironment = Local.Pattern localEnvironment,
       typeEnvironment = Type.Pattern typeEnvironment,
       equalities = fmap shiftEquality equalities ++ known,
       defaulting = shiftDefaulting defaulting,
-      generalising
+      generalising,
+      warnings,
+      settling,
+      linearity = Linearity.shift linearity
     }
   where
     unchecked =
       Term.Bound
-        { at = TermBinding (pure (error "a name of a pattern looked up before it is checked")),
+        { at = TermBinding {typex = pure (error "a name of a pattern looked up before it is checked"), counted = Nothing},
           select = Strict.Vector.empty
         }
 
@@ -275,7 +307,8 @@ data Field s scope = Field
   }
 
 (!) :: Pattern s scope -> Bound -> (Unify.Type s scope, Unify.Type s scope)
-Polymorphic {position} ! _ = unsupportedFeaturePolymorphicComponents position
+patternx@Polymorphic {scheme} ! _ = (levityOf patternx, Core.Quantified scheme)
+Opened {inner} ! bound = inner ! bound
 patternx ! Bound.At = (levityOf patternx, typex patternx)
 patternx ! Bound.Select index bound = case patternx of
   Wildcard {} -> error "bad index"
@@ -311,13 +344,24 @@ taking context position patternx bound = case located patternx bound of
       _ -> (Type.strict, typex, Just instanciation)
   _ -> let (levity, typex) = patternx ! bound in pure (levity, typex, Nothing)
   where
-    located patternx = \case
-      Bound.At -> patternx
-      Bound.Select index bound -> case patternx of
-        Match {match = Constructor {patterns}} -> located (patterns Strict.Vector.! index) bound
-        Match {match = Record {fields}} | Field {field} <- fields Strict.Vector.! index -> located field bound
-        Match {match = List {items}} -> located (items Strict.Vector.! index) bound
-        _ -> error "bad index"
+    located patternx bound = case (patternx, bound) of
+      (Opened {inner}, _) -> located inner bound
+      (_, Bound.At) -> patternx
+      (_, Bound.Select index bound) -> selected patternx index bound
+    selected patternx index bound = case patternx of
+      Match {match = Constructor {patterns}} -> located (patterns Strict.Vector.! index) bound
+      Match {match = Record {fields}} | Field {field} <- fields Strict.Vector.! index -> located field bound
+      Match {match = List {items}} -> located (items Strict.Vector.! index) bound
+      _ -> error "bad index"
+
+-- |
+-- A pattern with more names for what it matches.
+named :: Map Variable Position -> Pattern s scope -> Pattern s scope
+named outer = \case
+  Opened {position, opening, inner} -> Opened {position, opening, inner = named outer inner}
+  patternx@Wildcard {names} -> patternx {names = outer <> names}
+  patternx@Polymorphic {names} -> patternx {names = outer <> names}
+  patternx@Match {names} -> patternx {names = outer <> names}
 
 -- |
 -- The levity of what a pattern is matched against.
@@ -325,18 +369,42 @@ levityOf :: Pattern s scope -> Unify.Type s scope
 levityOf = \case
   Wildcard {levity} -> levity
   Match {levity} -> levity
-  Polymorphic {position} -> unsupportedFeaturePolymorphicComponents position
+  -- What has a scheme of its own is held at the levity its scheme says,
+  -- and strictly if it requires something, as a function of the evidence.
+  Polymorphic {scheme = ForallOver {constraints}} -> case constraints of
+    Value {levity} -> levity
+    Constraints {} -> Type.strict
+  Opened {inner} -> levityOf inner
 
 augment :: Pattern s scope -> Context s scope -> Context s (Scope.Pattern ':+ scope)
-augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
+augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} =
   Context
     { termEnvironment = Term.Pattern (augmentPattern Prelude.False patternx) termEnvironment,
       localEnvironment = Local.Pattern localEnvironment,
       typeEnvironment = Type.Pattern typeEnvironment,
       equalities = fmap shiftEquality (learnt patternx ++ equalities) ++ given id patternx,
       defaulting = shiftDefaulting defaulting,
-      generalising
+      generalising,
+      warnings,
+      settling,
+      linearity = Linearity.shift linearity {Linearity.active = [use | Counted {use} <- counters patternx] ++ Linearity.active linearity}
     }
+
+-- |
+-- The names of a pattern that are counted.
+counters :: Pattern s scope -> [Counted s scope]
+counters = \case
+  Wildcard {counted} -> toList counted
+  Polymorphic {counted} -> toList counted
+  Opened {inner} -> counters inner
+  Match {match} -> case match of
+    Constructor {patterns} -> foldMap counters patterns
+    Record {fields} -> foldMap (\Field {field} -> counters field) fields
+    List {items} -> foldMap counters items
+    Integer {} -> []
+    Float {} -> []
+    Character {} -> []
+    String {} -> []
 
 -- |
 -- Everything that matching a pattern tells of type variables, from the
@@ -345,6 +413,7 @@ learnt :: Pattern s scope -> [Equality s scope]
 learnt = \case
   Wildcard {} -> []
   Polymorphic {} -> []
+  Opened {inner} -> learnt inner
   Match {match} -> case match of
     Constructor {equalities, patterns} -> foldMap learnt patterns ++ equalities
     Record {equalities, fields} -> foldMap (\Field {field} -> learnt field) fields ++ equalities
@@ -359,17 +428,27 @@ learnt = \case
 -- and so is what the patterns inside it bind, whatever the constructor
 -- holds strictly: nothing is matched until one of them is wanted.
 augmentPattern :: Prelude.Bool -> Pattern s scopes -> Term.Bound (TermBinding s) (scope ':+ scopes)
+augmentPattern lazy Opened {inner} = augmentPattern lazy inner
 augmentPattern lazy patternx = Term.Bound {at, select}
   where
     visible
       | lazy = Type.lazy
       | otherwise = levityOf patternx
-    at = TermBinding $ pure $ Wobbly $ case patternx of
-      Polymorphic {scheme} -> Type.Substitute.shift scheme
-      _ -> Type.Substitute.shift (Core.mono visible $ typex patternx)
+    at =
+      TermBinding
+        { typex = pure $ Wobbly $ case patternx of
+            Polymorphic {scheme} -> Type.Substitute.shift scheme
+            Opened {} -> error "opened before"
+            _ -> Type.Substitute.shift (Core.mono visible $ typex patternx),
+          counted = case patternx of
+            Wildcard {counted} -> Shift0.shift <$> counted
+            Polymorphic {counted} -> Shift0.shift <$> counted
+            _ -> Nothing
+        }
     select = case patternx of
       Wildcard {} -> Strict.Vector.empty
       Polymorphic {} -> Strict.Vector.empty
+      Opened {} -> error "opened before"
       Match {match, irrefutable}
         | lazy <- lazy || irrefutable -> case match of
             List {items} -> Strict.Vector.map (augmentPattern lazy) items
@@ -389,6 +468,7 @@ owned :: Pattern s scope -> [(Position, Unify.Type s scope)]
 owned = \case
   Wildcard {} -> []
   Polymorphic {} -> []
+  Opened {position, opening, inner} -> [(position, typex) | typex <- opening] ++ owned inner
   Match {match} -> case match of
     Constructor {constructorPosition, hidden, patterns} ->
       [(constructorPosition, typex) | typex <- hidden] ++ foldMap owned patterns
@@ -424,6 +504,10 @@ bindable position patternx = case (owned patternx, learnt patternx) of
 -- Set the type of what is matched against the type a constructor makes.
 -- For a constructor that says what type it makes, this may tell something
 -- of the type's variables. For any other the two are simply the same.
+--
+-- It also says whether the constructor could have made what is matched: a
+-- constructor that makes the type at something that cannot be what is
+-- matched never has, and its branch is never reached.
 matched ::
   Context s scope ->
   Position ->
@@ -431,7 +515,7 @@ matched ::
   Type2.Index scope ->
   ConstructorInstance.ConstructorInstance s scope ->
   Unify.Type s scope ->
-  ST s [Equality s scope]
+  ST s ([Equality s scope], Prelude.Bool)
 matched context position datax typeIndex instancex typex
   | ConstructorInstance.indexed instancex = do
       -- It is a value of the type to begin with, given something.
@@ -447,20 +531,39 @@ matched context position datax typeIndex instancex typex
         Unify.unify context position given made
       -- Anywhere else, what the type has there is known to be what the
       -- constructor gives it.
-      let refine found (given, made) = do
-            more <- Unify.refine (knowing found context) position given made
+      let refine (found, possible) (given, made) = do
+            (more, possible') <- Unify.refined (knowing found context) position given made
             -- What it tells of the types this constructor hides is so
             -- wherever they are, and is not kept as something known here.
             taken <- traverse (Unify.absorb (ConstructorInstance.hidden instancex)) more
-            pure ([equality | (equality, Prelude.False) <- zip more taken] ++ found)
+            pure ([equality | (equality, Prelude.False) <- zip more taken] ++ found, possible && possible')
       -- And the types the constructor says are the same, are.
-      foldM refine [] ([(given, made) | (Prelude.True, given, made) <- places] ++ ConstructorInstance.equated instancex)
-  | otherwise = [] <$ Unify.unify context position typex (DataInstance.constructed instancex typeIndex)
+      foldM refine ([], Prelude.True) ([(given, made) | (Prelude.True, given, made) <- places] ++ ConstructorInstance.equated instancex)
+  | otherwise = ([], Prelude.True) <$ Unify.unify context position typex (DataInstance.constructed instancex typeIndex)
+
+-- |
+-- What a match on a constructor learns of types, as 'matched' has it,
+-- warning where the constructor could not have made what is matched.
+matching ::
+  Context s scope ->
+  Position ->
+  DataInstance s scope ->
+  Type2.Index scope ->
+  ConstructorInstance.ConstructorInstance s scope ->
+  Unify.Type s scope ->
+  ST s [Equality s scope]
+matching context@Context {warnings} position datax typeIndex instancex typex = do
+  (equalities, possible) <- matched context position datax typeIndex instancex typex
+  unless possible $ modifySTRef warnings (Warning.unreachable position :)
+  pure equalities
 
 -- |
 -- The context in which what a constructor holds is looked at, where a value
 -- of a type is taken apart that is known to be made with that constructor.
 -- An instance that is derived looks at what each constructor holds this way.
+-- The evidence the value holds for what the constructor requires is not
+-- named here: what derived code needs is had from the instance (see
+-- 'apart' for the other way).
 within ::
   Context s scope ->
   Position ->
@@ -468,12 +571,36 @@ within ::
   Type2.Index scope ->
   ConstructorInstance.ConstructorInstance s scope ->
   ST s (Context s scope)
-within context position datax typeIndex instancex
-  -- The evidence a value holds would have to be named by what is derived.
-  | not (null (ConstructorInstance.asked instancex)) = derivingRequired position
+within context position datax typeIndex instancex = do
+  (equalities, _) <- matched context position datax typeIndex instancex (DataInstance.baseType datax typeIndex)
+  pure (knowing equalities context)
+
+-- |
+-- What says how a constructor is laid out where derived code makes a value
+-- with it, at the instance's types. What the constructor requires of them
+-- is asked of the instance, which has to have it: an instance from a
+-- @deriving@ clause requires it. Derived code can only make a value of a
+-- constructor that makes the type at its parameters, as a constructor that
+-- is not declared with its whole type does: one that makes it at types of
+-- its own choosing, hides a type or says two types are the same would make
+-- a value of another type, or of a type nothing says.
+building ::
+  String ->
+  Context s scope ->
+  Position ->
+  -- | The types the instance is for.
+  DataInstance s scope ->
+  ConstructorInstance.ConstructorInstance s scope ->
+  ST s (ConstructorInfo s scope)
+building className context position datax instancex
+  | or (ConstructorInstance.refined instancex)
+      || not (null (ConstructorInstance.hidden instancex))
+      || not (null (ConstructorInstance.equated instancex)) =
+      derivingMade position className
   | otherwise = do
-      equalities <- matched context position datax typeIndex instancex (DataInstance.baseType datax typeIndex)
-      pure (knowing equalities context)
+      for_ (zip (toList (ConstructorInstance.result instancex)) (toList (DataInstance.given datax))) $
+        \(made, given) -> Unify.unify context position made given
+      ConstructorInstance.built context instancex
 
 -- |
 -- The context in which what a constructor holds is looked at, as 'within'
@@ -489,7 +616,7 @@ apart ::
   ConstructorInstance.ConstructorInstance s scope ->
   ST s (Context s (Scope.Pattern ':+ scope))
 apart context position datax typeIndex instancex = do
-  equalities <- matched context position datax typeIndex instancex (DataInstance.baseType datax typeIndex)
+  (equalities, _) <- matched context position datax typeIndex instancex (DataInstance.baseType datax typeIndex)
   required <- requirements context (ConstructorInstance.asked instancex)
   let entries = ConstructorInstance.entries instancex
       place = Place {path = id, known = holding id (length entries) required}
@@ -498,19 +625,22 @@ apart context position datax typeIndex instancex = do
 -- |
 -- A context in which more is known of type variables.
 knowing :: [Equality s scope] -> Context s scope -> Context s scope
-knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
-  Context {termEnvironment, localEnvironment, typeEnvironment, equalities = found ++ equalities, defaulting, generalising}
+knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} =
+  Context {termEnvironment, localEnvironment, typeEnvironment, equalities = found ++ equalities, defaulting, generalising, warnings, settling, linearity}
 
 -- |
 -- Check the pattern for something a constructor holds.
 held :: Place s scope -> Context s scope -> EntryInstance s scope -> Semantic.Pattern Position Resolve scope -> ST s (Pattern s scope)
 held place context EntryInstance {quantified = Prelude.False, entry, levity} patternx = checkAt place context levity entry patternx
-held _ _ EntryInstance {position, scheme} Semantic.Wildcard {names} = pure Polymorphic {position, scheme, names}
+held _ _ EntryInstance {position, scheme} Semantic.Wildcard {names} = pure Polymorphic {position, scheme, names, counted = Nothing}
 -- A match inside what has a @forall@ of its own matches it taken at types
 -- yet to be found, as a use of it would be.
 held place context instancex@EntryInstance {position, levity} patternx = do
-  typex <- EntryInstance.taken context position instancex
-  checkAt place context levity typex patternx
+  (typex, taken) <- EntryInstance.takenWith context position instancex
+  checked <- checkAt place context levity typex patternx
+  pure $ case checked of
+    Match {} -> checked {taken}
+    _ -> checked
 
 -- |
 -- Check the patterns for the things a constructor holds, first to last.
@@ -575,10 +705,26 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
     (said, _) <- instanciate context startPosition (Forall.simplify annotation)
     Unify.unify context startPosition typex said
     patternx <- checkAt place context levity typex patternx
-    pure patternx {names = outer <> names patternx}
+    pure (named outer patternx)
   Semantic.Wildcard {startPosition, names, forced} -> do
     representation <- Representation.known context startPosition typex
-    pure Wildcard {startPosition, typex, levity, names, forced, representation}
+    pure Wildcard {startPosition, typex, levity, names, forced, counted = Nothing, representation}
+  -- What an anonymous newtype holds is matched as what a constructor holds
+  -- with that scheme, or with the types it hides standing for themselves
+  -- alone. The newtype is nothing where the program runs, so the pattern
+  -- is at the same place.
+  Semantic.Unwrap {names = outer, patternx, startPosition} -> do
+    (existential, inner) <- Anonymous.opened context startPosition typex
+    checked <-
+      Unify.quantified inner >>= \case
+        Just scheme@ForallOver {parameters, result}
+          | existential -> do
+              own <- Unify.skolems parameters
+              patternx <- checkAt place context Type.lazy (instanced own result) patternx
+              pure Opened {position = startPosition, opening = toList own, inner = patternx}
+          | otherwise -> held place context (EntryInstance.given startPosition scheme) patternx
+        Nothing -> checkAt place context Type.lazy inner patternx
+    pure (named outer checked)
   Semantic.Match {startPosition, names, irrefutable, match} -> do
     Unify.mark context startPosition Known levity
     match <- case match of
@@ -599,7 +745,7 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
                 constructorInfo = ConstructorInstance.info instancex
                 hidden = ConstructorInstance.hidden instancex
                 evident = length (ConstructorInstance.asked instancex)
-            equalities <- matched context constructorPosition datax typeIndex instancex typex
+            equalities <- matching context constructorPosition datax typeIndex instancex typex
             required <- requirements context (ConstructorInstance.asked instancex)
             when (length entries /= length patterns) $ mismatchedConstructorArguments constructorPosition
             -- What the constructor holds evidence for is known in the
@@ -617,7 +763,8 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
                   constructorPosition,
                   constructor,
                   patterns,
-                  constructorInfo
+                  constructorInfo,
+                  multiplicities = EntryInstance.multiplicity <$> entries
                 }
       Semantic.Record
         { constructorPosition,
@@ -636,7 +783,7 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
               hidden = ConstructorInstance.hidden instancex
               evident = length (ConstructorInstance.asked instancex)
               lookup index = entries Strict.Vector.! index
-          equalities <- matched context constructorPosition datax typeIndex instancex typex
+          equalities <- matching context constructorPosition datax typeIndex instancex typex
           required <- requirements context (ConstructorInstance.asked instancex)
           let around = Place {path, known = holding path (length fields) required ++ known}
               checkField place Semantic.Field {index, field} =
@@ -653,7 +800,8 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
                 constructorPosition,
                 constructor,
                 fields = fields',
-                constructorInfo
+                constructorInfo,
+                multiplicities = EntryInstance.multiplicity <$> entries
               }
       Semantic.List {items} -> do
         -- The type of the items is known before they are looked at, so
@@ -686,7 +834,7 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
         equal <- Unify.constrain whole startPosition Type2.Eq (Type.Substitute.shift compared)
         pure Float {float, unboxed, evidence, equal}
     representation <- Representation.known context startPosition typex
-    pure Match {startPosition, names, levity, typex, irrefutable, match, representation}
+    pure Match {startPosition, names, levity, typex, irrefutable, match, taken = Nothing, representation}
 
 -- |
 -- The type a number in a pattern is compared at. One written unboxed, as
@@ -765,11 +913,16 @@ solving late whole context = \case
           | not (null names), representation /= Boxed, lazy || late = lazyUnboxed startPosition
           | otherwise = typex
     pure Solved.Wildcard {startPosition, typex = Solved (Core.mono (kept representation levity) bound), names, forced}
+  -- What an anonymous newtype holds is what is matched.
+  Opened {inner} -> solving late whole context inner
   -- What is held has a @forall@ of its own, and the name has that type.
   Polymorphic {position, scheme, names} -> do
     scheme <- Unify.solve context position scheme
     pure Solved.Wildcard {startPosition = position, typex = Solved scheme, names, forced = Prelude.False}
-  Match {startPosition, levity, typex, names, irrefutable, match, representation} -> do
+  Match {startPosition, levity, typex, names, irrefutable, match, taken, representation} -> do
+    instanciation <- case taken of
+      Nothing -> pure Nothing
+      Just taken -> Just <$> Unify.solveEvidence context startPosition taken
     levity <- Unify.solve context startPosition levity
     representation <- representation
     typex <- Unify.solve context startPosition typex
@@ -854,8 +1007,11 @@ solving late whole context = \case
         { startPosition,
           typex = Solved (Core.mono (kept representation levity) typex),
           names,
-          -- What is matched has one type, and is taken at its levity.
-          instanciation = Solved (Strict.Vector.empty ::<> Mono {levity = kept representation levity}),
+          -- What is matched has one type, and is taken at its levity, or
+          -- with the evidence its scheme requires.
+          instanciation = Solved $ case instanciation of
+            Nothing -> Strict.Vector.empty ::<> Mono {levity = kept representation levity}
+            Just instanciation -> instanciation,
           irrefutable,
           match
         }

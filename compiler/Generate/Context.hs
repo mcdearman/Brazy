@@ -66,6 +66,9 @@ fresh Context {unique} = do
   writeSTRef unique $! tail list
   pure $ head list
 
+-- |
+-- The terms of a @let@, each as it is kept and whether it is held evaluated,
+-- and its instances.
 localBindings ::
   Vector (Term.Binding (Scope.Declaration ':+ scope)) ->
   Vector (LocalType (Scope.Declaration ':+ scope)) ->
@@ -88,6 +91,11 @@ localBindings names instances Context {terms, evidence, types, unique} =
 
 singleBinding :: Text -> Context s scope -> Context s (Scope.SimpleDeclaration ':+ scope)
 singleBinding name = single Term.Binding {name = Local name, strict = False, delayed = True}
+
+-- |
+-- One more name in scope, for what is always a value: a strict parameter.
+strictBinding :: Text -> Context s scope -> Context s (Scope.SimpleDeclaration ':+ scope)
+strictBinding name = single Term.Binding {name = Local name, strict = True, delayed = False}
 
 -- |
 -- One more name in scope, for a value kept in any way.

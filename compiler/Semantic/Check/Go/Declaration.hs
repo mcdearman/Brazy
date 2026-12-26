@@ -29,6 +29,8 @@ import qualified Semantic.Unify as Unify
 
 check ::
   (Functor solve) =>
+  -- | The place of the declaration among the declarations it is with.
+  Int ->
   Term.Link locality ->
   Definition4.Solve solve logical s scope ->
   ( declarations (ST s) ->
@@ -38,14 +40,14 @@ check ::
   (declarations (ST s) -> Context s scope) ->
   Declaration Identity Void locality Identity Layout.Group Stage.Resolve scope ->
   Declaration solve logical locality (Topological.Formula declarations s) Layout.Group Stage.Check scope
-check link solve reflection information Declaration {position, name, definition} =
+check place link solve reflection information Declaration {position, name, definition} =
   Declaration
     { position,
       name,
       definition =
         let reflection' declarations = case reflection declarations link of
               Declaration {definition} -> definition
-         in Definition4.check position solve reflection' information definition,
+         in Definition4.check place position solve reflection' information definition,
       typex =
         Topological.Formula
           { cycle = cyclicalTypeChecking position,

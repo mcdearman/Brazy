@@ -8,6 +8,7 @@ import Control.Monad.ST (ST)
 import qualified Semantic.Check.Arrow as Arrow
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.RightHandSide as RightHandSide
+import qualified Semantic.Check.Linear as Linear
 import qualified Semantic.Check.Temporary.Pattern as Pattern
 import Semantic.Layout (Group)
 import Semantic.Stage (Check, Resolve)
@@ -30,6 +31,7 @@ check context typex = \case
   Semantic.Bound {functionPosition, patternx, function} -> do
     (patternx, result) <- Arrow.bound context functionPosition typex patternx
     function <- check (Pattern.augment patternx context) (Type.Substitute.shift result) function
+    Linear.close context patternx
     Pattern.sealed context patternx [typex]
     pure $ do
       patternx <- Pattern.solve context patternx

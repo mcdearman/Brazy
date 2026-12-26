@@ -172,6 +172,12 @@ data Expression layout stage scope
       { scheme :: !(Simple.Forall scope),
         evaluated :: !(Expression layout stage scope)
       }
+  | -- | What an anonymous newtype holds, made into one, @newtype e@. The
+    -- checker leaves what is inside, so only the resolver makes these.
+    Wrap
+      { startPosition :: !Position,
+        wrapped :: !(Expression layout stage scope)
+      }
   | RunST
       { startPosition :: !Position,
         imperative :: !(Expression layout stage scope)
@@ -316,6 +322,7 @@ instance Shift.Functor (Expression layout stage) where
         { startPosition,
           imperative = Shift.map category imperative
         }
+    Wrap {startPosition, wrapped} -> Wrap {startPosition, wrapped = Shift.map category wrapped}
     Negate {startPosition, evidence, negative} ->
       Negate
         { startPosition,
@@ -376,6 +383,7 @@ instance FreeTermVariables Expression where
     EvaluatedAt {evaluated} -> freeTermVariables target evaluated
     RunSTAlone {} -> []
     RunST {imperative} -> freeTermVariables target imperative
+    Wrap {wrapped} -> freeTermVariables target wrapped
     Negate {negative} -> freeTermVariables target negative
 
 instance Connect Expression where
@@ -506,6 +514,7 @@ instance Connect Expression where
         { startPosition,
           imperative = connect imperative
         }
+    Wrap {startPosition, wrapped} -> Wrap {startPosition, wrapped = connect wrapped}
     Negate {startPosition, negative} ->
       Negate
         { startPosition,
@@ -612,6 +621,7 @@ instance Connect Expression where
         { startPosition,
           imperative = seperate imperative
         }
+    Wrap {startPosition, wrapped} -> Wrap {startPosition, wrapped = seperate wrapped}
     Annotation {expression, operatorPosition, annotation, instanciation} ->
       Annotation
         { expression = seperate expression,

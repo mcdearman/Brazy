@@ -6,6 +6,7 @@
 -- them as its constraints.
 module Semantic.Unify.Forall where
 
+import qualified Semantic.Check.Binding.Linear as Linearity
 import Control.Monad (zipWithM, zipWithM_)
 import Control.Monad.ST (ST)
 import qualified Core.Substitute as Substitute
@@ -139,14 +140,17 @@ generalizeBody ::
   ST s (Body (ForallOver typex) (Simple.TypeLambdaOver term) s scope)
 generalizeBody position context requiring varying (Generalize run) = do
   let inner = case context of
-        Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} ->
+        Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings, settling, linearity} ->
           Context
             { termEnvironment = Table.Term.Local termEnvironment,
               localEnvironment = Table.Local.Local Vector.empty localEnvironment,
               typeEnvironment = Table.Type.Local typeEnvironment,
               equalities = shiftEquality <$> equalities,
               defaulting = shiftDefaulting defaulting,
-              generalising
+              generalising,
+              warnings,
+              settling,
+              linearity = Linearity.shift linearity
             }
   typex ::: term <- run inner
   allowed <- requiring

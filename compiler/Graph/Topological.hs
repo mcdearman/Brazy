@@ -8,6 +8,10 @@ module Graph.Topological
   ( Formula (..),
     Loeb (..),
     loeb,
+    Collecting (..),
+    loebCollecting,
+    CollectingWith (..),
+    loebCollectingWith,
     loebST,
     Formula1 (Formula1),
     Loeb1 (..),
@@ -21,10 +25,11 @@ module Graph.Topological
 where
 
 import Control.Applicative (liftA)
-import Control.Monad.ST (ST, stToIO)
+import Control.Monad.ST (RealWorld, ST, stToIO)
 import Data.Bifunctor (Bifunctor (..))
 import Data.Bitraversable (Bitraversable (..))
 import Data.Functor.Compose (Compose (..))
+import Data.Functor.Const (Const (..))
 import Data.Functor.Identity (Identity (..))
 import Data.Functor2 (Functor2 (..), fmap2)
 import Data.NaturalTransformation (NaturalTransformation (..))
@@ -128,12 +133,42 @@ mapCompose f (Compose x) = Compose (f x)
 -- that is over, the table is never let go of: it is kept as long as what
 -- was worked out from it is.
 loeb :: (Traversable2 f) => Loeb f a -> f Identity
-loeb (Loeb spreadsheet) = unsafePerformIO $ do
+loeb (Loeb spreadsheet) = unsafePerformIO (loebIO spreadsheet)
+
+loebIO :: (Traversable2 f) => f (Formula f RealWorld) -> IO (f Identity)
+loebIO spreadsheet = do
   spreadsheet <- runLazyIO $ traverse2 (Morph $ mapCompose $ LazyIO . stToIO) $ initialize spreadsheet
   self <- stToIO $ newSTRef unmade
   let table = visit self spreadsheet
   stToIO $ writeSTRef self table
   runLazyIO $ traverse2' (Morph $ LazyIO . stToIO) table
+
+-- |
+-- A table of cells that are given a list to put things in.
+newtype Collecting f w = Collecting (forall s. STRef s [w] -> f (Formula f s))
+
+-- |
+-- The same as 'loeb', where the cells may also put things in a list that they share,
+-- as they are worked out. The list is read when it is first looked at, so
+-- it holds what the cells that have been worked out by then put there: it is
+-- to be looked at after every cell that matters is.
+loebCollecting :: (Traversable2 f) => Collecting f w -> (f Identity, [w])
+loebCollecting (Collecting spreadsheet) =
+  loebCollectingWith (pure (Const ())) (CollectingWith (const spreadsheet))
+
+newtype CollectingWith state f w = CollectingWith (forall s. state s -> STRef s [w] -> f (Formula f s))
+
+-- |
+-- The same as 'loebCollecting', where the cells also share what is made
+-- before any of them is worked out, such as references that some of them
+-- write and others read.
+loebCollectingWith :: (Traversable2 f) => (forall s. ST s (state s)) -> CollectingWith state f w -> (f Identity, [w])
+loebCollectingWith made (CollectingWith spreadsheet) = unsafePerformIO $ do
+  shared <- stToIO made
+  collected <- stToIO $ newSTRef []
+  table <- loebIO (spreadsheet shared collected)
+  found <- unsafeInterleaveIO $ reverse <$> stToIO (readSTRef collected)
+  pure (table, found)
 
 newtype Loeb1 t a = Loeb1 (forall s. t (Formula1 t s a))
 

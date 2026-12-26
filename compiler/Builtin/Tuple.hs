@@ -45,6 +45,7 @@ definition n =
           entries = Strict.Vector.generate n $ \n ->
             Entry
               { entry = Forall.mono Type.lazy (Type.Variable (Local.Local n)),
+                multiplicity = Type.one,
                 representation = Representation.Boxed
               },
           syntax = Standard,

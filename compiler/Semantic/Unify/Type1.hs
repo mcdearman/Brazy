@@ -128,7 +128,7 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
               universe <- fresh Universe
               target <- fresh (Type universe)
               real <- Context.lookupKind position context classx
-              unify context position (Function target Constraint) real
+              unify context position (Function Type.many target Constraint) real
 
               typeCheck context position target (foldl (#) term arguments)
               logical <- newSTRef Evidence.Unsolved {subject = Just term}
@@ -221,7 +221,9 @@ constrainWith context_ position classx_ term_ arguments_ = constrainWith context
         variable = Evidence.Direct classx (Type2.Index index)
     plainly context classx (Call function argument) arguments =
       constrainWith context classx function (argument : arguments)
-    plainly context classx (Function argument result) arguments = do
+    -- An instance for functions is one for plain functions, @(->) a b@.
+    plainly context classx (Function multiplicity argument result) arguments = do
+      unify context position Type.many multiplicity
       typeCheck context position Type.typex argument
       typeCheck context position Type.typex result
       constrainWith context classx (Constructor Type2.Arrow `Call` argument `Call` result) arguments

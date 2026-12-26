@@ -2,6 +2,7 @@
 
 module Semantic.Check.Context where
 
+import Control.Monad.ST (ST)
 import qualified Data.Kind as Kind
 import {-# SOURCE #-} Semantic.Check.Binding.Type (TypeBinding)
 import qualified Semantic.Index.Table.Type as Type
@@ -16,3 +17,5 @@ data Context s scope
 instance Shift0.ContraFunctor (Context s)
 
 typeEnvironment_ :: Context s scope -> Type.Table (TypeBinding s) scope
+
+settle :: Context s scope -> ST s ()

@@ -1,3 +1,8 @@
+-- |
+-- Checking what a written scheme requires: its context, each constraint of
+-- which "Semantic.Check.Go.Constraint" checks, or how what it holds is
+-- held, lazily, strictly, or at a levity, which is a type of kind
+-- @Levity@.
 module Semantic.Check.Go.Constraints where
 
 import Control.Monad.ST (ST)

@@ -289,6 +289,14 @@ definitions =
             ("primReadRef", effect "read_ref"),
             ("primWriteRef", writeRef),
             ("primSameRef", wrap (outside "same_ref")),
+            -- A pointer is a reference that the checker knows the region of.
+            ("primPointerNew", newRef),
+            ("primPointerRead", effect "read_ref"),
+            ("primPointerWrite", writeRef),
+            ("primPointerSame", wrap (outside "same_ref")),
+            ("primRegionBegin", effect "region_begin"),
+            ("primRegionPlace", regionPlace),
+            ("primRegionEnd", effect "region_end"),
             ("primArrayNew", newArray),
             ("primArrayRead", effect "array_read"),
             ("primArrayWrite", writeArray),
@@ -506,6 +514,24 @@ newRef =
   function "value" "k" $
     Cut
       (action "done" $ Primitive (outside "new_ref") [variable "value"] (covariable "done"))
+      (covariable "k")
+
+-- A place of a region holds whatever it was given, evaluated or not, as a
+-- reference does. The region's number is evaluated.
+--
+-- > primRegionPlace region value = \() -> place (force region) value
+regionPlace :: Producer
+regionPlace =
+  function "region" "k" $
+    Cut
+      ( function "value" "k1" $
+          Cut
+            ( action "done" $
+                force "region" "number" $
+                  Primitive (outside "region_place") [variable "number", variable "value"] (covariable "done")
+            )
+            (covariable "k1")
+      )
       (covariable "k")
 
 -- > primWriteRef reference value = \() -> write (force reference) value

@@ -31,7 +31,7 @@ check ::
   Entry Position Resolve scope ->
   -- | How it is kept, and what it is.
   ST s (Unify.Type s scope, Unify.Solve s (Entry Position Check scope))
-check context Entry {startPosition, entry = scheme, strict} = do
+check context Entry {startPosition, entry = scheme, strict, multiplicity} = do
   representation <- Unify.fresh Core.representation
   -- The type of what is held: a type, or a type with a @forall@ of its own,
   -- which is boxed.
@@ -47,9 +47,11 @@ check context Entry {startPosition, entry = scheme, strict} = do
       Scheme.boxed context scheme
       pure $ Scheme.solve context scheme
   strict <- StrictnessAnnotation.check context strict
+  multiplicity <- traverse (Type.check context Core.multiplicity) multiplicity
   pure $ (,) representation $ do
     entry <- entry
     strict <- StrictnessAnnotation.solve context strict
+    multiplicity <- sequence multiplicity
     representation <- Unify.solve context startPosition representation
     -- A value that is not boxed is always evaluated, so a field for one is
     -- strict, and says so. What is held in a value has to be known where
@@ -64,6 +66,7 @@ check context Entry {startPosition, entry = scheme, strict} = do
         { startPosition,
           entry,
           strict,
+          multiplicity,
           representation = Solved representation
         }
 

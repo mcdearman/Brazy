@@ -10,6 +10,7 @@ import Control.Monad.ST (ST)
 import qualified Core.Representation as Representation (Representation (..))
 import Core.Tree.Type ((#), (-#>))
 import qualified Core.Tree.Type as Core
+import qualified Core.Tree.Forall as Forall (strictFunction)
 import Data.Foldable (toList, traverse_)
 import qualified Data.Strict.Maybe as Strict (Maybe (..))
 import qualified Data.Vector.Strict as Strict (Vector)
@@ -45,7 +46,7 @@ baseType DataInstance {types} typeIndex = foldl (#) (Core.constructor typeIndex)
 
 constructorFunction :: DataInstance s scope -> Constructor.Index scope -> Unify.Type s scope
 constructorFunction DataInstance {constructors} Constructor.Index {typeIndex, constructorIndex} =
-  ConstructorInstance.function constructor (constructed constructor typeIndex)
+  ConstructorInstance.kind constructor (constructed constructor typeIndex)
   where
     constructor = constructors Strict.Vector.! constructorIndex
 
@@ -68,7 +69,7 @@ selectorFunction instancex Selector.Index {typeIndex, selectorIndex} =
 -- evaluated, so its selectors are given it that way.
 selecting :: DataInstance s scope -> Type2.Index scope -> Int -> Unify.Type s scope -> Unify.Type s scope
 selecting instancex@DataInstance {constructors} typeIndex selectorIndex result = case brand of
-  Brand.Struct -> Core.constructor Type2.StrictArrow # selected instancex typeIndex selectorIndex # result
+  Brand.Struct -> Forall.strictFunction Core.many (selected instancex typeIndex selectorIndex) result
   _ -> selected instancex typeIndex selectorIndex -#> result
   where
     ConstructorInstance {brand} = Strict.Vector.head constructors

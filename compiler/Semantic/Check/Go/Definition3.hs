@@ -97,6 +97,7 @@ indexed Context {typeEnvironment} (Semantic.Label _ definition) = case definitio
         Pattern.List {items} -> concatMap constructors (toList items)
         _ -> []
       Pattern.Signature {patternx} -> constructors patternx
+      Pattern.Unwrap {patternx} -> constructors patternx
       Pattern.Wildcard {} -> []
     -- The patterns are two scopes in: that of the definitions this one is
     -- defined with, and that of what it defines for itself. A type that

@@ -230,17 +230,48 @@ recursive declarations@Declarations {terms} =
             | otherwise -> go (Set.insert next seen) (edges Vector.! next ++ rest)
 
 -- |
--- The strict terms of a @let@, in the order they are evaluated where the
--- @let@ is entered: each after the terms it uses, anywhere in it, so that a
--- function it calls on the way finds what that function uses evaluated
--- already. Terms that use each other, which they can only do through
--- lambdas (see 'local'), are in the order they are written.
-forced :: Declarations (Scope.Declaration ':+ scope) -> [Int]
-forced declarations@Declarations {terms} = reverse (snd (foldl visit (Set.empty, []) [0 .. length terms - 1]))
+-- The terms of a @let@ in groups, in the order they are made where the
+-- @let@ is entered: each group after the groups of the terms it uses,
+-- anywhere in it, so that a function a strict term calls on the way finds
+-- what that function uses made already. A group is the terms that use each
+-- other, which they can only do through lambdas where one is strict (see
+-- 'local'), in the order they are written; most are of one term. A strict
+-- term that is a group of its own and does not use itself is evaluated, and
+-- bound to its value, in its place.
+groups :: Declarations (Scope.Declaration ':+ scope) -> [[Int]]
+groups declarations@Declarations {terms} = [group | (index, group) <- placed, index == final group]
   where
     edges = uses Anywhere declarations
+    count = length terms
+    -- The terms each term gets to, itself among them only through a cycle.
+    reaches = Vector.generate count $ \index -> reach (edges Vector.! index)
+    reach = go Set.empty
+      where
+        go seen = \case
+          [] -> seen
+          next : rest
+            | next `Set.member` seen -> go seen rest
+            | otherwise -> go (Set.insert next seen) (edges Vector.! next ++ rest)
+    together index other = index == other || (other `Set.member` (reaches Vector.! index) && index `Set.member` (reaches Vector.! other))
+    -- Each term once its uses are finished with, as a depth-first walk that
+    -- starts from each term in turn finishes them. A group's terms all come
+    -- after the groups it uses, and the last of them to finish is where the
+    -- group is placed.
+    finished = reverse (snd (foldl visit (Set.empty, []) [0 .. count - 1]))
     visit (seen, done) index
       | index `Set.member` seen = (seen, done)
       | otherwise =
           let (seen', done') = foldl visit (Set.insert index seen, done) (edges Vector.! index)
-           in (seen', if strict (terms Vector.! index) then index : done' else done')
+           in (seen', index : done')
+    placed =
+      [ (index, [other | other <- [0 .. count - 1], together index other])
+      | index <- finished
+      ]
+    final group = case reverse [index | index <- finished, index `elem` group] of
+      [] -> error "a group with no terms"
+      index : _ -> index
+
+-- |
+-- Whether a term uses itself, through lambdas or not.
+selfUsing :: Declarations (Scope.Declaration ':+ scope) -> Int -> Bool
+selfUsing declarations index = index `elem` (uses Anywhere declarations Vector.! index)

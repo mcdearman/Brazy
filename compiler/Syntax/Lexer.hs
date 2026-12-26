@@ -136,7 +136,6 @@ data Lexeme
   | Then
   | Type
   | Underscore
-  | Forall
   | Let
   | Where
   | Do
@@ -161,9 +160,13 @@ data Lexeme
   | -- | The @struct@ that starts the declaration of a struct, where the
     -- @StructDeclarations@ extension is on.
     Struct
-  | -- | The @%1 ->@ of a linear function, @a %1 -> b@, where the
-    -- @LinearTypes@ extension is on.
+  | -- | The @%1 ->@ of a linear function, @a %1 -> b@, or GHC's @⊸@ for
+    -- it, where the @LinearTypes@ extension is on.
     LinearArrow
+  | -- | The @%@ before any other multiplicity written on an arrow, as in
+    -- @a %m -> b@ or @a %Many -> b@, where the @LinearTypes@ extension is
+    -- on.
+    Multiplying
   | -- | The @inline@ that starts the declaration of inline functions, where
     -- the @InlineFunctions@ extension is on.
     Inline
@@ -219,6 +222,7 @@ data Extension
   | StructDeclarations
   | LinearTypes
   | InlineFunctions
+  | SchemeParameters
   deriving (Show, Bounded, Enum)
 
 data Toggle
@@ -246,6 +250,7 @@ extend extension = \case
     BangPatterns -> extension {bangPatterns = True}
     LinearTypes -> extension {linearTypes = True}
     InlineFunctions -> extension {inlineFunctions = True}
+    SchemeParameters -> extension {schemeParameters = True}
     _ -> extension
   NoExtension position removal -> case removal of
     ImplicitPrelude -> extension {implicitPrelude = False}
@@ -262,6 +267,7 @@ extend extension = \case
     BangPatterns -> extension {bangPatterns = False}
     LinearTypes -> extension {linearTypes = False}
     InlineFunctions -> extension {inlineFunctions = False}
+    SchemeParameters -> extension {schemeParameters = False}
     extension -> cannotTurnoff extension
     where
       cannotTurnoff = cannotTurnoffExtension position . formatExtension
@@ -336,7 +342,6 @@ instance Format Lexeme where
     Then -> pack "then"
     Type -> pack "type"
     Underscore -> pack "_"
-    Forall -> pack "forall"
     Let -> pack "let"
     Where -> pack "where"
     Do -> pack "do"
@@ -356,6 +361,7 @@ instance Format Lexeme where
     CloseRegionArrow -> pack "]>"
     Struct -> pack "struct"
     LinearArrow -> pack "%1 ->"
+    Multiplying -> pack "%"
     Inline -> pack "inline"
     ThickArrow -> pack "=>"
     value -> toStrict $ Builder.toLazyText $ format value
@@ -480,7 +486,6 @@ reservedIdRelation = sortOn (Down . Text.length . fst) $ [(formatText token, tok
         Newtype,
         Then,
         Type,
-        Forall,
         Underscore,
         Let,
         Where,
@@ -1259,7 +1264,10 @@ inlineKeywords = \case
 -- |
 -- Where the @LinearTypes@ extension is on, a @%@ written straight before a
 -- @1@, with an arrow after them, is the arrow of a linear function, as in
--- GHC: @a %1 -> b@. Anything else is the operators and numbers it is
+-- GHC: @a %1 -> b@, and so is a @⊸@. A @%@ written straight before a name,
+-- or before brackets, with an arrow after that, is the @%@ of a
+-- multiplicity written on the arrow: @a %m -> b@, @a %Many -> b@ or
+-- @a %(MultMul m n) -> b@. Anything else is the operators and numbers it is
 -- written as.
 linearArrows :: Premarked -> Premarked
 linearArrows = \case
@@ -1268,10 +1276,32 @@ linearArrows = \case
       line end == line start',
       column end == column start' ->
         Premark start LinearArrow end' (linearArrows rest)
+  Premark start lexeme end rest@(Premark start' _ _ _)
+    | lexeme == percent,
+      line end == line start',
+      column end == column start',
+      Just (Premark _ RightArrow _ _) <- multiplicity rest ->
+        Premark start Multiplying end (linearArrows rest)
+  Premark start lexeme end rest
+    | lexeme == lollipop -> Premark start LinearArrow end (linearArrows rest)
   Premark start lexeme end rest -> Premark start lexeme end (linearArrows rest)
   Predone position -> Predone position
   where
     percent = Local :-: VariableSymbol' (pack "%")
+    lollipop = Local :-: VariableSymbol' (pack "\x22B8")
+    -- What follows the multiplicity, if what is next is a name or brackets.
+    multiplicity = \case
+      Premark _ (_ :-. _) _ rest -> Just rest
+      Premark _ (_ :=. _) _ rest -> Just rest
+      Premark _ OpenParen _ rest -> closing (0 :: Int) rest
+      _ -> Nothing
+    closing depth = \case
+      Premark _ CloseParen _ rest
+        | depth == 0 -> Just rest
+        | otherwise -> closing (depth - 1) rest
+      Premark _ OpenParen _ rest -> closing (depth + 1) rest
+      Premark _ _ _ rest -> closing depth rest
+      Predone _ -> Nothing
 
 -- |
 -- Where the @StructDeclarations@ extension is on, a @struct@ written before

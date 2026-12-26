@@ -1,12 +1,13 @@
 {-# LANGUAGE LinearTypes #-}
--- Linear functions, a %1 -> b, are checked to use each linear parameter
--- exactly once, and are compiled as any other function is.
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE GADTs #-}
+-- Linear functions, a %1 -> b, use each linear parameter exactly once. The
+-- type checker counts the uses, wherever they are, and compiles the
+-- functions as any other.
 module Main where
 
-data Pair a b = Pair a b
-
-swap :: Pair a b %1 -> Pair b a
-swap (Pair x y) = Pair y x
+import GHC.Types (Many)
+import Pairs (Pair (..), swap, unpair, (&))
 
 identity :: a %1 -> a
 identity x = x
@@ -21,7 +22,7 @@ first :: (a, ()) %1 -> a
 first p = case p of
   (x, ()) -> x
 
--- A linear parameter may be given to a linear function of the module.
+-- A linear function of another module is known to be linear.
 twice :: Pair a b %1 -> Pair a b
 twice p = swap (swap p)
 
@@ -53,19 +54,110 @@ guarded n x
   | n > 0 = Pair 1 x
   | otherwise = Pair 0 x
 
+-- A lambda bound to nothing is called once: what it uses is used once.
+lambda :: a %1 -> a
+lambda x = (\y -> y) x
+
+-- A lambda whose own arrow is linear may use a linear parameter.
+curried :: a %1 -> b %1 -> Pair a b
+curried = \x -> \y -> Pair x y
+
+-- A local definition used once may use what is linear.
+viaLet :: a %1 -> Pair a ()
+viaLet x = let y = Pair x () in y
+
+viaWhere :: a %1 -> a
+viaWhere x = y
+  where
+    y = identity x
+
+-- A local function that uses what is linear may be called once.
+closure :: a %1 -> Pair a Int
+closure x = later 1
+  where
+    later n = Pair x n
+
+-- A lambda case is linear if its arrow is, and each branch uses what its
+-- pattern names once.
+maybes :: Maybe a %1 -> [a]
+maybes = \case
+  Just x -> [x]
+  Nothing -> []
+
+-- Operators and sections: an operator's arguments are used as often as it
+-- uses them.
+paired :: a %1 -> b %1 -> Pair a b
+paired x y = x & y
+
+section :: a %1 -> b %1 -> Pair a b
+section x y = (x &) y
+
+rightSection :: a %1 -> b %1 -> Pair a b
+rightSection x y = (& y) x
+
+-- A class method's signature says it is linear, and each instance is
+-- checked against it.
+class Swap f where
+  swapped :: f a b %1 -> f b a
+
+instance Swap Pair where
+  swapped (Pair x y) = Pair y x
+
+-- A record is built and taken apart linearly, every field named.
+data Point = Point {px :: Int, py :: Int}
+
+flipped :: Point %1 -> Point
+flipped Point {px = x, py = y} = Point {px = y, py = x}
+
+-- A constructor may be given where a function that is not linear is
+-- wanted, and so may a linear function.
+mapped :: [Maybe Char]
+mapped = map Just "ab"
+
+swappedAll :: [Pair Int Char] -> [Pair Char Int]
+swappedAll = map swap
+
+-- A parameter of multiplicity Many may be used any number of times.
+many :: a %Many -> Pair a a
+many x = Pair x x
+
+-- GHC's arrow for a linear function.
+lollipop :: a ⊸ a
+lollipop x = x
+
+-- A field declared with a plain arrow, where LinearTypes is on, is not
+-- linear: what a pattern names of it may be used any number of times.
+data Ur a where
+  Ur :: a -> Ur a
+
+unrestricted :: Ur a %1 -> (a, a)
+unrestricted (Ur x) = (x, x)
+
+-- A strict parameter, and one with a scheme of its own, may be linear.
+strictly :: !Int %1 -> Int
+strictly n = n
+
+ranked :: (forall b. b -> b) %1 -> (Int, Char)
+ranked f = (f 1, 'c')
+
 main :: IO ()
 main = do
-  let Pair a b = swap (Pair 1 'c')
-  print (a, b)
+  print (unpair (swap (Pair 1 'c')))
   print (identity "linear", first (5 :: Int, ()))
-  case choose False 'x' 'y' of
-    Pair c d -> print [c, d]
-  case twice (Pair True "t") of
-    Pair e f -> print (e, f)
+  print (unpair (choose False 'x' 'y'))
+  print (unpair (twice (Pair True "t")))
   print (apply identity (3 :: Int))
-  case outer 7 of
-    Pair g h -> print (g, h)
+  print (unpair (outer 7))
   print (pick True [1, 2 :: Int], pick False "ab")
   print (wrap 'w', consed 1 [2, 3 :: Int])
-  case guarded 5 "g" of
-    Pair i j -> print (i, j)
+  print (unpair (guarded 5 "g"))
+  print (lambda 'l', unpair (curried 'c' 'd'))
+  print (unpair (viaLet 'v'), viaWhere 'w', unpair (closure 'c'))
+  print (maybes (Just 'm'), maybes (Nothing :: Maybe Int))
+  print (unpair (paired 'p' 'q'), unpair (section 's' 't'), unpair (rightSection 'r' 'u'))
+  print (unpair (swapped (Pair 'a' 'b')))
+  case flipped (Point 1 2) of
+    Point {px, py} -> print (px, py)
+  print (mapped, map unpair (swappedAll [Pair 1 'a']))
+  print (unpair (many 'm'), lollipop 'o', unrestricted (Ur 'u'))
+  print (strictly 3, ranked id)
