@@ -51,6 +51,13 @@ data Pattern position stage scope
         irrefutable :: !Prelude.Bool,
         match :: !(Bindings position stage scope)
       }
+  | -- | What an anonymous newtype holds, matched, @newtype p@. The checker
+    -- leaves the pattern inside, so only the resolver makes these.
+    Unwrap
+      { names :: !(Map Variable position),
+        patternx :: !(Pattern position stage scope),
+        startPosition :: !position
+      }
   | -- | A pattern that says its type, @(x :: t)@. The checker reads the
     -- type and leaves the pattern inside, so only the resolver makes these.
     Signature
@@ -96,6 +103,8 @@ relocate category inside = \case
         irrefutable,
         match = relocateBindings category inside match
       }
+  Unwrap {names, patternx, startPosition} ->
+    Unwrap {names, patternx = relocate category inside patternx, startPosition}
   Signature {names, patternx, startPosition, signature} ->
     Signature
       { names,
@@ -243,6 +252,7 @@ lazy = \case
         match
       }
   Signature {names, patternx, startPosition, signature} -> Signature {names, patternx = lazy patternx, startPosition, signature}
+  Unwrap {names, patternx, startPosition} -> Unwrap {names, patternx = lazy patternx, startPosition}
 
 type NeverFails :: (Type -> Stage -> Environment -> Type) -> Constraint
 class NeverFails patternx where
@@ -252,6 +262,7 @@ instance NeverFails Pattern where
   neverFails = \case
     Wildcard {} -> Prelude.True
     Signature {patternx} -> neverFails patternx
+    Unwrap {patternx} -> neverFails patternx
     Match {irrefutable, match}
       | irrefutable -> Prelude.True
       | otherwise -> neverFails match
@@ -301,6 +312,7 @@ instance Anonymize Pattern where
       where
         lazily = outer || irrefutable
     Signature {} -> error "a pattern the checker does not leave"
+    Unwrap {} -> error "a pattern the checker does not leave"
 
 instance Anonymize Bindings where
   within outer = \case
@@ -369,6 +381,7 @@ recursive lazy patternx = case patternx of
   Match {typex = Solved typex, match, irrefutable} ->
     Bounded At lazy typex : children (lazy || irrefutable) match
   Signature {} -> error "a pattern the checker does not leave"
+  Unwrap {} -> error "a pattern the checker does not leave"
 
 children :: Prelude.Bool -> Bindings position Check scope -> [Bounded scope]
 children lazy = \case

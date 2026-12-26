@@ -73,6 +73,7 @@ collecting mask naming = collect
           scheme <- traverse (collect . Type.Logical) (Forall.logicals scheme)
           result <- collect result
           pure $ concat scheme ++ result
+        Type.Quantified scheme -> concat <$> traverse (collect . Type.Logical) (Forall.logicals scheme)
         Type.Type universe -> do
           collect universe
         Type.Constraint -> pure []

@@ -119,7 +119,6 @@ label context = \case
           count = count - 1
         }
     Type2.NonEmpty -> builtin "NonEmpty"
-    Type2.StrictArrow -> builtin "StrictArrow"
     Type2.Bool -> builtin "Bool"
     Type2.Char -> builtin "Char"
     Type2.ST -> builtin "ST"
@@ -137,6 +136,8 @@ label context = \case
     Type2.Word32 -> builtin "Word32"
     Type2.Word64 -> builtin "Word64"
     Type2.RealWorld -> builtin "RealWorld"
+    Type2.AnonymousForall -> builtin "Newtype"
+    Type2.AnonymousExists -> builtin "Exists"
     Type2.Integer -> builtin "Integer"
     Type2.Int -> builtin "Int"
     Type2.Ratio -> builtin "Ratio"
@@ -253,6 +254,13 @@ label context = \case
         parameterScheme = labelScheme context parameterScheme,
         operatorPosition = (),
         result = label context result
+      }
+  Anonymous {existential, inner} ->
+    Syntax.Anonymous {startPosition = (), existential, inner = label context inner}
+  Quantified {scheme} ->
+    Syntax.Quantified
+      { startPosition = (),
+        scheme = labelScheme context scheme
       }
   LiftedList {items} ->
     Syntax.LiftedList

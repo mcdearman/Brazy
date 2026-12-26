@@ -24,7 +24,6 @@ import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Check.Temporary.SelectorInfo as SelectorInfo
 import qualified Semantic.Tree.Info.Selector as Solved.SelectorInfo (SelectorInfo (..))
-import Error (unsupportedFeaturePolymorphicComponents)
 import Semantic.Check.Binding.Term (TermBinding (..), Type (..))
 import qualified Semantic.Check.Binding.Type as TypeBinding
 import qualified Semantic.Index.Constructor as Constructor
@@ -103,7 +102,8 @@ check
           pure $ case selectorInfo of
             Solved.SelectorInfo.Uniform {} -> Solved.SelectorInfo.Constrained {instanciation}
             Solved.SelectorInfo.Newtype -> Solved.SelectorInfo.ConstrainedNewtype {instanciation}
-            _ -> unsupportedFeaturePolymorphicComponents selectorPosition
+            Solved.SelectorInfo.Disjoint {select} -> Solved.SelectorInfo.ConstrainedDisjoint {select, instanciation}
+            other -> other
       pure $ \arguments ->
         Solved.Selector
           { selectorPosition,

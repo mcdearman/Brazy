@@ -195,16 +195,11 @@ abort position = \case
                 constructor,
                 synonym = NoSynonym
               }
-      Call (Call (Constructor Type2.StrictArrow) parameter) result -> do
-        parameter <- go parameter
-        result <- go result
-        pure $
-          Semantic.StrictFunction
-            { startPosition = (),
-              parameter,
-              operatorPosition = (),
-              result
-            }
+      -- An anonymous newtype is written as it is written in a signature.
+      Call (Constructor anonymous) argument
+        | Just existential <- anonymity anonymous -> do
+            inner <- go argument
+            pure $ Semantic.Anonymous {startPosition = (), existential, inner}
       Call function argument -> do
         function <- go function
         argument <- go argument
@@ -224,39 +219,32 @@ abort position = \case
               operatorPosition = (),
               result
             }
-      SchemeFunction ForallOver {parameters, constraints, result = held} result -> do
-        let under = fabricateUnder category names (Shift.Over indexes) (Shift.Shift Shift.:. placed)
-            bound index _ =
-              TypePattern
-                { position = (),
-                  name = Lexer.variableIdentifier (Text.pack $ "__bound_" ++ show index),
-                  typex = Inferred
+      -- A function whose parameter's scheme is a type at the strict levity
+      -- is written as it is written in a signature, @!a -> b@.
+      SchemeFunction ForallOver {parameters, constraints = Value {levity = Constructor Type2.Strict}, result = held} result
+        | null parameters -> do
+            parameter <- go (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") held)
+            result <- go result
+            pure $
+              Semantic.StrictFunction
+                { startPosition = (),
+                  parameter,
+                  operatorPosition = (),
+                  result
                 }
-        constraints <- case constraints of
-          Value {levity = Constructor Type2.Lazy} -> pure Semantic.Lazy
-          Value {levity = Constructor Type2.Strict} -> pure Semantic.Strict
-          Value {levity} -> do
-            levity <- go levity
-            pure Semantic.Value {levity}
-          Constraints required -> fmap Semantic.Constraints $ for required $ \Required.Constraint {classx, head, arguments} -> do
-            arguments <- traverse under arguments
-            pure Semantic.Constraint.Constraint {startPosition = (), classx = Shift.map indexes classx, head, arguments}
-        held <- under held
+      SchemeFunction scheme result -> do
+        parameterScheme <- fabricateScheme scheme
         result <- go result
         pure $
           Semantic.SchemeFunction
             { startPosition = (),
-              parameterScheme =
-                Semantic.Scheme
-                  { startPosition = (),
-                    implicit = False,
-                    parameters = Strict.Vector.imap bound parameters,
-                    constraints,
-                    result = held
-                  },
+              parameterScheme,
               operatorPosition = (),
               result
             }
+      Quantified scheme -> do
+        scheme <- fabricateScheme scheme
+        pure $ Semantic.Quantified {startPosition = (), scheme}
       Type universe -> do
         universe <- go universe
         pure $
@@ -272,3 +260,33 @@ abort position = \case
       Levity -> pure $ Semantic.Levity {startPosition = ()}
       where
         go = fabricateUnder category names indexes placed
+        anonymity = \case
+          Type2.AnonymousForall -> Just False
+          Type2.AnonymousExists -> Just True
+          _ -> Nothing
+        fabricateScheme ForallOver {parameters, constraints, result = held} = do
+          let under = fabricateUnder category names (Shift.Over indexes) (Shift.Shift Shift.:. placed)
+              bound index _ =
+                TypePattern
+                  { position = (),
+                    name = Lexer.variableIdentifier (Text.pack $ "__bound_" ++ show index),
+                    typex = Inferred
+                  }
+          constraints <- case constraints of
+            Value {levity = Constructor Type2.Lazy} -> pure Semantic.Lazy
+            Value {levity = Constructor Type2.Strict} -> pure Semantic.Strict
+            Value {levity} -> do
+              levity <- go levity
+              pure Semantic.Value {levity}
+            Constraints required -> fmap Semantic.Constraints $ for required $ \Required.Constraint {classx, head, arguments} -> do
+              arguments <- traverse under arguments
+              pure Semantic.Constraint.Constraint {startPosition = (), classx = Shift.map indexes classx, head, arguments}
+          held <- under held
+          pure
+            Semantic.Scheme
+              { startPosition = (),
+                implicit = False,
+                parameters = Strict.Vector.imap bound parameters,
+                constraints,
+                result = held
+              }

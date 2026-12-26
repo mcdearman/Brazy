@@ -41,6 +41,12 @@ data TypeF logical scope
     -- a 'Function', and one whose parameter is a plain strict type is the
     -- builtin @!a -> b@, never this.
     SchemeFunction !(ForallOver TypeF logical scope) !(TypeF logical scope)
+  | -- | A type with a @forall@ of its own, where a type goes: what a
+    -- function gives, @Int -> forall a. a -> a@, or what a type is given,
+    -- @[forall a. a -> a]@, as Quick Look lets a type variable be. A value
+    -- of it is held as a constructor holds a field of that scheme. A plain
+    -- function whose parameter is one is the same as a 'SchemeFunction'.
+    Quantified !(ForallOver TypeF logical scope)
   | Type !(TypeF logical scope)
   | Constraint
   | Small
@@ -78,6 +84,7 @@ instance (Show logical) => Show (TypeF logical scope) where
           . showsPrec 11 scheme
           . showString " "
           . showsPrec 11 result
+    Quantified scheme -> showParen (p > 10) $ showString "Quantified " . showsPrec 11 scheme
     Type universe -> showParen (p > 10) $ showString "Type " . showsPrec 11 universe
     Constraint -> showString "Constraint"
     Small -> showString "Small"
@@ -95,6 +102,7 @@ instance (Eq logical) => Eq (TypeF logical scope) where
     function1 == function2 && argument1 == argument2
   SchemeFunction scheme1 result1 == SchemeFunction scheme2 result2 =
     Forall.equal scheme1 scheme2 && result1 == result2
+  Quantified scheme1 == Quantified scheme2 = Forall.equal scheme1 scheme2
   Type universe1 == Type universe2 = universe1 == universe2
   Constraint == Constraint = True
   Small == Small = True
@@ -116,6 +124,7 @@ instance Shift.Functor (TypeF logical) where
       Function (Shift.map category parameter) (Shift.map category result)
     SchemeFunction scheme result ->
       SchemeFunction (Shift.map category scheme) (Shift.map category result)
+    Quantified scheme -> Quantified (Shift.map category scheme)
     Type universe -> Type (Shift.map category universe)
     Constraint -> Constraint
     Small -> Small
@@ -144,6 +153,7 @@ instance Type.Substitute.Functor TypeF where
       Function (Type.Substitute.map category parameter) (Type.Substitute.map category result)
     SchemeFunction scheme result ->
       SchemeFunction (Type.Substitute.map category scheme) (Type.Substitute.map category result)
+    Quantified scheme -> Quantified (Type.Substitute.map category scheme)
     Type universe -> Type (Type.Substitute.map category universe)
     Constraint -> Constraint
     Small -> Small
@@ -162,6 +172,7 @@ logicals = \case
   Call function argument -> logicals function ++ logicals argument
   Function parameter result -> logicals parameter ++ logicals result
   SchemeFunction scheme result -> Forall.logicals scheme ++ logicals result
+  Quantified scheme -> Forall.logicals scheme
   Type universe -> logicals universe
   Constraint -> []
   Small -> []
@@ -251,12 +262,17 @@ simplifyWith typex [] = case typex of
   Solved.Variable {variable} -> Variable variable
   Solved.Tuple {elements} ->
     foldl Call (Constructor $ Type2.Tuple (length elements)) (fmap simplify elements)
-  Solved.Function {parameter, result} ->
-    Function (simplify parameter) (simplify result)
+  Solved.Function {parameter, result} -> case simplify parameter of
+    -- A parameter with a forall of its own is a parameter with a scheme.
+    Quantified scheme -> SchemeFunction scheme (simplify result)
+    parameter -> Function parameter (simplify result)
   Solved.StrictFunction {parameter, result} ->
-    Constructor Type2.StrictArrow `Call` simplify parameter `Call` simplify result
+    Forall.strictFunction (simplify parameter) (simplify result)
   Solved.SchemeFunction {parameterScheme, result} ->
     Forall.function (Forall.simplify parameterScheme) (simplify result)
+  Solved.Quantified {scheme} -> Forall.quantified (Forall.simplify scheme)
+  Solved.Anonymous {existential, inner} ->
+    Constructor (if existential then Type2.AnonymousExists else Type2.AnonymousForall) `Call` simplify inner
   Solved.List {element} -> Constructor Type2.List `Call` simplify element
   Solved.LiftedList {items} ->
     let nil = Constructor (Type2.Lifted Constructor.nil)

@@ -23,13 +23,14 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Lazy as Lazy (toStrict)
 import Data.Text.Lazy.Builder (toLazyText)
-import Error (missingMethodEntry, unsupportedForeignEntity)
+import Error (missingMethodEntry, schemeParametersOff, unsupportedForeignEntity)
+import Syntax.Extensions (Extensions (schemeParameters))
 import qualified Core.Marshal as Marshal
 import qualified Syntax.StringLiteral as StringLiteral
 import qualified Syntax.Variable as Variable
 import qualified Semantic.Index.Term as Term
 import Semantic.Layout (Normal)
-import Semantic.Resolve.Context (Context)
+import Semantic.Resolve.Context (Context (..))
 import qualified Semantic.Resolve.Go.Pattern as Pattern
 import qualified Semantic.Resolve.Go.RightHandSide as RightHandSide
 import qualified Semantic.Resolve.Go.Scheme as Scheme
@@ -204,9 +205,13 @@ resolve' temporary context lookupTerm lookupType lookupShare (declaration : decl
       Syntax.Infix {fixity, termNames'} -> do
         position :@ Variable name <- toList termNames'
         pure (Named name, Fixity {position, name = Named name, fixity})
-      Syntax.Annotation {termNames, annotation} -> do
+      Syntax.Annotation {termNames, annotation, parameterNames} -> do
         position :@ name <- toList termNames
-        annotation <- pure $ Scheme.resolve context annotation
+        -- Whether the extension is on is looked at only once the
+        -- annotation is, since the context is still being made here.
+        annotation <- pure $ case toList parameterNames of
+          (named :@ _) : _ | not (schemeParameters (extensions context)) -> schemeParametersOff named
+          _ -> Scheme.resolve context annotation
         pure (Named name, Annotation {position, name = Named name, annotation})
       Syntax.ForeignImport {startPosition, foreignName = position :@ name, entity, foreignAnnotation}
         | (target, symbol) <- foreignSymbol startPosition name entity ->
@@ -328,7 +333,7 @@ resolve' _ _ _ _ _ [] = []
 -- of its own name, and the definition, which is what it exports.
 exportDeclarations :: Position -> Variable -> Variable -> Syntax.Scheme Position -> [Syntax.Declaration Position]
 exportDeclarations position hidden exported annotation =
-  [ Syntax.Annotation {termNames = Strict.Vector1.fromNonEmpty ((position :@ hidden) :| []), annotation},
+  [ Syntax.Annotation {termNames = Strict.Vector1.fromNonEmpty ((position :@ hidden) :| []), annotation, parameterNames = Strict.Vector.empty},
     Syntax.Definition
       { startPosition = position,
         leftHandSide =

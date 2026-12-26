@@ -70,6 +70,20 @@ data Type position stage scope
         operatorPosition :: !position,
         result :: !(Type position stage scope)
       }
+  | -- | A type with a @forall@ of its own, where a type goes, as in
+    -- @Int -> forall a. a -> a@ or @[forall a. a -> a]@.
+    Quantified
+      { startPosition :: !position,
+        scheme :: !(Scheme position stage scope)
+      }
+  | -- | An anonymous newtype, as QML's quantified types are, around a
+    -- type. One that hides types holds a 'Quantified' with the types it
+    -- hides as its variables.
+    Anonymous
+      { startPosition :: !position,
+        existential :: !Prelude.Bool,
+        inner :: !(Type position stage scope)
+      }
   | LiftedList
       { startPosition :: !position,
         items :: !(Strict.Vector1 (Type position stage scope))
@@ -154,6 +168,13 @@ instance Shift.Functor (Type stage position) where
           operatorPosition,
           result = Shift.map category result
         }
+    Quantified {startPosition, scheme} ->
+      Quantified
+        { startPosition,
+          scheme = Shift.map category scheme
+        }
+    Anonymous {startPosition, existential, inner} ->
+      Anonymous {startPosition, existential, inner = Shift.map category inner}
     LiftedList {startPosition, items} ->
       LiftedList
         { startPosition,
@@ -198,6 +219,8 @@ instance FreeTypeVariables (Type position) where
         [ freeTypeVariables target parameterScheme,
           freeTypeVariables target result
         ]
+    Quantified {scheme} -> freeTypeVariables target scheme
+    Anonymous {inner} -> freeTypeVariables target inner
     LiftedList {items} -> foldMap (freeTypeVariables target) items
     Type {universe} -> freeTypeVariables target universe
     SmallType {} -> []
@@ -287,6 +310,13 @@ anonymize = \case
         operatorPosition = (),
         result = anonymize result
       }
+  Quantified {scheme} ->
+    Quantified
+      { startPosition = (),
+        scheme = Scheme.anonymize scheme
+      }
+  Anonymous {existential, inner} ->
+    Anonymous {startPosition = (), existential, inner = anonymize inner}
   LiftedList {items} ->
     LiftedList
       { startPosition = (),

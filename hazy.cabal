@@ -208,12 +208,15 @@ executable hazy
     Semantic.Tree.Info.Method
     Semantic.Tree.Info.Selector
     Semantic.Tree.Info.Update
+    Semantic.Check.Anonymous
     Semantic.Check.Arrow
     Semantic.Check.ValueForm
     Semantic.Check.Binding.Local
     Semantic.Check.Mask
     Semantic.Check.Simple.Constructor
     Semantic.Check.Simple.Data
+    Semantic.Check.Subsume
+    Semantic.Check.QuickLook
     Semantic.Check.Scheme
     Semantic.Check.Go.Alternative
     Semantic.Check.Go.Body

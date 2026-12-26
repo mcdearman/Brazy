@@ -13,6 +13,9 @@ import Syntax.Parser
     sepEndBySemicolon,
   )
 import Syntax.Position (Position)
+import Data.Foldable (toList)
+import qualified Data.Map as Map
+import Syntax.Tree.Marked (Marked ((:@)))
 import Syntax.Tree.Declaration (Declaration)
 import qualified Syntax.Tree.Declaration as Declaration
 
@@ -28,10 +31,19 @@ instance TermBindingVariables Declarations where
 
 parse :: Parser (Declarations Position)
 parse =
-  declarations . Strict.Vector.fromList . concatMap withDerived
+  declarations . named . Strict.Vector.fromList . concatMap withDerived
     <$> betweenBraces (sepEndBySemicolon Declaration.parse)
   where
     declarations declarations = Declarations {declarations}
+    named declarations = fmap (Declaration.parameterised parameterised) declarations
+      where
+        parameterised =
+          Map.fromList
+            [ (name, parameterNames)
+              | Declaration.Annotation {termNames, parameterNames} <- toList declarations,
+                not (null parameterNames),
+                _ :@ name <- toList termNames
+            ]
     -- A declaration, and then the instances it asks to be derived.
     withDerived declaration = declaration : Declaration.derived declaration
 

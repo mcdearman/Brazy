@@ -29,6 +29,13 @@ data SelectorInfo scope
     Constrained
       { instanciation :: !(Simple.Instanciation scope)
       }
+  | -- | A field in different places in different constructors whose
+    -- scheme requires something: selected as 'Disjoint' selects, and
+    -- taken as 'Constrained' takes it.
+    ConstrainedDisjoint
+      { select :: !(Strict.Vector (Select scope)),
+        instanciation :: !(Simple.Instanciation scope)
+      }
   | -- | The field of a newtype whose scheme requires something, taken in
     -- the same way.
     ConstrainedNewtype
@@ -59,6 +66,8 @@ instance Shift.Functor SelectorInfo where
     Uniform {levity} -> Uniform {levity = Shift.map category levity}
     Disjoint {select} -> Disjoint {select = Shift.map category <$> select}
     Constrained {instanciation} -> Constrained {instanciation = Shift.map category instanciation}
+    ConstrainedDisjoint {select, instanciation} ->
+      ConstrainedDisjoint {select = Shift.map category <$> select, instanciation = Shift.map category instanciation}
     ConstrainedNewtype {instanciation} -> ConstrainedNewtype {instanciation = Shift.map category instanciation}
 
 instance Shift0.Functor Select where

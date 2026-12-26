@@ -995,12 +995,15 @@ The order to take it in:
       mostly writes `C $ x` for these, so the last thing a constructor is
       given may be given through a function whose type says it can only
       apply (test `polymorphic-components`)
-  - [ ] What is not done. Such a constructor cannot be used without what it
-        holds there, as a function. A selector cannot take out something
-        whose type requires something: a pattern has to. Nothing but a name
-        can be matched against such a thing, a binding cannot name one, a
-        constructor declared with its whole type cannot hold one by name,
-        and no instance is derived for a type that holds one
+  - [x] What was not done is done now (P4 under "First-class polymorphism
+        and subsumption" in Track B): such a constructor is a function
+        whose parameter has the field's scheme, so it can be used without
+        what it holds, given fewer arguments, or given to `map`; a selector
+        takes out a field with a context in any place; a match inside one
+        takes it with evidence; a GADT record field may have a scheme. No
+        instance is derived for a type that holds one, since the class is
+        not had by the polymorphic type (a precise ConstraintError, as in
+        GHC)
 - [x] An instance that requires a parameter to be a particular type,
       `instance (logical ~ Void) => Functor (TypeF logical)`. Eight
       instances in the compiler's source are written this way. Such a
@@ -2195,11 +2198,13 @@ Missing:
       nothing; one on a lazy pattern is only the lazy pattern, where GHC
       evaluates first, and one inside a lazy pattern does nothing (test
       `bang-patterns`, which agrees with GHC)
-- [ ] Strict functions. In Hazy's README this is the type `!a -> b`, a
-      function that is given its argument evaluated: it is parsed, and
-      refused where it is checked. A strict field in a GADT constructor's
-      type, `C :: !Int -> T`, works already. What a strict function type
-      means is Freddy's strictness in types (Track B)
+- [x] Strict functions. In Hazy's README this is the type `!a -> b`, a
+      function that is given its argument evaluated. It is one case of a
+      parameter with a scheme of its own: the parameter's scheme is `!a`
+      (see "First-class polymorphism and subsumption" in Track B), and
+      subsumption lets a strict function be used where a lazy one is
+      wanted and the other way round (tests `strict-functions`,
+      `subsumption`)
 - [x] Remaining builtin instances. Programs that use the standard classes
       on the standard types (tuples to twelve, functions, `Maybe`,
       `Either`, `Ordering`, `()`, the numbers, words and `Int`s of each
@@ -2840,7 +2845,230 @@ is one that nothing else holds. Reuse wants the second.
   such as the constructors an action builds, which would need the code
   generator to allocate from a region's memory where the checker says a
   value cannot leave it.
-- **First-class polymorphism** beyond polymorphic components.
+- **First-class polymorphism** beyond polymorphic components: see the
+  next section (P1 to P4, and anonymous newtypes, F1).
+
+### First-class polymorphism and subsumption
+
+Freddy (review of Dec 24): "Strict functions come out of allowing function
+arguments to have type schemes. You could implement GHC's PTIAT or related
+and strict functions just pop out! See the fragment from Quick Look", and
+"First class polymorphism is sorta already here with polymorphic component
+newtypes and even more with PTIAT".
+
+- [x] P1. A strict function is a function whose parameter has a scheme.
+      Core's type of a function whose parameter has a scheme of its own,
+      `SchemeFunction`, holds `!a` as the scheme `a` at the strict levity,
+      the same way it holds `forall a. a -> a`, `forall a. Num a => a` and
+      `~!s a`. The builtin type constructor `StrictArrow` that Core had for
+      `!a -> b` is gone, and errors still write such a type `!a -> b`.
+      Only a scheme that is a plain lazy type is a plain `Function`.
+- [x] P2. Subsumption as "Practical type inference for arbitrary-rank
+      types" (PTIAT) has it, deep and with eta-expansion, in
+      `Semantic.Check.Subsume`. Where a call, a variable or an annotated
+      expression is found at one type and wanted at another, functions are
+      compared deeply: what they give the same way round, what they are
+      given the other way round, as each parameter's scheme says. What
+      makes the expression the type wanted is a coercion that is put
+      around it once types are worked out:
+
+      - a strict function where a lazy one is wanted becomes
+        `\x -> f x`, where the call evaluates `x` first as any call of a
+        strict function does, so `map strictF xs`, `strictF . g`,
+        `zipWith add` and `foldr add 0` work, and an element is evaluated
+        only when the function is applied to it;
+      - a lazy function where a strict one is wanted is used as it is,
+        since a value that is already evaluated is a value that may not
+        have been;
+      - a parameter with a `forall` wanted at another scheme: the scheme
+        the function wants is taken with type variables of its own (deep
+        skolemisation) and the argument instantiated to fit, so
+        `(forall a. [a] -> [a]) -> Int` is used where
+        `(forall a. a -> a) -> Int` is wanted, `(Int -> Int) -> Int` where
+        `(forall a. a -> a) -> Int` is, and
+        `(forall a. (Show a, Eq a) => a -> String) -> String` where
+        `(forall a. Show a => a -> String) -> String` is, with the evidence
+        passed on.
+
+      Choices made here. A type not known yet to be a function is unified
+      with what is found, with nothing put around it, so subsumption never
+      guesses a shape and inference is what it was wherever no function
+      type is known. A levity that is not known is unified, as before;
+      only a known lazy levity offered where a known strict one is wanted
+      makes a new function. Eta-expansion is GHC's old deep subsumption,
+      which GHC 9 gave up for simple subsumption because it can change
+      when `seq` sees bottom: `seq (strictF :: Int -> Int) ()` is `()` even
+      if `strictF` is bottom. Brazy takes that cost, since without it a
+      strict function cannot be passed to `map`. Lists, pairs and other
+      type constructors are not looked into: `[strictF]` is not a
+      `[Int -> Int]`.
+- [x] P3. Types with a `forall` of their own wherever a type goes, and
+      Quick Look. Core has a type `Quantified` for a scheme where a type
+      goes: after an arrow, `Int -> forall a. a -> a`, and as what a type
+      is given, `[forall a. a -> a]`, `Maybe (forall a. a -> a)`,
+      `(forall a. a -> a, Int)`. It is written as a signature writes a
+      scheme, after an arrow or in brackets (a scheme with a context and
+      no `forall`, `(Num a => a)`, in brackets too). A value of one is held
+      as a polymorphic field is, lazily, as a function of its evidence if
+      it has a context. A plain function whose parameter is one is the
+      same as a function whose parameter has that scheme, and a field
+      written `T (forall a. a -> a)` is still a polymorphic field.
+
+      - An expression wanted at such a type is checked whatever its
+        variables are (the scheme is skolemised), as what a polymorphic
+        field holds is. A function type that gives one after some
+        arguments is skolemised deeply: a call or a variable checked
+        against `Int -> forall a. a -> a` is checked as `\x -> e x`, so
+        `back = front` works with `front :: forall a. Int -> a -> a`.
+      - A call whose function gives one after some of its arguments is
+        taken at types there and given the rest: `choose 1 'c'` with
+        `choose :: Int -> forall a. a -> a`, and `head ids 3`.
+      - What is found at such a type and wanted at a type known to be
+        something else is taken at types that fit (subsumption); wanted at
+        a type not worked out yet, it stays polymorphic, so
+        `let g = choose 0 in (g 'x', g False)` works.
+      - Quick Look ("A quick look at impredicativity", Serrano, Hage,
+        Peyton Jones and Vytiniotis), in `Semantic.Check.QuickLook`:
+        before a call's arguments are checked one at a time, each argument
+        that is a variable, given arguments or not, is looked at for its
+        type, and so is the type the call is wanted at; where the
+        function's parameter or result has a type not worked out yet in a
+        place where the argument or the wanted type has a `forall`, that
+        type is made the polymorphic one. So `id : ids`, `ids ++ [id]`,
+        `Just id :: Maybe (forall a. a -> a)`, `pair $ id`, `map pair []`
+        and `map pair [id, \x -> x]` work, and `strictF $ 3` works by
+        subsumption.
+
+      Choices made here. Brazy's unifier lets a type not worked out yet
+      become a polymorphic one even outside Quick Look (it already let one
+      become a function whose parameter has a scheme), so Quick Look here
+      only decides the order things are found in, never what is allowed;
+      it is sound because a polymorphic value is held the same way as any
+      value of a type variable. Quick Look looks only at variables (given
+      arguments or not), not at constructors or lambdas, and learns only
+      where the other side has a `forall`, never fails, and the
+      arguments are then checked from the left as before. Unlike GHC, no
+      `ImpredicativeTypes` pragma is needed: no Haskell 2010 program has a
+      `forall` in a type. A tuple's type is now made what is wanted before
+      its elements are checked, so that an element can be wanted at a
+      polymorphic type. `!(forall x. !x)` is refused with its own error,
+      `NestedStrictness`, where it was a parse error.
+- [x] P4. No more "unsupported polymorphic components". A constructor
+      whose field has a `forall` or a context of its own has the type of a
+      function whose parameter has that scheme, so it can be used as any
+      function: `mk = P`, `part = P id`, `T 3` with the polymorphic field
+      left, `map Id [id, id]`, `zipWith P [id] [length]`, `map N [1, 2]`
+      for `data N = N (forall a. Num a => a)`. Matching inside a field with
+      a context (`case n of N 3 -> ...`) takes it with the evidence the
+      match needs, as a selector does, and a selector of such a field in
+      different places in different constructors works
+      (`ConstrainedDisjoint`). A GADT constructor written as a record may
+      give a field a scheme. The error `unsupportedFeaturePolymorphicComponents`
+      is gone. What is still refused, each with an error that says why:
+      `!(forall x. !x)` and `~!s (!t)` (a strictness inside another,
+      NestedStrictness); a levity on a field with a context,
+      `~!s (forall a. Num a => a)` (ConstrainedLevity: such a field is a
+      function of its evidence, always a value; Freddy: "constrained type
+      schemes are not allowed inside strict or levity polymorphic fields");
+      deriving a class for a type with a polymorphic field (ConstraintError,
+      the class of the polymorphic type); and a polymorphic constructor
+      passed to a function that takes its argument at one type,
+      ``Any `twice` (\_ -> ())`` (UnificationError). A `!` on a field with
+      a context is accepted and changes nothing, as in GHC (Freddy: "not
+      allowed (or slightly ignored)"); Brazy ignores it rather than refuse
+      it, since GHC code writes it.
+- [x] F1. Anonymous newtypes, as QML has them ("QML: Explicit First-Class
+      Polymorphism for ML", Russo and Vytiniotis; Freddy: "Aith
+      implemented QML which is just anonymous newtypes"). `newtype t` is a
+      type of its own around `t`, made with the expression `newtype e` and
+      taken apart with the pattern `newtype p`:
+
+      ```haskell
+      type Identity = newtype (forall a. a -> a)
+      pair :: Identity -> (Int, Bool)
+      pair (newtype f) = (f 1, f True)
+      ids = [newtype id, newtype (\x -> x)] :: [Identity]
+
+      type Counter = newtype (exists s. (s, s -> s, s -> Int))
+      counter = newtype (0 :: Int, (+ 1), id) :: Counter
+      run (newtype (start, step, out)) = out (step (step start))
+      ```
+
+      QML's universal type `∀α.τ` is `newtype (forall a. t)`, and its
+      existential `∃α.τ` is `newtype (exists a. t)`; its introduction
+      `{σ} e` is `newtype e` where the type is known (from a signature, a
+      constructor's field, or `newtype (e :: forall a. t)`), and its
+      elimination `e {σ}` and `open {∃..} x = u in e` are the pattern
+      `newtype p`. Where nothing says which newtype is wanted, one is made
+      around the type found, monomorphic, as QML never infers a quantified
+      type: `newtype 'c' :: newtype Char`. Matching a universal one names
+      the scheme, as a polymorphic field's pattern does (QML needs the
+      annotation at elimination too; Brazy takes it from the type of what
+      is matched, which is always known there or an error). Matching an
+      existential one makes the types it hides stand for themselves alone,
+      as a GADT constructor's hidden types do, so they may not escape
+      (EscapingType) and a binding may not open one (RefiningBinding).
+
+      Choices made here. The syntax uses the keyword `newtype`, which no
+      Haskell 2010 expression, pattern or type can hold, so it needs no
+      pragma; `exists` is a keyword only right after `newtype (`. Two
+      anonymous newtypes are the same type if what they hold is: schemes
+      are compared up to the names of their variables, as QML compares
+      them. Nothing is left of the newtype where the program runs: a
+      universal one is the polymorphic value (a function of its evidence
+      if it has a context), and an existential one is what it holds.
+      An existential cannot require anything of what it hides
+      (`exists a. Show a => t`): that would hold evidence beside the value,
+      as a GADT constructor's context does, and is left out to keep the
+      newtype nothing at run time. In Core the types are the builtins
+      `AnonymousForall t` and `AnonymousExists (forall a. t)`, so the
+      unifier needs nothing new.
+- [x] P5. Parameters on type schemes, under `{-# LANGUAGE SchemeParameters #-}`.
+      Freddy (review of Dec 24): "I was thinking about bolting on parameters
+      to type schemes because at runtime they're already uncurried",
+      `f :: forall a. (Num a, x :: a, y :: a). a; f = x + y`. Built as one
+      opinionated version:
+
+      ```haskell
+      f :: forall a. (Num a, x :: a, y :: a). a
+      f = x + y                       -- f 1 2 :: Int is 3
+
+      g :: (n :: !Int, h :: forall b. b -> b). (Int, Bool)
+      g = (h n, h True)               -- g 3 id
+
+      scale :: (factor :: Int). Int -> Int
+      scale z = factor * z            -- map (scale 10) [1, 2, 3]
+      ```
+
+      Design calls. A named parameter is a parameter of the function, after
+      the evidence for the context and before any parameter the scheme's
+      type has, so to the rest of the program `f`'s type is
+      `forall a. Num a => a -> a -> a`: callers give the parameters
+      positionally, in the order the scheme names them, and may give fewer
+      (they are curried in the source, as any function is). That is what
+      "already uncurried at run time" buys: the parameters sit beside the
+      dictionaries, so a known call that gives them all is one call (the
+      Sequent's uncurrying, M5), with no closure between the evidence and
+      the values. Each parameter has a scheme of its own, as any argument
+      may: `(x :: !Int)` is given evaluated, `(f :: forall b. b -> b)` is
+      polymorphic, `(x :: ~!s a)` is at a levity. The definition binds them
+      by name: a definition of something whose signature names parameters
+      gets them as its first parameters, in every equation, so they are in
+      scope in guards and `where` as any parameter is, and the equation may
+      take more parameters after them. A class's default definition binds
+      them too. An instance does not say its method's signature again, so
+      it takes them as ordinary parameters, by position. The context ends
+      with `.` as Freddy wrote it, or with `=>`. A context of named
+      parameters alone, `(x :: Int). Int`, is not the by-name `() =>`: the
+      value is a function of its parameters, by need. Callers cannot give
+      them by name (`f {x = 1}`): naming at the call is left out, since
+      order is what the run time uses and records already name things.
+      Only a declaration's signature may name parameters, not an annotated
+      expression or a field, since only a definition can bind them. Without
+      the pragma a named parameter is refused (UnsupportedFeature) though no
+      Haskell 2010 program could be read differently, because Freddy called
+      this "a future thing for me to test", so it is an experiment that
+      must be asked for.
 
 ## Open questions
 

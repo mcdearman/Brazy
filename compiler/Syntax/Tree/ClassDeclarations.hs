@@ -35,5 +35,5 @@ parse =
     classDeclarations declarations = ClassDeclarations {declarations}
     parse :: Parser (ClassDeclarations Position)
     parse =
-      classDeclarations . Strict.Vector.fromList
+      classDeclarations . ClassDeclaration.parameterised . Strict.Vector.fromList
         <$> betweenBraces (sepEndBySemicolon ClassDeclaration.parse)

@@ -18,9 +18,12 @@ data Index scope
   | ST
   | IO
   | RealWorld
+  | -- | An anonymous newtype, @newtype t@, around the type it is given.
+    AnonymousForall
+  | -- | An anonymous newtype that hides types, @newtype (exists a. t)@,
+    -- around the scheme of what it holds.
+    AnonymousExists
   | Arrow
-  | -- | The type of a function given its argument evaluated, @!a -> b@.
-    StrictArrow
   | -- | The type of an ST arrow, @a -[s]> b@: a function whose result is an
     -- action in the region @s@, which the checker takes to be the same as
     -- @a -> ST s b@. It is kept as it was written, so that it is shown so.
@@ -110,8 +113,9 @@ split = \case
   ST -> Builtin ST
   IO -> Builtin IO
   RealWorld -> Builtin RealWorld
+  AnonymousForall -> Builtin AnonymousForall
+  AnonymousExists -> Builtin AnonymousExists
   Arrow -> Builtin Arrow
-  StrictArrow -> Builtin StrictArrow
   STArrow -> Builtin STArrow
   List -> Builtin List
   NonEmpty -> Builtin NonEmpty

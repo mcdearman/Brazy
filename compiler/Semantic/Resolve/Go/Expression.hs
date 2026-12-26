@@ -125,6 +125,7 @@ resolveWith context expression [] = case expression of
         evidence = Inferred
       }
   Syntax.Character {startPosition, character} -> Character {startPosition, character}
+  Syntax.Wrap {startPosition, wrapped} -> Wrap {startPosition, wrapped = resolve context wrapped}
   Syntax.String {startPosition, string} -> String {startPosition, string}
   Syntax.Tuple {startPosition, elements} ->
     Tuple

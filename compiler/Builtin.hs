@@ -60,7 +60,8 @@ extensions =
       structDeclarations = False,
       bangPatterns = True,
       linearTypes = False,
-      inlineFunctions = False
+      inlineFunctions = False,
+      schemeParameters = False
     }
 
 abort :: a

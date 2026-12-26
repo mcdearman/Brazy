@@ -712,8 +712,9 @@ lambdaWith stricts context body = do
 
 -- |
 -- Which of the parameters a type gives a function are strict, as far as
--- it says: one of @!a -> b@, or one whose scheme is a value at the strict
--- levity, as @~!s a -> b@ is once @s@ is known to be @Strict@. A levity that
+-- it says: one whose scheme is a value at the strict levity, as the
+-- parameter of @!a -> b@ is, and as that of @~!s a -> b@ is once @s@ is
+-- known to be @Strict@. A levity that
 -- is not known counts as lazy, which is always safe: a parameter bound by
 -- need may be given a value.
 strictParameters :: Forall scope -> [Bool]
@@ -721,7 +722,6 @@ strictParameters ForallOver {result} = go result
   where
     go :: Core.Type.TypeF logical scope -> [Bool]
     go = \case
-      Core.Type.Call (Core.Type.Call (Core.Type.Constructor Type2.StrictArrow) _) rest -> True : go rest
       Core.Type.Function _ rest -> False : go rest
       Core.Type.SchemeFunction ForallOver {constraints = Value {levity = Core.Type.Constructor Type2.Strict}} rest -> True : go rest
       Core.Type.SchemeFunction _ rest -> False : go rest

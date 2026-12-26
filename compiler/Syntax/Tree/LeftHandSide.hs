@@ -18,6 +18,8 @@ import Syntax.Parser
   )
 import Syntax.ParserCombinator (Position)
 import qualified Syntax.Tree.Marked as Marked
+import qualified Data.Map as Map
+import qualified Syntax.Variable as Variable
 import Syntax.Tree.Pattern (Pattern)
 import qualified Syntax.Tree.Pattern as Pattern
 import Syntax.Tree.PatternInfix (Infix)
@@ -53,6 +55,35 @@ instance TermBindingVariables LeftHandSide where
     Pattern pattern -> termBindingVariables pattern
     Prefix {variable} -> [variable]
     Binary {operator} -> [operator]
+
+-- |
+-- The left hand side of a definition of something whose signature names
+-- parameters, made to bind them, if it defines such a thing: they are its
+-- first parameters, before any it is written with, so @f = x + y@ under
+-- @f :: forall a. (Num a, x :: a, y :: a). a@ is @f x y = x + y@. They are
+-- in scope in the whole definition, guards and @where@ included, as any
+-- parameter is.
+named ::
+  Map.Map Variable.Variable (Strict.Vector (Marked.Marked Variable.VariableIdentifier Position)) ->
+  LeftHandSide Position ->
+  Maybe (LeftHandSide Position)
+named parameterised leftHandSide = do
+  (variable@(_ Marked.:@ name), parameters) <- function leftHandSide
+  given <- Map.lookup name parameterised
+  first : rest <- pure (toList given)
+  pure
+    Prefix
+      { variable,
+        parameters' = Strict.fromList' (bound first) (fmap bound rest ++ parameters)
+      }
+  where
+    bound (position Marked.:@ name) = Pattern.Variable {startPosition = position, variable = position Marked.:@ Variable.VariableIdentifier name}
+    function = \case
+      Pattern Pattern.Variable {variable} -> Just (variable, [])
+      Prefix {variable, parameters'} -> Just (variable, toList parameters')
+      Binary {leftHandSide, operator, rightHandSide, parameters} ->
+        Just (operator, PatternInfix.toPattern leftHandSide : PatternInfix.toPattern rightHandSide : toList parameters)
+      _ -> Nothing
 
 parse :: Parser (LeftHandSide Position)
 parse =

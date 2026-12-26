@@ -6,7 +6,8 @@
 module Semantic.Resolve.Temporary.Partial.Method where
 
 import Data.Foldable (toList)
-import Error (patternInMethod)
+import Error (patternInMethod, schemeParametersOff)
+import Syntax.Extensions (Extensions (schemeParameters))
 import Semantic.Layout (Normal)
 import Semantic.Resolve.Context (Context (..))
 import Semantic.Resolve.Go.Scheme as Scheme (resolve)
@@ -33,9 +34,13 @@ data Method scope
 
 resolve :: Context scope -> Syntax.ClassDeclaration Position -> [(Variable, Method scope)]
 resolve context' entry = case entry of
-  Syntax.Annotation {termNames, annotation} -> do
+  Syntax.Annotation {termNames, annotation, parameterNames} -> do
     position :@ name <- toList termNames
-    annotation <- pure $ Scheme.resolve context' annotation
+    -- Whether the extension is on is looked at only once the annotation
+    -- is, since the context is still being made here.
+    annotation <- pure $ case toList parameterNames of
+      (named :@ _) : _ | not (schemeParameters (extensions context')) -> schemeParametersOff named
+      _ -> Scheme.resolve context' annotation
     pure (name, Annotation {position, name, annotation})
   Syntax.Definition {startPosition, leftHandSide, rightHandSide} ->
     case Complete.resolve (patternInMethod startPosition) context' leftHandSide rightHandSide of

@@ -8,7 +8,6 @@ import Data.Foldable (toList)
 import qualified Data.Strict.Vector1 as Strict (Vector1, fromNonEmpty)
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
-import Error (unsupportedFeaturePolymorphicComponents)
 import Syntax.FreeVariables (TermBindingVariables (..))
 import Syntax.Parser
   ( Parser,
@@ -101,34 +100,45 @@ parse =
           Left (declared, made) ->
             let held = [(name, entry) | Field {names, entry} <- declared, name <- toList names]
              in (fst <$> held, foldr (holding . snd) made held)
-    -- The type of a constructor that holds one thing more.
+    -- The type of a constructor that holds one thing more. A field with
+    -- a scheme of its own, a forall, a context or a levity, is a parameter
+    -- with that scheme, as a field written in brackets after the
+    -- constructor's name is.
     holding :: Entry.Entry -> Type Position -> Type Position
     holding entry result = case entry of
-      Entry.Lazy {startPosition, entry} ->
-        Type.Function
-          { startPosition,
-            parameter = plain startPosition entry,
-            operatorPosition = startPosition,
-            result,
-            linear = False
-          }
-      Entry.Thunked {startPosition, entry} ->
-        Type.Function
-          { startPosition,
-            parameter = plain startPosition entry,
-            operatorPosition = startPosition,
-            result,
-            linear = False
-          }
-      Entry.Strict {startPosition, entry} ->
+      Entry.Lazy {startPosition, entry = Scheme.Implicit {constraints = Constraints.Lazy, result = parameter}} ->
+        plain startPosition parameter
+      Entry.Thunked {startPosition, entry = Scheme.Implicit {constraints = Constraints.Lazy, result = parameter}} ->
+        plain startPosition parameter
+      Entry.Strict {startPosition, entry = Scheme.Implicit {constraints = Constraints.Lazy, result = parameter}} ->
         Type.StrictFunction
           { startPosition,
-            parameter = plain startPosition entry,
+            parameter,
             operatorPosition = startPosition,
             result
           }
-      Entry.Polymorphic {startPosition} -> unsupportedFeaturePolymorphicComponents startPosition
-    plain :: Position -> Scheme Position -> Type Position
-    plain startPosition = \case
-      Scheme.Implicit {constraints = Constraints.Lazy, result} -> result
-      _ -> unsupportedFeaturePolymorphicComponents startPosition
+      Entry.Lazy {startPosition, entry} -> scheme startPosition entry
+      Entry.Thunked {startPosition, entry} -> scheme startPosition entry
+      Entry.Strict {startPosition, entry} -> scheme startPosition (strictly entry)
+      Entry.Polymorphic {startPosition, levity, entry} -> scheme startPosition entry {Scheme.constraints = Constraints.Value {levity}}
+      where
+        plain startPosition parameter =
+          Type.Function
+            { startPosition,
+              parameter,
+              operatorPosition = startPosition,
+              result,
+              linear = False
+            }
+        scheme startPosition parameterScheme =
+          Type.SchemeFunction
+            { startPosition,
+              parameterScheme,
+              operatorPosition = startPosition,
+              result
+            }
+        -- A strict field whose scheme requires something is held as any
+        -- such field is, as a function of the evidence.
+        strictly parameterScheme = case Scheme.constraints parameterScheme of
+          Constraints.Lazy -> parameterScheme {Scheme.constraints = Constraints.Strict}
+          _ -> parameterScheme

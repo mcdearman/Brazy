@@ -27,7 +27,10 @@ data Extensions = Extensions
     -- | Linear arrows, @a %1 -> b@, which are checked.
     linearTypes :: !Bool,
     -- | Functions written @inline f@, which are put where they are used.
-    inlineFunctions :: !Bool
+    inlineFunctions :: !Bool,
+    -- | Parameters named in a signature's context,
+    -- @f :: forall a. (Num a, x :: a). a@.
+    schemeParameters :: !Bool
   }
   deriving (Show)
 
@@ -47,7 +50,8 @@ haskell2010 =
       structDeclarations = False,
       bangPatterns = False,
       linearTypes = False,
-      inlineFunctions = False
+      inlineFunctions = False,
+      schemeParameters = False
     }
 
 hazy :: Extensions
@@ -66,5 +70,6 @@ hazy =
       structDeclarations = False,
       bangPatterns = True,
       linearTypes = False,
-      inlineFunctions = False
+      inlineFunctions = False,
+      schemeParameters = False
     }

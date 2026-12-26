@@ -17,7 +17,7 @@ import Core.Tree.Forall (ForallOver (..))
 import qualified Core.Tree.Forall as Forall (logicals, mono)
 import Core.Tree.Type (TypeF (..))
 import qualified Core.Tree.Type as Simple (Type)
-import qualified Core.Tree.Type as Levity (lazy, strict)
+import qualified Core.Tree.Type as Levity (lazy)
 import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (for_, toList, traverse_)
 import Data.Map (Map)
@@ -281,8 +281,10 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
           schemes scheme scheme'
           unify result result'
         -- A scheme that is only a type at a levity is the same as a plain
-        -- function's parameter if the levity is lazy, and the same as that of
-        -- one given its argument evaluated if it is strict.
+        -- function's parameter if the levity is lazy. A strict function,
+        -- @!a -> b@, is a function whose parameter's scheme is @!a@, and is
+        -- the same as no plain function: "Semantic.Check.Subsume" says
+        -- where one can be used for the other.
         plain (SchemeFunction scheme result) (Function parameter' result')
           | Just (levity, parameter) <- valued scheme = do
               unify levity Levity.lazy
@@ -293,16 +295,17 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
               unify Levity.lazy levity'
               unify parameter parameter'
               unify result result'
-        plain (SchemeFunction scheme result) (Call (Call (Constructor Type2.StrictArrow) parameter') result')
-          | Just (levity, parameter) <- valued scheme = do
-              unify levity Levity.strict
-              unify parameter parameter'
+        -- A plain function whose parameter is a type with a forall of its
+        -- own is a function whose parameter has that scheme.
+        plain (SchemeFunction scheme result) (Function parameter' result')
+          | Nothing <- valued scheme = do
+              unify (Quantified scheme) parameter'
               unify result result'
-        plain (Call (Call (Constructor Type2.StrictArrow) parameter) result) (SchemeFunction scheme' result')
-          | Just (levity', parameter') <- valued scheme' = do
-              unify Levity.strict levity'
-              unify parameter parameter'
+        plain (Function parameter result) (SchemeFunction scheme' result')
+          | Nothing <- valued scheme' = do
+              unify parameter (Quantified scheme')
               unify result result'
+        plain (Quantified scheme) (Quantified scheme') = schemes scheme scheme'
         plain (Type universe) (Type universe') = do
           unify universe universe'
         plain Constraint Constraint = pure ()
@@ -453,6 +456,7 @@ sealed context position own typex = do
       Call function argument -> either (part function) (part argument)
       Function argument result -> either (part argument) (part result)
       SchemeFunction scheme result -> foldr (either . part . Logical) (part result) (Forall.logicals scheme)
+      Quantified scheme -> foldr (either . part . Logical) (pure False) (Forall.logicals scheme)
       Type universe -> part universe
       _ -> pure False
     is logical = \case
@@ -489,6 +493,7 @@ lowerEquality = \case
       -- What is known of a function whose parameter has a scheme is not kept
       -- further out.
       SchemeFunction {} -> Nothing
+      Quantified {} -> Nothing
       Type universe -> Type <$> lower universe
       Constraint -> Just Constraint
       Small -> Just Small
@@ -565,6 +570,8 @@ refined context position left right = do
         (Call {}, Function {}) -> plain
         (SchemeFunction {}, _) -> plain
         (_, SchemeFunction {}) -> plain
+        (Quantified {}, _) -> plain
+        (_, Quantified {}) -> plain
         (Type universe, Type universe') -> go impossible found universe universe'
         -- Anything else is either the same on both sides or cannot be.
         (Constructor index, Constructor index') | index == index' -> pure found
@@ -612,6 +619,7 @@ within context equality typex = part typex
       Call function argument -> either (part function) (part argument)
       Function argument result -> either (part argument) (part result)
       SchemeFunction scheme result -> foldr (either . part . Logical) (part result) (Forall.logicals scheme)
+      Quantified scheme -> foldr (either . part . Logical) (pure False) (Forall.logicals scheme)
       Type universe -> part universe
       _ -> pure False
     either left right = do
@@ -627,14 +635,13 @@ function :: Type s scope -> ST s (Maybe (ForallOver TypeF (Logical s scope) scop
 function typex =
   known typex >>= \case
     arrow | Just expanded <- stArrow arrow -> function expanded
-    Function parameter result -> pure (Just (Forall.mono Levity.lazy parameter, result))
+    Function parameter result -> lazily parameter result
     SchemeFunction scheme result -> pure (Just (scheme, result))
     Call head result ->
       known head >>= \case
         Call head parameter ->
           known head >>= \case
-            Constructor Type2.StrictArrow -> pure (Just (Forall.mono Levity.strict parameter, result))
-            Constructor Type2.Arrow -> pure (Just (Forall.mono Levity.lazy parameter, result))
+            Constructor Type2.Arrow -> lazily parameter result
             _ -> pure Nothing
         _ -> pure Nothing
     _ -> pure Nothing
@@ -645,6 +652,48 @@ function typex =
           Just typex -> known typex
           Nothing -> pure (Logical logical)
       typex -> pure typex
+    -- A parameter whose type is known to have a forall of its own has that
+    -- scheme.
+    lazily parameter result =
+      known parameter >>= \case
+        Quantified scheme -> pure (Just (scheme, result))
+        _ -> pure (Just (Forall.mono Levity.lazy parameter, result))
+
+-- |
+-- What a type is known to be so far, if that is a type with a @forall@ of
+-- its own: its scheme.
+quantified :: Type s scope -> ST s (Maybe (ForallOver TypeF (Logical s scope) scope))
+quantified typex =
+  settle typex >>= \case
+    Quantified scheme -> pure (Just scheme)
+    _ -> pure Nothing
+
+-- |
+-- Whether a type is an unknown that has not been worked out, and that
+-- does not stand for itself alone.
+unknown :: Type s scope -> ST s Bool
+unknown typex =
+  settle typex >>= \case
+    Logical logical -> not <$> rigidly logical
+    _ -> pure False
+  where
+    rigidly :: Logical s scope' -> ST s Bool
+    rigidly = \case
+      Box reference ->
+        readSTRef reference >>= \case
+          Skolem {} -> pure True
+          _ -> pure False
+      Shift logical -> rigidly logical
+
+-- |
+-- A type as far as it has been worked out at its head.
+settle :: Type s scope -> ST s (Type s scope)
+settle = \case
+  Logical logical ->
+    solution logical >>= \case
+      Just typex -> settle typex
+      Nothing -> pure (Logical logical)
+  typex -> pure typex
 
 -- |
 -- An ST arrow, @a -[s]> b@, as the function it is, @a -> ST s b@.
@@ -712,6 +761,8 @@ typeCheck context_ position = typeCheckWith context_
             level <- fresh Universe
             unify context position (Type level) kind
             typeCheck (Type level) result
+          -- So was this.
+          Quantified _ -> unify context position (Type Small) kind
           Type universe -> do
             unify context position Small universe
             unify context position (Type Large) kind
@@ -749,6 +800,7 @@ mark context position erasure term_ = mark context term_
       Call term1 _ -> mark context term1
       Function {} -> pure ()
       SchemeFunction {} -> pure ()
+      Quantified {} -> pure ()
       Type {} -> pure ()
       Constraint -> pure ()
       Small -> pure ()
@@ -788,6 +840,7 @@ occurs context position erasure reference term_ = do
       SchemeFunction scheme result -> do
         traverse_ (occurs . Logical) (Forall.logicals scheme)
         occurs result
+      Quantified scheme -> traverse_ (occurs . Logical) (Forall.logicals scheme)
       Type universe -> do
         occurs universe
       Constraint -> pure ()
@@ -985,6 +1038,7 @@ unshift context position typex = unshift typex
         scheme <- movedScheme (Shift.Unshift escaped) Shift.Id scheme
         result <- unshift result
         pure (SchemeFunction scheme result)
+      Quantified scheme -> Quantified <$> movedScheme (Shift.Unshift escaped) Shift.Id scheme
       Type universe -> do
         universe <- unshift universe
         pure (Type universe)
@@ -1032,6 +1086,7 @@ unshift context position typex = unshift typex
       Call term1 term2 -> Call <$> movedType indexes placed term1 <*> movedType indexes placed term2
       Function argument result -> Function <$> movedType indexes placed argument <*> movedType indexes placed result
       SchemeFunction scheme result -> SchemeFunction <$> movedScheme indexes placed scheme <*> movedType indexes placed result
+      Quantified scheme -> Quantified <$> movedScheme indexes placed scheme
       Type universe -> Type <$> movedType indexes placed universe
       Constraint -> pure Constraint
       Small -> pure Small

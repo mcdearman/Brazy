@@ -104,6 +104,7 @@ module Error
     derivingNonEnum,
     strictDeclaration,
     nestedStrictness,
+    schemeParametersOff,
     strictValueForm,
     strictRecursive,
     constrainedLevity,
@@ -118,7 +119,6 @@ module Error
     unsupportedFeatureRunST,
     unsupportedFeatureConstraintedTypeDefaulting,
     unsupportedFeatureStrictFunctions,
-    unsupportedFeaturePolymorphicComponents,
     unsupportedFeatureGADTs,
     superclassEquality,
     unsupportedForeignType,
@@ -723,11 +723,17 @@ nestedStrictness position =
   errorAt NestedStrictness position $
     fromString "a strictness cannot be inside another, as in !(!t): give it once"
 
+-- |
+-- Parameters named in a signature's context where the extension that
+-- allows them is off.
+schemeParametersOff :: Position -> a
+schemeParametersOff position =
+  errorAt UnsupportedFeature position $
+    fromString "parameters named in a signature need {-# LANGUAGE SchemeParameters #-}"
+
 strictFunctions = fromString "strict functions"
 
 gadts = fromString "GADTs"
-
-polymorphicComponents = fromString "PolymorphicComponents"
 
 constraintedTypeDefaulting = fromString "constrained type defaulting"
 
@@ -747,10 +753,6 @@ unsupportedFeatureConstraintedTypeDefaulting =
 unsupportedFeatureStrictFunctions :: Position -> a
 unsupportedFeatureStrictFunctions =
   unsupportedFeature strictFunctions
-
-unsupportedFeaturePolymorphicComponents :: Position -> a
-unsupportedFeaturePolymorphicComponents =
-  unsupportedFeature polymorphicComponents
 
 unsupportedFeatureGADTs :: Position -> a
 unsupportedFeatureGADTs = unsupportedFeature gadts
