@@ -2310,7 +2310,46 @@ declaration in a class's default obeys the strict rules.
 - The check for local cycles is where Core is made, not in the checker,
   because only Core has the uses in a form small enough to walk; so
   `--check` alone does not report it, as with `InvalidInline`.
-- [ ] Carry strategies through Core into Sequent
+- [x] Carry strategies through Core into Sequent. Two places, as the
+      design above says: what a strict binder holds is never a thunk.
+  - A strict local definition that is a group of its own (it uses no
+    definition that uses it, through lambdas or not) is evaluated where its
+    group is made and bound by value, `mu~ !x`, instead of being a thunk in
+    the `let`'s `LetRec` that was forced on entry. The `let` is made group
+    by group, in the order of `Core.Tree.Declarations.groups`, so that a
+    by-value name is bound before any function or thunk that refers to it
+    is made. A strict definition that is a lambda is a function, which is a
+    value, and is not forced either. What is left a thunk and forced is a
+    strict definition that uses itself, or another that uses it, through a
+    lambda, and every strict definition of a `let` that has local instances,
+    whose uses are not looked at (`Sequent.FromCore.generateDeclarations`).
+  - A lambda at the head of a definition binds a parameter by value where
+    the definition's type says it is strict, as `!a -> b` does, or a scheme
+    at the strict levity once a class's default is put in an instance
+    (`Sequent.FromCore.lambdaWith`, `strictParameters`). That holds for the
+    definitions of a module and of a `let`, and for an annotated expression.
+    The callee then never forces it. It is sound because every call of a
+    function of such a type is one the checker marked to evaluate its
+    argument first (`Semantic.Evaluated`, `Semantic.EvaluatedAt`), and the
+    calls the compiler makes itself keep to that: the parameters
+    `Core.Eta` adds to a definition written with fewer arguments are
+    lambdas at its head, so they are bound by value by the same rule and
+    hand values on; the clauses of a definition with different numbers of
+    arguments are called with its own parameters; a function that is put
+    where it is called (`inline`) is compiled as a lambda that binds by
+    need; `Sequent.Hoist` makes captured names parameters by need, which
+    may hold values; and `Sequent.Inline` only writes an argument in place of
+    a by-value parameter when it is a name or a number, which here is a
+    name bound by value. A binder by need may always be given a value, so
+    anywhere the type is not known, as in an instance's method or a lambda
+    inside an expression, the parameter stays by need.
+  - Test `strict-values`; `tools/test.sh` checks with `--debug-sequent`
+    that its strict parameter and its strict local are never forced (with
+    the compiler before this, the parameter was forced on each use).
+  - What is not done: a class method's parameters (`m :: !a -> Int`) are
+    bound by need in the instances' definitions, as the method's type is not
+    looked at there; and a lambda that is not at the head of a definition,
+    as one a `case` gives back, binds by need.
 - [ ] Tests that tell by need from by name by counting evaluations, since
       their output is otherwise the same
 - [ ] Multi-argument functions: a function of known arity called with all its

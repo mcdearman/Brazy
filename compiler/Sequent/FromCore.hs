@@ -16,7 +16,7 @@ import qualified Core.Foreign as Foreign
 import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Declaration (Declaration (..))
 import Core.Tree.Declarations (Declarations (..))
-import qualified Core.Tree.Declarations as Declarations (forced, none)
+import qualified Core.Tree.Declarations as Declarations (groups, none, selfUsing, strict)
 import Core.Tree.Evidence (Evidence)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Core.Tree.EvidenceSet (EvidenceSet (..))
@@ -29,7 +29,8 @@ import Core.Tree.MethodConcrete (MethodConcrete (..))
 import qualified Core.Tree.Module as Core (Module (..))
 import Core.Tree.Statements (Statements)
 import qualified Core.Tree.Statements as Statements (Statements (..))
-import Core.Tree.Forall (ForallOver (..))
+import Core.Tree.Forall (Forall, ForallOver (..))
+import qualified Core.Tree.Type as Core.Type
 import Core.Tree.TypeLambda (TypeLambda, TypeLambdaOver (..))
 import Data.Char (ord)
 import Data.Foldable (foldrM, toList)
@@ -435,10 +436,10 @@ moduleDefinitions
       -- An inline function is put where it is used (see "Core.Inline"),
       -- and is no definition of its own.
       termDefinitions = do
-        (termIndex, Declaration {definition}) <- zip [0 ..] (toList terms)
+        (termIndex, term) <- zip [0 ..] (toList terms)
         guard (Map.notMember termIndex inlinedTerms)
         let global = termNames Vector.! moduleIndex Vector.! termIndex
-        pure (global, runST (globalDeclaration pre global definition))
+        pure (global, runST (globalDeclaration pre global term))
       classDefinitions = do
         (typeIndex, instances) <- zip [0 ..] (toList classInstances)
         (target, instancex) <- Map.toList instances
@@ -450,13 +451,13 @@ moduleDefinitions
         let global = typeNames Vector.! moduleIndex Vector.! typeIndex `GlobalType.indexData` target
         instanceDefinitions global instancex
 
-globalDeclaration :: Precontext -> Global.Global -> TypeLambda Scope.Global -> ST s Producer
-globalDeclaration pre global definition = do
+globalDeclaration :: Precontext -> Global.Global -> Declaration Scope.Global -> ST s Producer
+globalDeclaration pre global term@Declaration {definition} = do
   context <- Context.start pre
   case definition of
     TypeLambdaOver {constraints = Value {}, result = Core.ForeignExport {foreignCall, exported}} ->
       exportOf (Context.evidenceBindings Vector.empty context) global foreignCall exported
-    _ -> declaration context definition
+    _ -> declared context term
 
 -- |
 -- What C calls by a name, as a foreign export says: a function of the
@@ -682,18 +683,62 @@ generateEvidence context = \case
         pure $ Cut producer (Force (MuTilde (byValue name) body))
 
 lambda :: Context s scope -> Expression (Scope.SimpleDeclaration ':+ scope) -> ST s Producer
-lambda context body = do
+lambda = lambdaWith []
+
+-- |
+-- A lambda that is the head of a definition, given which of the parameters
+-- its type gives it are strict, as @!a -> b@ says (see 'strictParameters').
+-- A strict one is bound by value: whatever calls a function of such a type
+-- evaluates what it gives first, as the checker marks it to, so what is
+-- bound is never a thunk and is never forced. A lambda right inside it takes
+-- the next parameter.
+lambdaWith :: [Bool] -> Context s scope -> Expression (Scope.SimpleDeclaration ':+ scope) -> ST s Producer
+lambdaWith stricts context body = do
   name <- fresh context
   result <- fresh context
-  body <- evaluate (singleBinding name context) body (Covariable result)
-  pure $ Function [byNeed name] result body
+  let (strict, rest) = case stricts of
+        first : others -> (first, others)
+        [] -> (False, [])
+      inner
+        | strict = strictBinding name context
+        | otherwise = singleBinding name context
+  body <- case body of
+    Core.Lambda {body = innerBody}
+      | not (null rest) -> do
+          function <- lambdaWith rest inner innerBody
+          pure $ Cut function (Covariable result)
+    _ -> evaluate inner body (Covariable result)
+  pure $ Function [if strict then byValue name else byNeed name] result body
+
+-- |
+-- Which of the parameters a type gives a function are strict, as far as
+-- it says: one of @!a -> b@, or one whose scheme is a value at the strict
+-- levity, as @~!s a -> b@ is once @s@ is known to be @Strict@. A levity that
+-- is not known counts as lazy, which is always safe: a parameter bound by
+-- need may be given a value.
+strictParameters :: Forall scope -> [Bool]
+strictParameters ForallOver {result} = go result
+  where
+    go :: Core.Type.TypeF logical scope -> [Bool]
+    go = \case
+      Core.Type.Call (Core.Type.Call (Core.Type.Constructor Type2.StrictArrow) _) rest -> True : go rest
+      Core.Type.Function _ rest -> False : go rest
+      Core.Type.SchemeFunction ForallOver {constraints = Value {levity = Core.Type.Constructor Type2.Strict}} rest -> True : go rest
+      Core.Type.SchemeFunction _ rest -> False : go rest
+      _ -> []
 
 -- |
 -- Something that stands for an expression without evaluating it, and that
 -- other things in a binding group can refer to: a function or a thunk.
 object :: Context s scope -> Expression scope -> ST s Producer
-object context = \case
-  Core.Lambda {body} -> lambda context body
+object = objectWith []
+
+-- |
+-- An object that is the definition of a term, given which of the parameters
+-- its type gives it are strict (see 'lambdaWith').
+objectWith :: [Bool] -> Context s scope -> Expression scope -> ST s Producer
+objectWith stricts context = \case
+  Core.Lambda {body} -> lambdaWith stricts context body
   -- A newtype is what it wraps.
   Core.Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} ->
     object (Context.evidenceBindings Vector.empty context) result
@@ -708,7 +753,7 @@ object context = \case
   Core.Join {statements = Statements.Done {done}} -> object context done
   Core.Join {statements = Statements.Let {declarations, letBody = Statements.Done {done}}}
     | Declarations.none declarations -> do
-        (context, _, _) <- generateDeclarations context declarations
+        (context, _) <- generateDeclarations context declarations
         object context done
   expression -> do
     result <- fresh context
@@ -823,10 +868,9 @@ evaluate context expression consumer = case expression of
   Core.Character {character} ->
     pure $ Cut (Literal $ Int $ fromIntegral $ ord character) consumer
   Core.Let {declarations, letBody} -> do
-    (context, bindings, stricts) <- generateDeclarations context declarations
+    (context, wrap) <- generateDeclarations context declarations
     body <- evaluate context letBody consumer
-    body <- forcing context stricts body
-    pure $ letRec bindings body
+    wrap body
   Core.Lambda {body} -> do
     function <- lambda context body
     pure $ Cut function consumer
@@ -1061,10 +1105,9 @@ attemptOne context statements success failure = case statements of
       evaluate context check $
         Case [Alternative constructorIndex binders thenx] (Just failure)
   Statements.Let {declarations, letBody} -> do
-    (context, bindings, stricts) <- generateDeclarations context declarations
+    (context, wrap) <- generateDeclarations context declarations
     body <- attempt context letBody success failure
-    body <- forcing context stricts body
-    pure $ letRec bindings body
+    wrap body
   Statements.LetOne {declaration = named, body} -> do
     value <- case named of
       TypeLambdaOver {constraints = Value {}, result} ->
@@ -1092,23 +1135,36 @@ attemptOne context statements success failure = case statements of
 -- A declaration: a function of its evidence if it has constraints, and
 -- otherwise a function or a thunk.
 declaration :: Context s scope -> TypeLambda scope -> ST s Producer
-declaration context TypeLambdaOver {constraints, result = expression} = do
+declaration = declarationWith []
+
+-- |
+-- A declaration of a term, whose type says which of its parameters are
+-- strict (see 'lambdaWith').
+declared :: Context s scope -> Declaration scope -> ST s Producer
+declared context Declaration {definition, typex} = declarationWith (strictParameters typex) context definition
+
+declarationWith :: [Bool] -> Context s scope -> TypeLambda scope -> ST s Producer
+declarationWith stricts context TypeLambdaOver {constraints, result = expression} = do
   let count = case constraints of
         Constraints constraints -> length constraints
         Value {} -> 0
   names <- Vector.replicateM count (fresh context)
   context <- pure $ Context.evidenceBindings names context
   case constraints of
-    Value {} -> object context expression
+    Value {} -> objectWith stricts context expression
     Constraints {} -> do
       result <- fresh context
-      body <- evaluate context expression (Covariable result)
+      body <- case expression of
+        Core.Lambda {body} | not (null stricts) -> do
+          function <- lambdaWith stricts context body
+          pure $ Cut function (Covariable result)
+        _ -> evaluate context expression (Covariable result)
       pure $ Function (byValue <$> toList names) result body
 
 generateDeclarations ::
   Context s scope ->
   Declarations (Scope.Declaration ':+ scope) ->
-  ST s (Context s (Scope.Declaration ':+ scope), [(Text, Producer)], [Text])
+  ST s (Context s (Scope.Declaration ':+ scope), Statement -> ST s Statement)
 generateDeclarations context declarations@Declarations {terms, classInstances, dataInstances} = do
   -- A local definition is called what the program calls it, with a name of
   -- the compiler's after it to keep it apart from any other of that name.
@@ -1120,23 +1176,55 @@ generateDeclarations context declarations@Declarations {terms, classInstances, d
   let instances = Vector.zipWith localType classVariables dataVariables
       localType classInstances dataInstances =
         LocalType {classInstances, dataInstances}
-  context <- pure $ Context.localBindings variables instances context
-  termBindings <- for (zip (toList variables) (toList terms)) $
-    \(name, Declaration {definition}) -> do
-      value <- declaration context definition
-      pure (name, value)
-  let instanceBindings variables instances =
+      -- The terms in the groups they are made in (see
+      -- 'Declarations.groups'). Local instances are made with all the terms
+      -- at once, as what they use is not looked at.
+      local = all Map.null classInstances && all Map.null dataInstances
+      groups = Declarations.groups declarations
+      strict index = Declarations.strict (terms Vector.! index)
+      -- A strict term that is a group of its own, and does not use itself,
+      -- is evaluated where its group is made and bound to its value: it is
+      -- never a thunk. A strict term that is a lambda is a function, which
+      -- is a value already.
+      evaluated index =
+        local
+          && strict index
+          && [index] `elem` groups
+          && not (Declarations.selfUsing declarations index)
+      lambda index = case terms Vector.! index of
+        Declaration {definition = TypeLambdaOver {constraints = Value {}, result = Core.Lambda {}}} -> True
+        _ -> False
+      valued = Vector.generate (length terms) $ \index -> evaluated index || (local && strict index && lambda index)
+  context <- pure $ Context.localBindings variables valued instances context
+  let made index = do
+        value <- declared context (terms Vector.! index)
+        pure (variables Vector.! index, value)
+      -- What is strict and is a thunk is evaluated once its group is made,
+      -- before anything after it.
+      forcedAfter group = [variables Vector.! index | index <- group, strict index, not (valued Vector.! index)]
+      instanceBindings variables instances =
         for (zip (toList variables) (toList instances)) $ \(names, instances) ->
           for (Map.toList instances) $ \(index, instancex) -> do
             value <- generateInstance context Nothing instancex
             pure (names Map.! index, value)
-  classBindings <- instanceBindings classVariables classInstances
-  dataBindings <- instanceBindings dataVariables dataInstances
-  -- A definition whose scheme is strict is evaluated where the
-  -- declarations are entered, each after the ones it uses (see
-  -- 'Declarations.forced').
-  let stricts = [variables Vector.! index | index <- Declarations.forced declarations]
-  pure (context, termBindings ++ concat classBindings ++ concat dataBindings, stricts)
+      step group rest = case group of
+        [index]
+          | evaluated index,
+            Declaration {definition = TypeLambdaOver {result}} <- terms Vector.! index ->
+              evaluate (Context.evidenceBindings Vector.empty context) result (MuTilde (byValue (variables Vector.! index)) rest)
+        _ -> do
+          bindings <- traverse made group
+          rest <- forcing context (forcedAfter group) rest
+          pure (letRec bindings rest)
+      wrap body
+        | local = foldrM step body groups
+        | otherwise = do
+            termBindings <- traverse made [0 .. length terms - 1]
+            classBindings <- instanceBindings classVariables classInstances
+            dataBindings <- instanceBindings dataVariables dataInstances
+            body <- forcing context (forcedAfter (concat groups)) body
+            pure (letRec (termBindings ++ concat classBindings ++ concat dataBindings) body)
+  pure (context, wrap)
 
 -- |
 -- Evaluate each of these names, and then run the statement.
