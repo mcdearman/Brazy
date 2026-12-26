@@ -315,9 +315,11 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
           ForallOver TypeF (Logical s scope) scope ->
           ST s ()
         schemes
-          scheme@ForallOver {parameters, constraints, result}
-          scheme'@ForallOver {parameters = parameters', constraints = constraints', result = result'}
+          scheme@ForallOver {parameters, constraints, equations, result}
+          scheme'@ForallOver {parameters = parameters', constraints = constraints', equations = equations', result = result'}
             | length parameters /= length parameters' = mismatch
+            -- What two schemes say are the same type has to be said alike.
+            | length equations /= length equations' = mismatch
             | otherwise = do
                 own <- telescope (\kind -> Skolem {kind}) parameters
                 let at = instanced own
@@ -328,6 +330,9 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
                     | length required == length required' ->
                         zipWithM_ (requires at) (toList required) (toList required')
                   _ -> mismatch
+                for_ (zip (toList equations) (toList equations')) $ \((left, right), (left', right')) -> do
+                  unify (at left) (at left')
+                  unify (at right) (at right')
                 unify (at result) (at result')
                 traverse_
                   (sealed context position (toList own) . Logical)
@@ -354,8 +359,8 @@ instanced types =
 -- What a scheme is if it has no variables of its own and requires nothing:
 -- its levity, and its type.
 valued :: ForallOver TypeF (Logical s scope) scope -> Maybe (Type s scope, Type s scope)
-valued ForallOver {parameters, constraints = Value {levity}, result}
-  | null parameters = Just (levity, instanced Strict.Vector.empty result)
+valued ForallOver {parameters, constraints = Value {levity}, equations, result}
+  | null parameters, null equations = Just (levity, instanced Strict.Vector.empty result)
 valued _ = Nothing
 
 -- |
@@ -1104,7 +1109,7 @@ unshift context position typex = unshift typex
       Shift.Category scopes outer ->
       ForallOver TypeF (Logical s (scope ':+ scopes)) inner ->
       ST s (ForallOver TypeF (Logical s scopes) outer)
-    movedScheme indexes placed ForallOver {parameters, constraints, result} = do
+    movedScheme indexes placed ForallOver {parameters, constraints, equations, result} = do
       parameters <- traverse (movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed)) parameters
       constraints <- case constraints of
         Value {levity} -> do
@@ -1113,8 +1118,12 @@ unshift context position typex = unshift typex
         Constraints required -> fmap Constraints $ for required $ \Required.Constraint {classx, head, arguments} -> do
           arguments <- traverse (movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed)) arguments
           pure Required.Constraint {classx = Shift.map indexes classx, head, arguments}
+      equations <- for equations $ \(left, right) -> do
+        left <- movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed) left
+        right <- movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed) right
+        pure (left, right)
       result <- movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed) result
-      pure ForallOver {parameters, constraints, result}
+      pure ForallOver {parameters, constraints, equations, result}
     movedType ::
       Shift.Category inner outer ->
       Shift.Category scopes outer ->

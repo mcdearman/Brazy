@@ -53,10 +53,15 @@ argument :: Constraint scope -> Type (Local ':+ scope)
 argument Constraint {head, arguments} =
   foldl (#) (Variable (Local.Local head)) arguments
 
+-- |
+-- A class constraint in Core. An equality is not one: it is kept apart, as
+-- it needs no evidence, and is never given here.
 simplify :: Solved.Constraint position Check scope -> Constraint scope
-simplify Solved.Constraint {classx, head, arguments} = do
-  Constraint
-    { classx,
-      head,
-      arguments = Type.simplify <$> arguments
-    }
+simplify = \case
+  Solved.Constraint {classx, head, arguments} ->
+    Constraint
+      { classx,
+        head,
+        arguments = Type.simplify <$> arguments
+      }
+  Solved.Equality {} -> error "an equality where a class constraint was expected"

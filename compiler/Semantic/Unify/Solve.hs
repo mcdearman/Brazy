@@ -5,6 +5,7 @@
 -- checking is done.
 module Semantic.Unify.Solve where
 
+import Data.Traversable (for)
 import Control.Monad (ap, liftM)
 import Control.Monad.ST (ST)
 import Core.Tree.Constraint (ConstraintF (..))
@@ -130,11 +131,15 @@ instance SolveType ConstraintsF where
       pure Value {levity}
 
 instance (SolveType typef) => SolveType (ForallOver typef) where
-  solveWith context category position ForallOver {parameters, constraints, result} = do
+  solveWith context category position ForallOver {parameters, constraints, equations, result} = do
     parameters <- traverse (solveWith context (Shift0.Shift Shift0.:. category) position) parameters
     constraints <- solveWith context category position constraints
+    equations <- for equations $ \(left, right) -> do
+      left <- solveWith context (Shift0.Shift Shift0.:. category) position left
+      right <- solveWith context (Shift0.Shift Shift0.:. category) position right
+      pure (left, right)
     result <- solveWith context (Shift0.Shift Shift0.:. category) position result
-    pure ForallOver {parameters, constraints, result}
+    pure ForallOver {parameters, constraints, equations, result}
 
 type SolveEvidence :: (Kind.Type -> Kind.Type -> Environment -> Kind.Type) -> Constraint
 class SolveEvidence evidencef where

@@ -4,6 +4,7 @@
 -- written this way when it is generalized.
 module Semantic.Unify.Zonk where
 
+import Data.Traversable (for)
 import Control.Monad.ST (ST)
 import Core.Tree.Constraint (ConstraintF)
 import qualified Core.Tree.Constraint as Constraint
@@ -90,8 +91,12 @@ instance Zonk ConstraintsF where
       pure Constraints.Value {levity}
 
 instance (Zonk typef) => Zonk (ForallOver typef) where
-  zonk zonker category Forall.ForallOver {parameters, constraints, result} = do
+  zonk zonker category Forall.ForallOver {parameters, constraints, equations, result} = do
     parameters <- traverse (zonk zonker (Shift0.Shift Shift0.:. category)) parameters
     constraints <- zonk zonker category constraints
+    equations <- for equations $ \(left, right) -> do
+      left <- zonk zonker (Shift0.Shift Shift0.:. category) left
+      right <- zonk zonker (Shift0.Shift Shift0.:. category) right
+      pure (left, right)
     result <- zonk zonker (Shift0.Shift Shift0.:. category) result
-    pure Forall.ForallOver {parameters, constraints, result}
+    pure Forall.ForallOver {parameters, constraints, equations, result}

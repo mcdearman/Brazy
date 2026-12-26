@@ -55,6 +55,7 @@ check context classx declaration
                         arguments = Strict.Vector.empty
                       }
               )
+              Strict.Vector.empty
               Mask.Inline
               context
           methods <- sequence $ Strict.Vector.zipWith (MethodAbstract.check context position) base methods
