@@ -1,7 +1,7 @@
 name: CI
 
 # Master only changes through pull requests, and a pull request can only be
-# merged when this has passed on it. It also runs on master itself, so that
+# merged when this has passed on it on Linux and on Windows. It also runs on master itself, so that
 # what is there is known to be good. When GitHub has no Mac free it cancels the
 # job that wants one, and retry.yml starts it again.
 on:
@@ -51,8 +51,8 @@ jobs:
       - name: Test
         run: make test
 
-  # The same on the other systems. Master does not wait for these: it waits
-  # for the one above.
+  # The same on the other systems. Master waits for these and not for the one
+  # above, because GitHub often has no Mac free.
   others:
     name: Test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
