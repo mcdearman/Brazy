@@ -9,6 +9,8 @@
 -- a field is unless its declaration says otherwise.
 module Core.Tree.Entry where
 
+import Core.Representation (Representation)
+import qualified Core.Representation as Representation (known)
 import qualified Core.Substitute as Substitute
 import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Forall (ForallOver (..))
@@ -20,6 +22,7 @@ import Data.Void (Void)
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Stage (Check)
+import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import qualified Semantic.Tree.Entry as Solved
 import Semantic.Tree.StrictnessAnnotation (StrictnessAnnotation (..))
 
@@ -27,8 +30,10 @@ type Entry = EntryF Void
 
 data EntryF logical scope = Entry
   { -- | The scheme of what is held.
-    entry :: ForallOver TypeF logical scope,
-    multiplicity :: TypeF logical scope
+    entry :: !(ForallOver TypeF logical scope),
+    multiplicity :: TypeF logical scope,
+    -- | How it is kept.
+    representation :: !Representation
   }
   deriving (Show)
 
@@ -51,21 +56,23 @@ instance Shift0.Functor (EntryF logical) where
   map = Shift.mapDefault
 
 instance Shift.Functor (EntryF logical) where
-  map category Entry {entry, multiplicity} =
+  map category Entry {entry, multiplicity, representation} =
     Entry
       { entry = Shift.map category entry,
-        multiplicity = Shift.map category multiplicity
+        multiplicity = Shift.map category multiplicity,
+        representation
       }
 
 instance (logical ~ Void) => Substitute.Functor (EntryF logical) where
-  map category Entry {entry, multiplicity} =
+  map category Entry {entry, multiplicity, representation} =
     Entry
       { entry = Substitute.map category entry,
-        multiplicity = Substitute.map category multiplicity
+        multiplicity = Substitute.map category multiplicity,
+        representation
       }
 
 simplify :: Solved.Entry position Check scope -> Entry scope
-simplify Solved.Entry {entry, strict, multiplicity} =
+simplify Solved.Entry {entry, strict, multiplicity, representation = Solved representation} =
   Entry
     { entry = case Forall.simplify entry of
         -- A value is held as its annotation says.
@@ -75,7 +82,10 @@ simplify Solved.Entry {entry, strict, multiplicity} =
         scheme -> scheme,
       multiplicity = case multiplicity of
         Strict.Nothing -> Type.one
-        Strict.Just multiplicity -> Type.simplify multiplicity
+        Strict.Just multiplicity -> Type.simplify multiplicity,
+      representation = case Representation.known representation of
+        Just representation -> representation
+        Nothing -> error "a field that is kept in a way that varies"
     }
   where
     levity = case strict of

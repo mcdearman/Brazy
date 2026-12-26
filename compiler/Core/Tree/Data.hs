@@ -7,9 +7,12 @@ module Core.Tree.Data where
 
 import Core.Instanciate (Normal, Store, Instanciated)
 import qualified Core.Substitute as Substitute
-import Core.Tree.Constructor (ConstructorF)
+import qualified Core.Representation as Representation (Representation (..), write)
+import Core.Tree.Constructor (ConstructorF (..))
+import qualified Core.Tree.Entry as Entry (representation)
 import Core.Tree.Type (Type, TypeF, (-#>))
 import qualified Core.Tree.Type as Type
+import Data.Foldable (toList)
 import qualified Data.Vector.Strict as Strict
 import Data.Void (Void)
 import Semantic.Scope (Environment ((:+)), Local)
@@ -17,7 +20,7 @@ import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 import Semantic.Tree.Selector (Selector)
 import Syntax.Position (Position)
-import Syntax.Tree.Brand (Brand)
+import Syntax.Tree.Brand (Brand (..))
 
 data Data scope = Data
   { parameters :: !(Strict.Vector (Type scope)),
@@ -95,4 +98,9 @@ instance (logical ~ Void) => Substitute.Functor (DefinitionF instanciate logical
       }
 
 kind :: Data scope -> Type scope
-kind Data {parameters} = foldr (-#>) Type.typex parameters
+kind Data {parameters, definition = Definition {constructors, brand}} =
+  foldr (-#>) (Type.represented (Representation.write representation)) parameters
+  where
+    representation = case (brand, toList constructors) of
+      (Struct, [Constructor {entries}]) -> Representation.Fields (Entry.representation <$> toList entries)
+      _ -> Representation.Boxed

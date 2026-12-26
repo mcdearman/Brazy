@@ -54,6 +54,7 @@ import Sequent.Tree
     Statement (..),
     Strategy (..),
     free,
+    int63,
   )
 
 class Simplify a where
@@ -301,12 +302,17 @@ cut producer consumer = case (producer, consumer) of
   _ -> Cut producer consumer
 
 -- |
--- What a primitive gives, if it is a comparison of two @Int@s that are
--- written in the program: @False@ or @True@, constructed.
+-- What a primitive gives, if it is a comparison of two @Int@s or two @Int#@s
+-- that are written in the program, which is @False@ or @True@, constructed,
+-- or makes one of these of the other.
 answered :: Primitive -> [Producer] -> Maybe Producer
 answered primitive arguments = case (primitive, arguments) of
   (IntEqual, [Literal (Literal.Int left), Literal (Literal.Int right)]) -> Just (bool (left == right))
   (IntLessThenEqual, [Literal (Literal.Int left), Literal (Literal.Int right)]) -> Just (bool (left <= right))
+  (RawEqual, [Literal (Literal.Bits left), Literal (Literal.Bits right)]) -> Just (bool (left == right))
+  (RawLessThenEqual, [Literal (Literal.Bits left), Literal (Literal.Bits right)]) -> Just (bool (left <= right))
+  (BoxInt, [Literal (Literal.Bits bits)]) -> Just (Literal (Literal.Int (int63 bits)))
+  (UnboxInt, [Literal (Literal.Int int)]) -> Just (Literal (Literal.Bits (toInteger int)))
   _ -> Nothing
   where
     bool answer = Constructor (fromEnum answer) []
@@ -350,6 +356,21 @@ safe primitive arguments = case primitive of
   IntRem -> divisor
   IntDiv -> divisor
   IntMod -> divisor
+  BoxInt -> True
+  UnboxInt -> True
+  BoxDouble -> True
+  UnboxDouble -> True
+  RawAdd -> True
+  RawMinus -> True
+  RawMultiply -> True
+  RawNegate -> True
+  RawEqual -> True
+  RawLessThenEqual -> True
+  RawQuot -> divisor
+  RawRem -> divisor
+  RawDoubleBinary operation -> operation `elem` [0 .. 3]
+  RawDoubleUnary operation -> operation `elem` [0, 1, 5]
+  RawDoubleCompare -> True
   Foreign name _
     | name == Text.pack "float_binary", [_, Literal (Literal.Int operation), _, _] <- arguments -> operation `elem` [0 .. 3]
     | name == Text.pack "float_unary", [_, Literal (Literal.Int operation), _] <- arguments -> operation `elem` [0, 1, 5]
@@ -359,6 +380,7 @@ safe primitive arguments = case primitive of
   where
     divisor = case arguments of
       [_, Literal (Literal.Int by)] -> by `notElem` [0, -1]
+      [_, Literal (Literal.Bits by)] -> by `notElem` [0, -1]
       _ -> False
 
 -- |
@@ -460,6 +482,7 @@ short :: Producer -> Bool
 short = \case
   Variable _ -> True
   Literal (Literal.Int _) -> True
+  Literal (Literal.Bits _) -> True
   Constructor _ [] -> True
   Global _ -> True
   _ -> False

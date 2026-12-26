@@ -17,7 +17,6 @@ import Syntax.Printer (Printed)
 import qualified Syntax.Printer as Printer
 import Syntax.Tree.Marked (Marked ((:@)))
 import Syntax.Variable (VariableIdentifier)
-import qualified Syntax.Variable as Variable
 import qualified Syntax.Tree.Constraint as Constraint
 import Syntax.Tree.Constraints (Constraints (..))
 import qualified Syntax.Tree.Constraints as Constraints
@@ -133,7 +132,7 @@ parseNamed = asum [try named, (\scheme -> (scheme, Strict.Vector.empty)) <$> par
 -- What an anonymous newtype that hides types holds: @exists a. t@. Nothing
 -- can be required of what it hides.
 parseExists :: Parser (Scheme Position)
-parseExists = make <$> position <* token "exists" <*> (Strict.Vector.fromList <$> many TypePattern.parse) <* token "." <*> Type.parse
+parseExists = make <$> position <* token "exists" <*> (Strict.Vector.fromList <$> many TypePattern.parseKinded) <* token "." <*> Type.parse
   where
     make startPosition parameters result = Explicit {startPosition, parameters, constraints = Lazy, result}
 
@@ -144,7 +143,7 @@ printExists = \case
   Explicit {parameters, result} ->
     mconcat
       [ Printer.token "exists",
-        foldMap (\TypePattern.TypePattern {name} -> Variable.print name) parameters,
+        foldMap TypePattern.print parameters,
         Printer.token ".",
         Type.print result
       ]
@@ -188,7 +187,7 @@ scheme startPosition Nothing constraints result =
     }
 
 forallx :: Parser (Strict.Vector (TypePattern Position))
-forallx = token "forall" *> (Strict.Vector.fromList <$> many TypePattern.parse) <* token "."
+forallx = token "forall" *> (Strict.Vector.fromList <$> many TypePattern.parseKinded) <* token "."
 
 -- |
 -- The type variables a scheme uses that it does not bind itself.
@@ -197,7 +196,7 @@ free = \case
   Explicit {parameters, constraints, result} ->
     filter
       (\(_ :@ name) -> name `notElem` fmap TypePattern.name parameters)
-      (freeTypeVariables constraints ++ freeTypeVariables result)
+      (foldMap (foldMap freeTypeVariables . TypePattern.kind) parameters ++ freeTypeVariables constraints ++ freeTypeVariables result)
   Implicit {constraints, result} -> freeTypeVariables constraints ++ freeTypeVariables result
 
 -- |
@@ -214,7 +213,7 @@ printParameter = \case
     mconcat
       [ Printer.token "(",
         Printer.token "forall",
-        foldMap (\TypePattern.TypePattern {name} -> Variable.print name) parameters,
+        foldMap TypePattern.print parameters,
         Printer.token ".",
         case constraints of
           Constraints required -> context required

@@ -79,8 +79,9 @@ collecting mask naming = collect
         Type.Type universe -> do
           collect universe
         Type.Constraint -> pure []
-        Type.Small -> pure []
+        Type.Small representation -> collect representation
         Type.Large -> pure []
         Type.Universe -> pure []
         Type.Levity -> pure []
         Type.Multiplicity -> pure []
+        Type.Representation -> pure []

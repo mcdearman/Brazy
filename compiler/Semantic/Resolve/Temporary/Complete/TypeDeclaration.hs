@@ -19,7 +19,6 @@ import qualified Data.Strict.Maybe as Strict (Maybe (..))
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
 import Error (duplicateTypeEntries, invalidNewtype, invalidStruct, missingTypeDeclaration)
-import qualified Semantic.Resolve.Go.Entry as Entry (unboxed)
 import qualified Semantic.Index.Type0 as Type0
 import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Index.Type3 as Type3
@@ -131,17 +130,9 @@ merge entries@(entry :| _) =
                                 ()
                           _ -> invalidNewtype position
                         else invalidNewtype position
-                  -- A struct has one constructor, each of whose fields is
-                  -- an Int# or a Double#, held as a value.
                   | Brand.Struct <- brand =
-                      case toList constructors of
-                        [Real.Constructor.Constructor {entries}]
-                          | all field entries -> ()
-                        _ -> invalidStruct position
+                      if length constructors == 1 then () else invalidStruct position
                   | otherwise = ()
-                field Real.Entry.Entry {entry, strict}
-                  | StrictnessAnnotation.Strict <- strict = Entry.unboxed entry
-                  | otherwise = False
              in Verbose.resolving (Variable.print' name) $ case seq sane annotation of
                   Strict.Nothing ->
                     Real.TypeDeclaration

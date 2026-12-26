@@ -6,6 +6,7 @@ TypeLambdaOver {
     levity = Constructor Lazy
   },
   result = Lambda {
+    representation = Boxed,
     body = Join {
       statements = Let {
         declarations = Declarations {
@@ -163,8 +164,11 @@ define linkonce_odr tailcc void @hazy_apply_2(i64 %f, i64 %a1, i64 %a2, i64 %k) 
   br i1 %whole, label %all, label %one
 all:
   %fields = lshr i64 %header, 19
-  %count = and i64 %fields, 8191
-  %index = add i64 %count, 1
+  %count = and i64 %fields, 4095
+  %says = lshr i64 %header, 31
+  %more = and i64 %says, 1
+  %last = sub i64 %count, %more
+  %index = add i64 %last, 1
   %place = getelementptr i64, ptr %pointer, i64 %index
   %marked = load i64, ptr %place
   %address = and i64 %marked, -2
@@ -198,8 +202,11 @@ define linkonce_odr tailcc void @hazy_apply_3(i64 %f, i64 %a1, i64 %a2, i64 %a3,
   br i1 %whole, label %all, label %one
 all:
   %fields = lshr i64 %header, 19
-  %count = and i64 %fields, 8191
-  %index = add i64 %count, 1
+  %count = and i64 %fields, 4095
+  %says = lshr i64 %header, 31
+  %more = and i64 %says, 1
+  %last = sub i64 %count, %more
+  %index = add i64 %last, 1
   %place = getelementptr i64, ptr %pointer, i64 %index
   %marked = load i64, ptr %place
   %address = and i64 %marked, -2
@@ -235,8 +242,11 @@ define linkonce_odr tailcc void @hazy_apply_4(i64 %f, i64 %a1, i64 %a2, i64 %a3,
   br i1 %whole, label %all, label %one
 all:
   %fields = lshr i64 %header, 19
-  %count = and i64 %fields, 8191
-  %index = add i64 %count, 1
+  %count = and i64 %fields, 4095
+  %says = lshr i64 %header, 31
+  %more = and i64 %says, 1
+  %last = sub i64 %count, %more
+  %index = add i64 %last, 1
   %place = getelementptr i64, ptr %pointer, i64 %index
   %marked = load i64, ptr %place
   %address = and i64 %marked, -2
@@ -274,8 +284,11 @@ define linkonce_odr tailcc void @hazy_apply_5(i64 %f, i64 %a1, i64 %a2, i64 %a3,
   br i1 %whole, label %all, label %one
 all:
   %fields = lshr i64 %header, 19
-  %count = and i64 %fields, 8191
-  %index = add i64 %count, 1
+  %count = and i64 %fields, 4095
+  %says = lshr i64 %header, 31
+  %more = and i64 %says, 1
+  %last = sub i64 %count, %more
+  %index = add i64 %last, 1
   %place = getelementptr i64, ptr %pointer, i64 %index
   %marked = load i64, ptr %place
   %address = and i64 %marked, -2
@@ -315,8 +328,11 @@ define linkonce_odr tailcc void @hazy_apply_6(i64 %f, i64 %a1, i64 %a2, i64 %a3,
   br i1 %whole, label %all, label %one
 all:
   %fields = lshr i64 %header, 19
-  %count = and i64 %fields, 8191
-  %index = add i64 %count, 1
+  %count = and i64 %fields, 4095
+  %says = lshr i64 %header, 31
+  %more = and i64 %says, 1
+  %last = sub i64 %count, %more
+  %index = add i64 %last, 1
   %place = getelementptr i64, ptr %pointer, i64 %index
   %marked = load i64, ptr %place
   %address = and i64 %marked, -2

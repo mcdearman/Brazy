@@ -7,14 +7,18 @@ module Semantic.Check.Go.Statements where
 import Control.Monad.ST (ST)
 import qualified Core.Tree.Type as Core
 import qualified Core.Tree.Type as Type
+import qualified Core.Representation as Representation (Representation (Boxed))
+import qualified Semantic.Check.Arrow as Arrow (freshResult)
 import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Go.Declarations as Declarations
 import {-# SOURCE #-} qualified Semantic.Check.Go.Expression as Expression
 import qualified Semantic.Check.Linear as Linear
+import qualified Semantic.Check.Representation as Representation (known)
 import qualified Semantic.Check.Temporary.Pattern as Pattern
 import Semantic.Layout (Group)
 import Semantic.Stage (Check, Resolve)
 import Semantic.Tree.Combinators.Inferred (Inferred (..))
+import qualified Semantic.Tree.Expression as Expression2 (Expression (Evaluated, evaluated, representation))
 import qualified Semantic.Tree.Statements as Semantic
 import qualified Semantic.Tree.Statements as Solved
 import qualified Semantic.Unify as Unify
@@ -47,8 +51,9 @@ check context typex = \case
             after
           }
   Semantic.Bind {startPosition, patternx, effect, thenx, fail} -> do
-    binder <- Unify.fresh Core.typex
+    binder <- Arrow.freshResult
     effect <- Expression.check (Linear.scaledMany context) binder effect
+    representation <- Representation.known context startPosition binder
     patternx <- Pattern.check context Type.lazy binder patternx
     thenx <- check (Pattern.augment patternx context) (Type.Substitute.shift typex) thenx
     Pattern.sealed context patternx [binder, typex]
@@ -56,12 +61,17 @@ check context typex = \case
       patternx <- Pattern.solve context patternx
       effect <- effect
       thenx <- thenx
+      -- What is not boxed is evaluated before it is matched.
+      representation <- representation
+      let given = case representation of
+            Representation.Boxed -> effect
+            _ -> Expression2.Evaluated {representation, evaluated = effect}
       pure
         Solved.Bind
           { startPosition,
             patternx,
             evidence = Solved Semantic.Bool,
-            effect,
+            effect = given,
             thenx,
             fail
           }

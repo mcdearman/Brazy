@@ -8,7 +8,9 @@
 //! * bits 0 to 3: the kind;
 //! * bits 4 and 5: flags used while blocks are freed and checked;
 //! * bits 6 to 18: a constructor's tag;
-//! * bits 19 to 31: a count, of fields or of captured values;
+//! * bits 19 to 30: a count, of the words that follow, or for an object the
+//!   ones after its code;
+//! * bit 31: whether some of those words are bits and not values (`RAW`);
 //! * bits 32 to 63: how many references there are. A block with the top bit
 //!   set is not counted.
 //!
@@ -30,12 +32,20 @@
 //!   and how many bytes it is. The text is a `TEXT`, never another part.
 //! * `FLOAT`: a floating-point number, as the bits of a double. A `Float`
 //!   is kept as the double it is exactly.
-//! * `STRUCT`: the fields of a struct, as many as the count, held unboxed:
-//!   a `Double#` as the bits of a double and an `Int#` as its word. It holds
-//!   no references.
 //! * `ARRAY`: how many places it has, and then the places, each a value as
 //!   it was given, evaluated or not. Its length has a word of its own: a
 //!   header has room for fewer fields than an array may have.
+//!
+//! # Bits
+//!
+//! A value of an unboxed type, an `Int#` or a `Double#`, is a word that is
+//! only its bits: nothing about it says that it is not a reference. The
+//! compiler knows which words are such, from the kinds of their types, and
+//! never counts one. Here, where a block is taken apart by someone who knows
+//! nothing of its type, the block has to say. One that holds any bits is
+//! marked `RAW`. It holds first what is counted and then the bits, and its
+//! last word says how many are counted. A closure's entry for every argument
+//! at once is not counted, and is after the bits.
 //!
 //! A constructor with no fields is never allocated. There is one block for
 //! each tag in `hazy_nullary`, and it is not counted.
@@ -126,8 +136,6 @@ pub const SLICE: u64 = 8;
 pub const ARRAY: u64 = 9;
 /// A floating-point number.
 pub const FLOAT: u64 = 10;
-/// A struct, whose fields are held unboxed.
-pub const STRUCT: u64 = 11;
 /// The tag of a `WORKING` thunk that threw, which throws again.
 pub const THREW: u64 = 1;
 /// A slot that holds no block.
@@ -142,7 +150,10 @@ const PENDING: u64 = 1 << 5;
 const ONE: u64 = 1 << 32;
 /// The bit of a header that says the block is not counted.
 pub const IMMORTAL: u64 = 1 << 63;
-/// The most tags and the most fields there can be.
+/// Some of the words of the block are bits and are not counted. The last of
+/// its words says how many are counted, which come first.
+const RAW: u64 = 1 << 31;
+/// The most tags there can be. There can be half as many fields.
 pub const LIMIT: usize = 1 << 13;
 
 pub type Value = u64;
@@ -160,7 +171,7 @@ pub fn tag(header: u64) -> u64 {
 }
 
 fn count(header: u64) -> usize {
-    ((header >> 19) & (LIMIT as u64 - 1)) as usize
+    ((header >> 19) & (LIMIT as u64 / 2 - 1)) as usize
 }
 
 fn references(header: u64) -> u64 {
@@ -201,7 +212,7 @@ fn counted(value: Value) -> Option<*mut u64> {
 unsafe fn words(block: *mut u64) -> usize {
     let head = *block;
     match head & KIND {
-        DATA | HUSK | STRUCT => 1 + count(head),
+        DATA | HUSK => 1 + count(head),
         CLOSURE | THUNK | WORKING | DONE => 2 + count(head),
         INTEGER => 2,
         TEXT => 2 + (*block.add(1) as usize + 7) / 8,
@@ -235,9 +246,15 @@ unsafe fn give_leaf(block: *mut u64) {
 /// The values a block holds references to.
 unsafe fn children(block: *mut u64) -> &'static [Value] {
     let head = *block;
+    // Of some words, the ones that are counted.
+    let held = |first: *mut u64| {
+        let words = count(head);
+        let counted = if head & RAW == 0 { words } else { *first.add(words - 1) as usize };
+        std::slice::from_raw_parts(first, counted)
+    };
     match head & KIND {
-        DATA => std::slice::from_raw_parts(block.add(1), count(head)),
-        CLOSURE | THUNK => std::slice::from_raw_parts(block.add(2), count(head)),
+        DATA => held(block.add(1)),
+        CLOSURE | THUNK => held(block.add(2)),
         DONE | SLICE => std::slice::from_raw_parts(block.add(1), 1),
         WORKING if tag(head) == THREW => std::slice::from_raw_parts(block.add(1), 1),
         ARRAY => std::slice::from_raw_parts(block.add(2), *block.add(1) as usize),

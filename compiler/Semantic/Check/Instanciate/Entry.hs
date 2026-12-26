@@ -8,16 +8,18 @@ module Semantic.Check.Instanciate.Entry where
 
 import Control.Monad.ST (ST)
 import Core.Tree.Constraints (ConstraintsF (..))
-import Core.Tree.Entry (Entry, EntryF (Entry, entry))
+import Core.Tree.Entry (Entry, EntryF (Entry, entry, representation))
 import qualified Core.Tree.Entry as Entry (levity, multiplicity)
 import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Instanciation (StrategyF (..))
 import qualified Core.Tree.Instanciation as Instanciation (strategy)
-import qualified Core.Tree.Forall as Forall (mono)
+import qualified Core.Tree.Forall as Forall (mono, strictFunction)
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector (empty)
 import qualified Core.Substitute as Substitute
+import Core.Representation (Representation (Boxed))
+import qualified Core.Representation as Representation (strictly)
 import qualified Core.Tree.Type as Type (one, strict)
 import Core.Tree.Type (TypeF (Function, Quantified, SchemeFunction))
 import {-# SOURCE #-} Semantic.Check.Context (Context)
@@ -38,11 +40,23 @@ data EntryInstance s scope = EntryInstance
     quantified :: !Bool,
     levity :: !(Unify.Type s scope),
     -- | Its multiplicity: @One@ for what a constructor is linear in.
-    multiplicity :: !(Unify.Type s scope)
+    multiplicity :: !(Unify.Type s scope),
+    -- | How it is kept. A constructor says so of everything it holds. What a
+    -- function is given is only said to be boxed here, and is asked of its
+    -- type where that matters.
+    representation :: !Representation
   }
 
+-- |
+-- The levity of what a constructor holds, as Core is told it: for what is
+-- not boxed, it says how it is kept.
+kept :: EntryInstance s scope -> Unify.Type s scope
+kept EntryInstance {levity, representation} = case representation of
+  Boxed -> levity
+  _ -> Representation.strictly representation
+
 instanciate :: Position -> Strict.Vector (Unify.Type s scope) -> Entry (Local ':+ scope) -> EntryInstance s scope
-instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, constraints, result}}
+instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, constraints, result}, representation}
   | null parameters,
     Value {} <- constraints,
     entry <- Type.Substitute.substitute types (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result) =
@@ -52,7 +66,8 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
           scheme = Forall.mono (Type.Substitute.substitute types levity) entry,
           quantified = False,
           levity = Type.Substitute.substitute types levity,
-          multiplicity = Type.Substitute.substitute types (Entry.multiplicity held)
+          multiplicity = Type.Substitute.substitute types (Entry.multiplicity held),
+          representation
         }
   | otherwise =
       EntryInstance
@@ -65,7 +80,8 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
           -- be worked out to be it, so that it can be given the evidence
           -- wherever it is taken out.
           levity = Type.Substitute.substitute types levity,
-          multiplicity = Type.Substitute.substitute types (Entry.multiplicity held)
+          multiplicity = Type.Substitute.substitute types (Entry.multiplicity held),
+          representation
         }
   where
     types = fresh
@@ -76,6 +92,7 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
 -- to the rest of its type. A place that holds something with a @forall@ of
 -- its own is a parameter with that scheme, so a constructor can be used
 -- unapplied or given fewer arguments than it holds, as any function can.
+-- What is not boxed is always evaluated, so it is given that way, @!a -> b@.
 -- Any other place is a plain parameter: the constructor holds what it is
 -- given strictly or not, and is a function either way. A constructor is
 -- linear in what it holds, as in GHC: its arrows are @One@, and a use of it
@@ -87,9 +104,11 @@ holding instancex = holdingAt (multiplicity instancex) instancex
 -- The same, with arrows of a multiplicity given: a constructor made a type,
 -- as its kind has it, has plain ones.
 holdingAt :: Unify.Type s scope -> EntryInstance s scope -> Unify.Type s scope -> Unify.Type s scope
-holdingAt multiplicity EntryInstance {entry, scheme, quantified} result
-  | quantified = SchemeFunction multiplicity scheme result
-  | otherwise = Function multiplicity entry result
+holdingAt multiplicity EntryInstance {entry, scheme, quantified, representation}
+  | quantified = SchemeFunction multiplicity scheme
+  | otherwise = case representation of
+      Boxed -> Function multiplicity entry
+      _ -> Forall.strictFunction multiplicity entry
 
 -- |
 -- What a function is given, as the scheme of its parameter says: it is
@@ -107,7 +126,8 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
             scheme,
             quantified = False,
             levity,
-            multiplicity = Type.one
+            multiplicity = Type.one,
+            representation = Boxed
           }
     | otherwise ->
         EntryInstance
@@ -116,7 +136,8 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
             scheme,
             quantified = True,
             levity,
-            multiplicity = Type.one
+            multiplicity = Type.one,
+            representation = Boxed
           }
   -- What requires something is given as a function of the evidence for it,
   -- which is a value.
@@ -127,7 +148,8 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
         scheme,
         quantified = True,
         levity = Type.strict,
-        multiplicity = Type.one
+        multiplicity = Type.one,
+        representation = Boxed
       }
   where
     unbound =

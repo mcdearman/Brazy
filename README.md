@@ -1,13 +1,17 @@
 # Brazy
 
-> **This is a fork.** Brazy is Chris McDearman's testing fork of
-> [Hazy](https://github.com/Superstar64/Hazy), the Haskell compiler by
-> Freddy (Superstar64). It is a place to try ideas and experiments before any
-> of them are offered to Hazy. The fork has Freddy's blessing, but none of the
-> work here is necessarily his. It keeps Hazy's git history and Hazy's
-> licenses. The plan for the fork is in [ROADMAP.md](ROADMAP.md). The rest of
-> this file is Hazy's README, with additions for what the fork has added;
-> where it says "I", that is Hazy's author.
+> **This is a fork, and a research project.** Brazy is Chris McDearman's fork
+> of [Hazy](https://github.com/Superstar64/Hazy), the Haskell compiler by
+> Freddy (Superstar64). It takes Freddy's ideas for Haskell and builds one
+> opinionated version of each, all the way to native code, so that there is
+> something running to look at, argue with and take from. Nothing here waits
+> for a design from Freddy: where his notes leave a question open, Brazy picks
+> an answer and writes down what else it could have been. None of it is what
+> Hazy will do, and the work here is not necessarily his. The fork has
+> Freddy's blessing. It keeps Hazy's git history and Hazy's licenses. What it
+> has built and what is left is in [ROADMAP.md](ROADMAP.md). The rest of this
+> file is Hazy's README, with additions for what the fork has added; where it
+> says "I", that is Hazy's author.
 >
 > **AI use.** Most of the work that is in this fork and not in Hazy was written
 > by an AI coding assistant (Anthropic's Claude, through Claude Code) under
@@ -28,17 +32,8 @@ As of now the project is in a very early stages. The compiler currently unable
 to bootstrap itself, the standard library isn't implemented yet, some major
 Haskell features are missing, only a test Javascript backend is implemented.
 
-# TODOs
-
-- Use `UnorderedRecords` all throughout compiler
-- Add top level documentation to all modules
-
 # Missing
 
-- Deriving (Partial)
-- GADTs (Partial)
-- Polymorphic Components
-- Strict Functions
 - Some Builtin Instances
 
 # Milestones Checklist
@@ -246,12 +241,17 @@ off. Each section says whether its extension is toggleable, and why, where it
 is not obvious. Brazy's own extensions were looked over for this on Dec 24:
 
 * Strict functions, `!a -> b`, strict bindings, `x :: !Int`, rank-N
-  arguments and levity on an argument, `~!s a -> b`, and lazy newtype
-  fields, `newtype T = T (~Int)`: not toggleable. Each is written where
-  Haskell 2010 has no type at all (a `!`, `~`, `~!s` or `forall` before a
-  type in a signature), so no Haskell 2010 program is written that way.
-  `forall` is a keyword in a type, as it has been in Hazy, so it cannot name
-  a type variable.
+  arguments and levity on an argument, `~!s a -> b`, types with a `forall`
+  of their own wherever a type goes, anonymous newtypes, `newtype t`, and
+  lazy newtype fields, `newtype T = T (~Int)`: not toggleable. Each is
+  written where Haskell 2010 has no type or expression at all (a `!`, `~`,
+  `~!s` or `forall` before a type in a signature, or the keyword `newtype`
+  in a type, an expression or a pattern), so no Haskell 2010 program is
+  written that way. `forall` is a keyword only in a type, as in GHC, so it
+  cannot name a type variable; as a term it is an ordinary name
+  (`let forall = 3`), since Haskell 2010 reserves it nowhere.
+* Scheme parameters, `f :: (x :: Int). Int`: toggleable,
+  `SchemeParameters`, off unless turned on.
 * Bang patterns: toggleable, `BangPatterns`, on unless turned off. A `!`
   written straight before what follows it is a bang in a pattern, so with
   them on, `xs !n = ...` is a function `xs` with a bang pattern where the
@@ -262,12 +262,15 @@ is not obvious. Brazy's own extensions were looked over for this on Dec 24:
   turned on, as in GHC. Without it, `x#y` and `3#4` are the operator `#`.
 * Struct declarations: toggleable, `StructDeclarations`, off unless turned
   on. Without it, `struct T = ...` defines a function named `struct`.
-* The region operators `\/` and `/\`: not toggleable. They are types, which
-  `Control.Monad.ST.Region` exports, so they are in scope only where it is
-  imported, and an operator of terms written the same is a program's own.
+* The regions `\/`, `/\`, `<+>`, `Not`, `Nowhere` and `Everywhere`: not
+  toggleable. They are types, which `Control.Monad.ST.Region` exports, so
+  they are in scope only where it is imported, and an operator of terms
+  written the same is a program's own.
 * ST arrows, `a -[s]> b`: toggleable, `Regions`, off unless turned on.
-* Linear arrows, `a %1 -> b`: toggleable, `LinearTypes`, off unless turned
-  on, since `%` is an operator that a program may define.
+* Linear types, `a %1 -> b`, `a %m -> b`, `a %Many -> b` and `a ⊸ b`:
+  toggleable, `LinearTypes`, off unless turned on, since `%` is an operator
+  that a program may define. Without it, arrows are plain and nothing is
+  counted.
 * Constrained generalisation: toggleable, `ConstrainedGeneralisation`, on
   unless turned off.
 * Inline functions, `inline f`: toggleable, `InlineFunctions`, off unless
@@ -339,104 +342,340 @@ newtype Result s a = Result ~!s a
 ```
 In a data type, `~` is what a field with nothing written already is.
 
-### Arguments With Schemes
+### Rank-N Arguments
 * Toggleable: False, since Haskell 2010 has no `!`, `~!s` or `forall` before
   a parameter's type
 
-A function's parameter may have a scheme of its own, as a constructor's
-field may, and each parameter is given as its scheme says. A signature says
-where a scheme is; there is no inference of one. What a function is given
-there is checked against the scheme, as GHC's practical type inference for
-arbitrary-rank types checks it, and inside the function the parameter has
-the whole scheme, so it can be used at more than one type:
+These are GHC's `RankNTypes`: a function can take an argument that is itself
+polymorphic, and use it at more than one type.
 ```haskell
 pair :: (forall a. a -> a) -> (Int, Bool)
 pair g = (g 1, g True)
+
+pair id           -- (1, True)
+pair (\x -> x)    -- (1, True)
+pair not          -- refused: not only works on Bool
 ```
-A scheme with a context is given by name: what the function is given is a
-function of the evidence for the context, and it is run each time the
-parameter is used, where a plain argument is given by need and evaluated at
-most once:
+The argument's `forall` has to be written in a signature. It is not inferred.
+
+An argument can need a class instead. This `n` is a number of any type:
 ```haskell
 twice :: (forall a. Num a => a) -> (Int, Double)
 twice n = (n + n, n)
+
+twice 3           -- (6, 3.0)
 ```
-A parameter written `!t` is given evaluated, and one written `~!s t` is given
-at the levity `s`, which has to be known where the function is called, as a
-levity polymorphic field's has to be where its constructor is called. Inside
-the function such a parameter may have been evaluated or not:
+Here `n` is worked out again at each use, because it is a different number at
+each type.
+
+An argument can also say how it is evaluated. `!` is evaluated before the
+call, nothing is lazy, and `~!s` is whichever of the two the caller's `s` is:
 ```haskell
-constant :: ~!s Int -> Int
-constant _ = 1
+strictly :: !Int -> Int
+lazily   :: Int -> Int
+either'  :: ~!s Int -> Int
 ```
-Only a function's parameter has a scheme. A type variable is never one, so a
-function such as `pair` cannot be put in a list or given to `map`, and
-`pair $ id` is refused: only a constructor that holds something with a scheme
-may be given it through `$`, as before.
+
+A strict function is one of these: `!a -> b` is a function whose
+parameter's scheme is `a` at the strict levity, so strictness is something
+a parameter's scheme says, as Freddy proposed, and not a type of its own.
+
+Where a function is found at one type and wanted at another, it is checked
+as practical type inference for arbitrary-rank types checks it, deeply:
+what a function gives is compared the same way round, and what it is given
+the other way round. A function whose parameter has a `forall` can be used
+where its parameter is wanted at a more general scheme, or at a type.
+
+A strict function and a lazy one are different types, either way round:
+`map strictF xs` is refused, as Freddy put it, "the types don't match".
+The error says so and suggests a lambda, `\x -> strictF x`, which is a
+lazy function that calls the strict one, and evaluates the element only
+when it is applied:
+```haskell
+strictF :: !Int -> Int
+strictF x = x + 1
+
+lists :: (forall a. [a] -> [a]) -> Int
+lists f = length (f [1, 2, 3]) + length (f "ab")
+
+identities :: ((forall a. a -> a) -> Int) -> Int
+identities h = h id
+
+main = do
+  print (map (\x -> strictF x) [1, 2])               -- [2,3]
+  print (length (map (\x -> strictF x) [undefined])) -- 1: nothing is evaluated
+  print (identities lists)                           -- 5
+```
+A type that is not yet known to be a function is made the type found, so
+nothing is put around an expression unless a function type is known on
+both sides. As with GHC's old deep subsumption, a function made to fit a
+more polymorphic parameter is a value even if the one it calls is bottom,
+so `seq` can tell them apart.
+
+A type may have a `forall` of its own wherever a type goes, not only in a
+parameter: after an arrow, and in brackets as what a type is given. A
+function that gives one is taken at types where it is given more, and an
+expression wanted at one is checked whatever its variables are. Type
+variables may stand for such types, as GHC's Quick Look lets them,
+without a pragma:
+```haskell
+ids :: [forall a. a -> a]
+ids = [id, \x -> x]
+
+choose :: Int -> forall a. a -> a
+choose _ = id
+
+main = do
+  print (pair $ id)                     -- (1,True)
+  print (map pair [id, \x -> x])        -- [(1,True),(1,True)]
+  print (head ids 3, head ids True)     -- (3,True)
+  print (length (id : ids))             -- 3
+  print (choose 1 'c')                  -- 'c'
+```
+Before a call's arguments are checked, those that are variables are looked
+at for their types, and so is the type the call is wanted at, so a type
+variable that has to be polymorphic is known to be before the arguments
+that need it are checked (Quick Look). A field written
+`T (forall a. a -> a)` is still a polymorphic field (see "Polymorphic
+Components").
+
+### Anonymous Newtypes
+* Toggleable: False, since `newtype` is a keyword that no Haskell 2010
+  expression, pattern or type holds
+
+As in QML, which Aith implemented, `newtype t` is a type of its own around
+`t`: it is made with `newtype e` and taken apart with the pattern
+`newtype p`, and nothing of it is left when the program runs. What it holds
+may have a `forall`, which is first-class polymorphism with nothing for the
+checker to guess, or an `exists`, which hides the types it names:
+```haskell
+type Identity = newtype (forall a. a -> a)
+
+pair :: Identity -> (Int, Bool)
+pair (newtype f) = (f 1, f True)
+
+ids :: [Identity]
+ids = [newtype id, newtype (\x -> x)]
+
+type Counter = newtype (exists s. (s, s -> s, s -> Int))
+
+counters :: [Counter]
+counters = [newtype (0 :: Int, (+ 1), id), newtype ("", ('x' :), length)]
+
+run :: Counter -> Int
+run (newtype (start, step, out)) = out (step (step start))
+```
+The newtype that is made is the one the context wants (a signature, a
+field, or `newtype (e :: forall a. t)`); where nothing says, it is around
+the type found, with nothing generalised. What an existential hides may
+not leave the match that opens it, and a `let` binding cannot open one.
+
+### Scheme Parameters
+* Pragma: `SchemeParameters`
+* Toggleable: True, off unless turned on: an experiment of Freddy's, though
+  no Haskell 2010 program reads differently
+
+A signature may name parameters in its context, as Freddy proposed. They
+are the function's first parameters, after the evidence for the context,
+and its definition binds them by name:
+```haskell
+{-# LANGUAGE SchemeParameters #-}
+f :: forall a. (Num a, x :: a, y :: a). a
+f = x + y
+
+g :: (n :: !Int, h :: forall b. b -> b). (Int, Bool)
+g = (h n, h True)
+
+scale :: (factor :: Int). Int -> Int
+scale z = factor * z
+
+main = print (f 1 2 :: Int, g 3 id, map (scale 10) [1, 2, 3])
+```
+Callers give them in order, as ordinary arguments. Each has a scheme of its
+own, so a parameter may be strict, polymorphic or at a levity. The context
+ends with `.` or `=>`. A class's default definition binds them by name; an
+instance takes them as ordinary parameters.
+
+### Strict Bindings
+* Toggleable: False, since Haskell 2010 has no `!` before the type in a
+  signature
+
+A definition whose signature starts with `!` is strict: it is evaluated where
+it is bound, as a strict field is evaluated where its constructor is made.
+
+```haskell
+limit :: !Int
+limit = 100
+
+sumTo :: Int -> Int
+sumTo n =
+  let total :: !Int
+      total = sum [1 .. n]
+   in total
+```
+
+#### Rules for strict definitions
+
+Because a strict definition is evaluated where it is bound, what it may be is
+limited:
+
+- At the top of a module it must already be a value: a lambda, a function
+  written with its arguments, a literal of a built-in type, or a constructor
+  with a value in each strict field (lazy fields may hold anything). This
+  holds for record syntax as for positional arguments, field by field.
+  `x :: !Int; x = 1` is fine; `x = y`, `x = x` and `x = length []` are not.
+- In a `let` or a `where`, a strict definition may use the others of its
+  group, but it may get back to itself only through a lambda or a function
+  with arguments. `let x :: !Int; x = x` is refused at compile time, and so
+  is a cycle through other definitions, lazy ones included. Strict locals
+  are evaluated when the `let` is entered, each after the definitions it
+  uses, whatever order they are written in.
+- Where the levity is a variable, as with `~!s` in a class's default, the
+  strict rules apply, since it may turn out strict:
+
+```haskell
+class L s where
+  a :: ~!s Int -> Int
+  a x =
+    let y :: ~!s Int
+        y = x
+        -- z :: ~!s Int
+        -- z = z      -- refused: a strict definition cannot use itself
+     in y
+```
+
+- A class's default may also pass something to a function of type
+  `~!s a -> b` at the class's levity `s`; each instance evaluates it first if
+  its `s` is `Strict`.
+- A field whose type requires something, such as `forall a. Num a => a`, is
+  held as a function of its evidence, which is always a value. `!` on it is
+  accepted and changes nothing, as in GHC; `~!s` on it is refused.
+
+#### What strictness buys
+
+A strict binder never holds a thunk. A function of type `!a -> b` is always
+given its argument evaluated, by the caller, so inside the function the
+parameter is a plain value: it is never checked or forced where it is used.
+A strict local definition is evaluated when its `let` or `where` is entered
+and bound to its value, not made as a thunk and forced. With `--debug-sequent`
+such a binder shows as `!x` and no `force` of it appears.
+
+```haskell
+choose :: !Int -> Int -> Int
+choose a n = if n == 0 then a else if n > 5 then 0 else choose a (n - 1)
+-- @Main.choose.direct = fun(!a, !c; d). ... <a | d> ...   (no force of a)
+```
+
+The parameters of a class method's instances, and of a lambda that is not at
+the head of a definition, are still bound lazily. A value of an unboxed type
+is always bound this way, as its words (see "Unboxed Types").
 
 ### Unboxed Types
-* Module: `GHC.Exts`
+* Module: `GHC.Exts`, and `Data.Kind` for `TYPE` and `Representation`
 * Pragma: `MagicHash`, for names and numbers that end in `#`, and
   `StructDeclarations`, for `struct`
 * Toggleable: True, both off unless turned on
 
-`Int#` and `Double#` are the unboxed types. An `Int#` is the value of an
-`Int`, and a `Double#` the value of a `Double`, held as they are: always
-evaluated, never a thunk. `Int` and `Double` stay boxed as far as the types
-go: `boxInt` makes an `Int` of an `Int#`, which costs nothing, and `unboxInt`
-evaluates an `Int` to its `Int#`; `boxDouble` and `unboxDouble` do the same
-for `Double`.
-
-A number written with `#` after it, `3#`, is an `Int#`, and one with a point
-and `##` after it, `2.5##`, is a `Double#`, in a pattern too. As with GHC's
-`MagicHash`, a name may end in `#`s. Both need `{-# LANGUAGE MagicHash #-}`,
-since without it `x#y` and `3#4` are the operator `#`, as the report has it;
-an operator such as `+#` is an operator either way. The operators are
-GHC's: `+#`, `-#`, `*#`, `==#`, `<#` and so on, and `+##`, `*##`, `/##`,
-`<##` and so on, with functions such as `sqrtDouble#`, `int2Double#` and
-`double2Int#`. A comparison gives a `Bool`.
-
-Since a value of an unboxed type is always evaluated, a name for one is bound
-strictly. A function is given one with a strict arrow, `!Int# -> Int#`; a
-definition of one has a `!` in its type, `x :: !Int#`; a case binds one with
-a bang pattern, `case e of !x -> ...`; and a field of one is strict,
-`data Point = Point !Double# !Double#`. A lazy binding of one is refused:
-
+An `Int#` is a 64-bit number and nothing else, and a `Double#` is a double. They
+are never thunks and never pointers. `boxInt` and `unboxInt` go between `Int#`
+and `Int`, and `boxDouble` and `unboxDouble` between `Double#` and `Double`:
 ```haskell
+{-# LANGUAGE MagicHash #-}
 import GHC.Exts
 
 triangle :: !Int# -> Int#
 triangle 0# = 0#
 triangle n = n +# triangle (n -# 1#)
 
-bad :: Int# -> Int#  -- refused: x would be bound lazily
+main = print (boxInt (triangle 4#))   -- 10
+```
+`3#` is an `Int#` and `2.5##` is a `Double#`. The operators are GHC's: `+#`,
+`*#`, `<#`, and `+##`, `*##`, `<##`. A comparison gives a `Bool`.
+
+#### Kinds
+
+A type's kind says how its values are kept. `TYPE r` is the kind of the types
+whose values are kept as `r`, and `Type` is `TYPE Boxed`:
+
+| Type | Kind | A value is |
+| - | - | - |
+| `Int`, `[a]`, `a -> b` | `Type`, which is `TYPE Boxed` | a pointer, or a tagged word |
+| `Int#` | `TYPE RawInt` | 64 bits, a number |
+| `Double#` | `TYPE RawDouble` | 64 bits, a double |
+| `struct Vec`, below | `TYPE (Fields RawDouble (Fields RawDouble NoFields))` | two doubles |
+
+An ordinary type variable has kind `Type`, so it is never an `Int#`:
+```haskell
+share :: a -> (a, a)
+share x = (x, x)
+
+share 1#          -- refused: a is a Type, and Int# is a TYPE RawInt
+numbers :: [Int#] -- refused, for the same reason
+```
+The kind is also what decides whether a value is reference counted. Only a
+boxed one is.
+
+#### Representation Polymorphism
+
+A `forall` can bind a representation. `$` is an example. It never looks at the
+`b`, so it works however a `b` is kept:
+```haskell
+import Data.Kind (Representation, TYPE)
+
+($) :: forall (r :: Representation) a (b :: TYPE r). (a -> b) -> a -> b
+f $ x = f x
+
+boxInt (unboxInt $ 3)   -- b is an Int#
+```
+`error`, `throw`, `.` and `&` are the same. The representation has to be known
+wherever a value is in hand: where it is bound to a name, given to a function
+that takes it evaluated, or held in a field. A function that takes a value of
+an unknown representation is refused:
+```haskell
+ignore :: forall (r :: Representation) (a :: TYPE r). !a -> Int
+ignore x = 0      -- refused: how is x passed?
+```
+A representation is never inferred. One that nothing says is `Boxed`.
+
+#### Strictness
+
+An unboxed value is always evaluated, so it is always bound strictly. A
+function takes one with `!`, a definition has `!` in its type, a `case` binds
+one with a bang pattern, and a field of one is strict:
+```haskell
+half :: !Double# -> Double#
+half x = x /## 2.0##
+
+limit :: !Int#
+limit = 100#
+
+data Point = Point !Double# !Double#
+
+bad :: Int# -> Int#    -- refused: x would be lazy
 bad x = x
 ```
+What a function gives needs no `!`.
 
-Unlike GHC, an unboxed type may fill a type variable, as in `[Int#]`: it is
-held as a word, as any value is, and there is no representation polymorphism
-to ask for. Such a value may be held in a thunk, as anything in a lazy place
-is, and is evaluated where it is used.
+#### Structs
 
-A `struct` is a type of one constructor whose fields are `Int#`s and
-`Double#`s, held unboxed as the fields of a C struct are: a block of its own
-that holds the 64 bits of each `Double#` and the word of each `Int#`, and
-nothing that is counted. Its fields are always values, so they are written
-without `!`. It is written as data is, with a constructor or a record:
-
+A `struct` is its fields side by side, and nothing else. It has no block on the
+heap. That is what makes it different from a `data` with the same fields:
 ```haskell
+{-# LANGUAGE MagicHash, StructDeclarations #-}
+import GHC.Exts
+
 struct Vec = Vec {vx :: Double#, vy :: Double#}
 
-plus :: Vec -> Vec -> Vec
+plus :: !Vec -> !Vec -> Vec
 plus (Vec a b) (Vec c d) = Vec (a +## c) (b +## d)
 ```
+`plus` takes four doubles and gives back two. A struct has one constructor. Its
+fields are always evaluated, so they need no `!`, and each can be an unboxed
+type, another struct, or an ordinary type.
 
-A struct itself is a boxed type, as `Double` is: a reference to its block,
-which may be a thunk, fill a type variable and be bound lazily. A struct is
-declared where `{-# LANGUAGE StructDeclarations #-}` is on, since without it
-`struct Vec = Vec ...` defines a function named `struct`, as the report has
-it. Even there, `struct` is a keyword only before the name of a type, so a
-program may still name something `struct`.
+A struct is unboxed, so everything above holds of it: it is bound with `!`, and
+`[Vec]` is refused. To put one in a list, hold it in a data type, as
+`data Boxed = Boxed !Vec` does.
 
 ### Regions
 * Module: `Control.Monad.ST.Region`
@@ -444,16 +683,48 @@ program may still name something `struct`.
 * Toggleable: True, off unless turned on. The region operators are types
   that the module exports, so they need no pragma
 
+The state `s` of an `ST s a` action is a region" to "means what it did.") with this
+
 The state `s` of an `ST s a` action is a region: the places that the action
-may touch. Regions are made of others with `r \/ s`, what `r` and `s` have
-between them, and `r /\ s`, what they have in common, and the checker makes
-two regions the same by Boolean unification, as Aith did: two regions are the
-same if they have the same places whatever the regions that stand for
-themselves are. So an action of `ST (r \/ s)` runs where the state is
-`s \/ r` or `r \/ t \/ s`, and `ST (r \/ r)` is `ST r`. A region is a type
-of kind `Type`, as the state is in GHC, and only regions written with the
-operators are worked out this way, so code written for GHC's `ST` means what
-it did.
+may touch. A region is a Boolean expression, and all of it can be written:
+
+| Region | Boolean | Meaning |
+| - | - | - |
+| `r \/ s` | or | what `r` and `s` have between them (`infixr 2`) |
+| `r /\ s` | and | what `r` and `s` have in common (`infixr 3`) |
+| `r <+> s` | exclusive or | what is in one of `r` and `s` and not the other (`infixr 2`) |
+| `Not r` | not | everything that is not in `r` |
+| `Nowhere` | false | the empty region, of an action that touches nothing |
+| `Everywhere` | true | the whole region |
+
+The checker makes two regions the same by Boolean unification, as Aith did:
+two regions are the same if they have the same places whatever the regions
+that stand for themselves are. So an action of `ST (r \/ s)` runs where the
+state is `s \/ r` or `r \/ t \/ s`, `ST (r \/ r)` is `ST r`, and the laws of
+a Boolean algebra hold: `r /\ Not r` is `Nowhere`, `r \/ Not r` is
+`Everywhere`, `Not (Not r)` is `r`, and `Not (r \/ s)` is `Not r /\ Not s`.
+A region is a type of kind `Type`, as the state is in GHC, and only regions
+written with these are worked out this way, so code written for GHC's `ST`
+means what it did.
+
+An error shows a region the checker worked out in the same syntax, so a type
+it shows can be written back as a signature. For example, it works out that
+the action given to `apart` touches nothing of the pointer's region:
+
+```haskell
+within :: Pointer r a -> ST t b -> ST (r /\ t) b
+nothing :: ST Nowhere ()
+same :: ST x a -> ST x a -> ()
+
+apart pointer action = same (within pointer action) nothing
+-- apart :: Pointer r a -> ST (Not r /\ s) () -> ()
+```
+
+`Not` is a type constructor rather than Aith's `!r`, since a `!` where a type
+starts is strictness. `Nowhere` and `Everywhere` are named as places rather
+than `False` and `True`, which are constructors, and exclusive or is `<+>`,
+the sum of the Boolean ring, which Aith wrote `(+)`. It binds as tightly as
+`\/`, so `r <+> s \/ t` is `r <+> (s \/ t)`.
 
 `region` runs an action in a new region inside the one around it, and a
 `Pointer r a` is a place in the region `r`, made with `new` and used with
@@ -481,19 +752,60 @@ leak = do
   read p
 ```
 
-With `{-# LANGUAGE Regions #-}`, `a -[s]> b` is an ST arrow, a function whose
-result is an action in the region `s`: it is `a -> ST s b`. Freddy's sketch
-had `get :: Int* [s] -[s]> Int` and `get x = *x`. The arrow is kept, since
-`-[`, `]` and `>` are tokens Haskell already has, and a type cannot be written
-with them without type operators named `-` and `>`. The pointer is `Pointer
-s Int` instead of `Int* [s]`, since a type is applied before what it is given
-in Haskell and `*` is the kind of types in GHC, and reading is the function
-`read` instead of `*x`, since `(*x)` is a section. The `-[` of an arrow is a
-`-` written straight before a `[` whose `]` has a `>` written straight after
-it, so `x -[1] !! 0` is still an expression where the pragma is on.
+With `{-# LANGUAGE Regions #-}`, `a -[s]> b` is an ST arrow" with this
 
-A place is reference counted for now, as everything else is: a region is not
-yet a block of memory that is given back whole where it ends.
+With `{-# LANGUAGE Regions #-}`, `a -[s]> b` is an ST arrow, a function whose
+result is an action in the region `s`. It is the compiler's own type, as
+`Pointer` is: the checker takes `a -[s]> b` to be the same as `a -> ST s b`,
+so one is given wherever the other is wanted, and keeps it as it was
+written, so an error shows `(a -[s]> ()) -> a -[s]> ()` and not the
+function it stands for. Freddy's sketch had `get :: Int* [s] -[s]> Int` and
+`get x = *x`. The arrow is kept, since `-[`, `]` and `>` are tokens Haskell
+already has, and a type cannot be written with them without type operators
+named `-` and `>`. The pointer is `Pointer s Int` instead of `Int* [s]`,
+since a type is applied before what it is given in Haskell and `*` is the
+kind of types in GHC, and reading is the function `read` instead of `*x`,
+since `(*x)` is a section. The `-[` of an arrow is a `-` written straight
+before a `[` whose `]` has a `>` written straight after it, so `x -[1] !! 0`
+is still an expression where the pragma is on.
+
+An ST arrow gives an action when it is applied, as Haskell's `ST` does; it
+does not run its effects on application, as Aith's arrows did, since a lazy
+program decides when an application is evaluated.
+
+`Pointer r a` is a builtin type with no constructors. Its primitives have
+the types that are safe, so no library code stands between a pointer and
+the runtime, and two pointers are equal (`Eq`, a builtin instance) if they
+are the one place; pointers of two regions cannot be compared.
+
+A place made with `new` is reference counted, as everything else is. A
+region can also have memory of its own: `arena` runs an action in a new
+region, as `region` does, and gives it the region's memory, and `allocate`
+makes a place there. When the action is over, all of the region's places
+are given back together, and they are never counted: the types say that
+nothing of the region can be part of what the action gives, so nothing
+touches a place after that. Places that refer to each other, which counting
+could never give back, are given back too.
+
+```haskell
+arena :: (forall r. Arena r -> ST (r \/ s) a) -> ST s a
+allocate :: Arena r -> a -> ST (r \/ s) (Pointer r a)
+
+total :: Int -> ST s Int
+total n = arena (\memory -> do
+  p <- allocate memory 0
+  mapM_ (\i -> modify p (+ i)) [1 .. n]
+  read p)
+```
+
+The memory is passed as a value, `Arena r`, because a place may belong to
+any region the action can touch, an outer one too, and only the type says
+which; types are gone when the program runs. The words of a region's places
+are kept for regions that begin later rather than given back to the system,
+since a thunk that captured a place may outlive the region (it can never
+read the place, but giving it up looks at it). If the action throws, the
+region never ends and its places are kept. The rest of Haskell stays
+reference counted.
 
 ### Inline Functions
 * Pragma: `InlineFunctions`
@@ -761,9 +1073,11 @@ over the types that something is required of, so a local `increment x = x +
 1` can be used at both `Int` and `Double`. This is on unless turned off. With
 `{-# LANGUAGE NoConstrainedGeneralisation #-}`, such a definition is of one
 type, as a definition that is not a function already is under the
-monomorphism restriction: a local one is of the type its uses say, and one at
-the top of a module is defaulted where it is, as `x = 1 + 2` is. What
-requires nothing is still generalized, and a signature still makes a
+monomorphism restriction: it is of the type its uses say, in the
+definition it is local to or, at the top of a module, in the whole module,
+and only what they leave open is defaulted. So `x = 1 + 2` at the top of a
+module is an `Int` if a function there uses it as one, as the report's
+rule 2 has it. What requires nothing is still generalized, and a signature still makes a
 definition as general as it says:
 
 ```haskell
@@ -786,11 +1100,27 @@ Hazy only implements the scoped type variables with type signaturues.
 It does not implement pattern type signatures.
 
 ### Polymorphic Components
-* Pragma: `PolymorphicComponents`
+* Toggleable: False, since Haskell 2010 has no `forall` in a field
 
-This is a subset of GHC's `RankNTypes`.
+A constructor's field may have a `forall` or a context of its own, as in
+GHC's `RankNTypes`. Such a constructor is a function whose parameter has
+the field's scheme, so it can be used unapplied, given fewer arguments
+than it holds, or given to a higher-order function:
+```haskell
+data P = P (forall a. a -> a) (forall b. [b] -> Int)
+newtype Id = Id (forall a. a -> a)
+data N = N (forall a. Num a => a)
 
-Planned.
+part :: (forall b. [b] -> Int) -> P
+part = P id
+
+ids = map Id [id, \x -> x]
+nums = map N [1, 2]
+```
+A field with a context is held as a function of the evidence for it, so a
+`!` on it changes nothing, and a levity, `~!s`, on it is refused. Selectors
+and matches inside such a field give it the evidence it needs. `!(forall
+x. !x)`, a strictness inside another, is refused.
 
 ### GADTs
 Pragma: `GADTs`
@@ -810,15 +1140,60 @@ eval (Number n) = n
 eval (If c t e) = if eval c then eval t else eval e
 ```
 
-What is not there yet:
+A context may also say that two types are the same, `(a ~ b) =>`, in the
+type of a function, a local binding, a class's method, an instance, an
+annotation, or the scheme of an argument or a field. Where the function is
+used the two are made the same; inside it they are known to be the same, as
+they are in a branch that matches a constructor:
 
-* A constructor that requires something of its types (`Show a => a -> T`).
-* Records in a type declared with `where`, and deriving for one.
-* The type of what is matched has to be known where it is matched, from a
-  signature. Hazy does not work it out from the branches.
-* A type variable that a constructor hides is taken for an unknown type, so a
-  program that lets one get out is not refused.
-* A branch that can never be reached is not refused either.
+```haskell
+increment :: (a ~ Int) => a -> Int
+increment x = x + 1
+
+class Collection c where
+  summed :: (c ~ [Int]) => c -> Int
+
+instance Collection [a] where
+  summed = sum
+
+instance ([a] ~ [Int]) => Combine (Box a) where ...
+```
+
+An equality needs no evidence, so nothing is passed for it when the program
+runs. A class's own context cannot hold one (`class (a ~ Int) => C a`): a
+class has one parameter, so it could only fix it to one type.
+
+A branch that can never be reached, because its constructor makes the type at
+something that cannot be the type of what is matched, is warned of, as GHC
+warns of it:
+
+```
+Warning Main.hs:15:9 [UnreachableBranch] this branch can never be reached: no value of the type matched is made with this constructor
+```
+
+So is a signature whose equality constraints cannot hold, `(Int ~ Bool) =>`
+(`[InaccessibleSignature]`). Warnings are said after `--check`, when a program
+is compiled, and when a program run with `--run-axcut` ends.
+
+Every class Hazy derives can be derived for a type with a constructor that
+requires a class. `Show`, `Eq`, `Ord` and `Foldable` use the evidence the
+value holds. `Read`, `Bounded`, `Enum`, `Ix`, `Functor` and `Traversable` make
+values, so the instance has to have what the constructor requires: a `deriving`
+clause requires it, and a standalone `deriving instance` has to say so.
+Derived code does not make a value with a constructor that makes its type at
+types of its own choosing, hides a type, or says two types are the same, and
+`Functor` and `Traversable` are refused where a constructor requires something
+of the last parameter:
+
+```haskell
+data Keyed k a where
+  Keyed :: Ord k => k -> a -> Keyed k a
+  deriving (Functor, Foldable, Traversable)   -- fine
+
+data Shown a where
+  Shown :: Show a => a -> Shown a
+  deriving (Functor)                          -- refused: fmap could not give Show b
+```
 
 ### Implicit Prelude
 * Pragma `ImplicitPrelude`
@@ -853,17 +1228,17 @@ A `!` before a type, as in a strict field, is read the same either way.
 * Pragma: `LinearTypes`
 * Toggleable: True, off unless turned on
 
-A function whose signature has an arrow written `a %1 -> b`, as in GHC, is
-linear in that parameter: each of its clauses has to use the parameter
-exactly once, in each branch. This is checked and is all there is to it:
-the arrow is any other arrow to the rest of the compiler, so the code that
-is made is what it would be without the `%1`. Linear types are not
-uniqueness types: a linear function promises how it uses what it is given,
-and says nothing of whether anything else holds it, so nothing is reused
-on the strength of it.
+Every function's arrow has a multiplicity. A function written `a %1 -> b`
+(or `a ⊸ b`, as GHC also writes it) is linear: it uses its argument exactly
+once. A plain function, `a -> b`, is of multiplicity `Many`, and may use it
+any number of times. A multiplicity may be a variable, `a %m -> b`, or
+written with `Many`, `One` and `MultMul`, which `GHC.Types` exports as GHC's
+module of that name does:
 
 ```haskell
 {-# LANGUAGE LinearTypes #-}
+
+import GHC.Types (MultMul)
 
 data Pair a b = Pair a b
 
@@ -871,23 +1246,76 @@ swap :: Pair a b %1 -> Pair b a
 swap (Pair x y) = Pair y x
 
 dup :: a %1 -> (a, a)
-dup x = (x, x) -- refused: x is used twice
+dup x = (x, x) -- refused: x is linear, and is used more than once
+
+multiplicity :: a %x -> a
+multiplicity x = x
+
+compose :: (b %m -> c) -> (a %n -> b) -> a %(MultMul m n) -> c
+compose f g x = f (g x)
 ```
 
-The check is a focused one, made of the syntax of each module. A linear
-parameter is used once where it is what a branch gives, what a constructor
-is given, what a case takes apart (and what its pattern names is linear in
-turn), or what a function is given whose signature in the same module is
-linear in that parameter, or a parameter of the function whose type is such
-a function. A pattern of a linear parameter may take it apart, but has to
-name all it holds: `_`, `~p` and `x@p` are refused. Anything else is taken
-as a use that may be more than once, and refused: a lambda, a local
-definition, a guard, a do block, a comprehension, a record update, a
-function imported from another module or not known to be linear (such as
-`+`), and a chain of more than two operands with an operator that is not a
-constructor. Multiplicity polymorphism, `%m ->`, linear fields of
-constructors written with `%1`, and the methods of classes and instances
-are not checked; see the roadmap for what is left.
+The type checker counts the uses of linear names as it goes, as GHC's
+Linear Haskell does. A name bound by a function's parameter is bound at the
+arrow's multiplicity, and so is what its pattern names; what a `case` takes
+apart is used as often as what its patterns name is; a local definition, in
+`let` or `where`, is bound at a multiplicity worked out from its uses. A
+name bound at `One` has to be used exactly once, in each branch of a `case`,
+a conditional, guards or a function's clauses, and not inside anything that
+may use it more than once: an argument of a function that is not linear in
+it (`negate x`, `map (+ x) xs`), a guard, what comes after an action in a
+`do` block, a comprehension, the record being updated in `r {f = e}`. A
+pattern of what is linear has to keep all of it: `_`, `~p`, `x@p` and a
+record pattern that leaves a field out are refused. A constructor is linear
+in its fields, as in GHC; a constructor declared with its type may say a
+field is not, `C :: a %Many -> T`, and where `LinearTypes` is on a field
+declared there with a plain arrow is not linear, as in GHC. A class method's
+signature says what each instance is linear in, and an imported function's
+type says what it is.
+
+A function may be used where one of a greater multiplicity is wanted: a
+linear function, or a constructor, may be given to `map`. A function with no
+signature is worked out to be as linear as it can be: `composed f g x = f (g
+x)` is linear in `x` wherever `f` and `g` are linear, and can be given where
+`(b %1 -> c) -> (a %1 -> b) -> a %1 -> c` is wanted.
+
+Since a multiplicity is `One` or `Many` and nothing else, as Freddy limits
+it, it is a Boolean, and multiplicities are worked out by Boolean
+unification, as regions are: `One` is false, `Many` true, the product
+`MultMul` is or, and that one multiplicity is at most another is that the
+second is their product. So the checker takes what GHC's solver gives up
+on. The program below compiles unchanged with GHC 9.12 and with Brazy;
+Brazy runs it and prints `7`, and GHC 9.12.4 refuses it with "Couldn't
+match type `n' with `m' arising from multiplicity of `x'":
+
+```haskell
+{-# LANGUAGE LinearTypes #-}
+module Main where
+
+import GHC.Types (MultMul)
+
+compose :: (b %m -> c) -> (a %n -> b) -> a %(MultMul m n) -> c
+compose f g x = f (g x)
+
+main :: IO ()
+main = print (compose (+ 1) (* 2) (3 :: Int))
+```
+
+GHC 9.12.4 also refuses `twice :: (a %m -> b) -> a %(MultMul m m) -> b`,
+a function whose branches give its parameter to functions of different
+multiplicities, `linearly = composed` for the `composed` above, and `map
+swap ps` for the linear `swap`; Brazy takes them all. Freddy's own example,
+`multiplicity` above, is one GHC 9.12.4 takes too.
+
+`GHC.Types` also exports `MultMin` (the lesser of two multiplicities: and),
+`MultXor` and `MultNot`, with which the checker writes some multiplicities
+it works out, as it writes regions with `/\` and `Not`.
+
+Nothing is made of a multiplicity once the program is checked: the code is
+what it would be without them. Linear types are not uniqueness types: a
+linear function promises how it uses what it is given, and says nothing of
+whether anything else holds it, so nothing is reused on the strength of it.
+See the roadmap, R1, for how it is done and what is left.
 
 ### Lambda Case
 * Pragma: `LambdaCase`

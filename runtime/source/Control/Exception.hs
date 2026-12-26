@@ -4,6 +4,7 @@ module Control.Exception
   )
 where
 
+import Data.Kind (Representation, TYPE)
 import Data.Text (Text, pack, unpack)
 import Hazy (primCatch, primThrow, primUnsafeCoerce)
 import System.IO.Internal (IO (..), runIO)
@@ -31,7 +32,7 @@ instance Show ErrorCall where
 -- |
 -- Throw what 'error' throws. What nothing catches is said as it is, and the
 -- program fails: the status says so.
-errorCall :: String -> a
+errorCall :: forall (r :: Representation) (a :: TYPE r). String -> a
 errorCall message =
   primThrow (Thrown "ErrorCall" (-2) (pack message) (primUnsafeCoerce (ErrorCall message)))
 
@@ -110,7 +111,7 @@ class (Show e) => Exception e where
 -- What is thrown is a 'Thrown', which the runtime has, so that what goes
 -- wrong with input and output is thrown in the same way.
 
-throw :: (Exception e) => e -> a
+throw :: forall (r :: Representation) e (a :: TYPE r). (Exception e) => e -> a
 throw exception =
   primThrow (Thrown name (exceptionStatus exception) (pack (show exception)) (primUnsafeCoerce exception))
   where

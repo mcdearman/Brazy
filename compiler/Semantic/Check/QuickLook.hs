@@ -74,7 +74,7 @@ peek Context {termEnvironment} = \case
       binding >>= \case
         TermBinding.Wobbly scheme -> pure scheme
         TermBinding.Rigid scheme -> pure (Type.Substitute.logical scheme)
-    fresh <- traverse Unify.fresh parameters
+    fresh <- Unify.freshes parameters
     after (length (toList arguments)) (instanced fresh result)
   _ -> pure Nothing
 

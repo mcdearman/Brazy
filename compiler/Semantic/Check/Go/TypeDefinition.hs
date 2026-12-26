@@ -7,8 +7,9 @@
 module Semantic.Check.Go.TypeDefinition where
 
 import Control.Monad.ST (ST)
-import Core.Tree.Type ((-#>))
+import Core.Tree.Type ((#), (-#>))
 import qualified Core.Tree.Type as Core
+import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (for_, toList)
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict.Vector
@@ -23,6 +24,7 @@ import qualified Semantic.Check.Go.Constructor as Constructor
 import qualified Semantic.Check.Go.Entry as Entry
 import qualified Semantic.Check.Go.Type as Type
 import qualified Semantic.Check.Temporary.Method as Method
+import qualified Semantic.Check.Temporary.Scheme as Scheme (kinded, within)
 import qualified Semantic.Check.Temporary.TypePattern as Temporary
 import qualified Semantic.Check.Temporary.TypePattern as TypePattern
 import qualified Semantic.Index.Local as Local
@@ -30,6 +32,7 @@ import Semantic.Scope (Environment (..))
 import qualified Semantic.Scope as Scope
 import Semantic.Shift (shift)
 import Semantic.Stage (Check, Resolve)
+import Semantic.Tree.Combinators.Inferred (Inferred (Inferred))
 import qualified Semantic.Tree.Constraint as Asking (Constraint (..))
 import qualified Semantic.Tree.Constraints as Semantic (Constraints (..))
 import qualified Semantic.Tree.Constructor as Made (Asked (..), Constructor (..), Shape (..))
@@ -42,6 +45,7 @@ import Semantic.Tree.TypeDefinition (TypeDefinition (..))
 import Semantic.Tree.TypePattern (TypePattern (..))
 import qualified Semantic.Unify as Unify
 import Syntax.Position (Position)
+import qualified Syntax.Tree.Brand as Brand (Brand (..))
 
 check ::
   Context s scope ->
@@ -58,10 +62,26 @@ check context kind = \case
     } ->
       do
         parameters <- traverse fresh parameters
-        let kind' = foldr ((-#>) . TypePattern.typex) Core.typex parameters
+        -- A value of a struct is its fields, side by side, and nothing
+        -- else, so how it is kept is how they are. That is said once they
+        -- are looked at. A value of any other type is boxed.
+        representation <- case brand of
+          Brand.Struct -> Unify.fresh Core.representation
+          _ -> pure Core.boxed
+        let kind' = foldr ((-#>) . TypePattern.typex) (Core.represented representation) parameters
         Unify.unify context position kind' kind
         inner <- pure $ TypePattern.augment parameters context
-        constructors <- traverse (Constructor.check inner) constructors
+        checked <- traverse (Constructor.check inner) constructors
+        let constructors = snd <$> checked
+        case brand of
+          Brand.Struct ->
+            Unify.unify inner position (Type.Substitute.shift representation) $
+              foldr beside (Core.constructor Type2.NoFields) (concatMap fst checked)
+          _ -> pure ()
+        -- A value of a newtype is what it holds, and is boxed as well.
+        case brand of
+          Brand.Newtype -> for_ (concatMap fst checked) $ Unify.unify inner position Core.typex . Core.represented
+          _ -> pure ()
         pure $ do
           parameters <- traverse (TypePattern.solve context) parameters
           constructors <- sequence constructors
@@ -92,18 +112,20 @@ check context kind = \case
     parameters <- traverse fresh parameters
     let kind' = foldr ((-#>) . TypePattern.typex) Core.typex parameters
     Unify.unify context position kind' kind
-    constructors <- traverse (own context) gadtConstructors
+    constructors <- traverse (own context brand) gadtConstructors
     pure $ do
       parameters <- traverse (TypePattern.solve context) parameters
       constructors <- sequence constructors
       pure ADT {position, brand, parameters, constructors, selectors}
   where
+    beside field rest = Core.constructor Type2.Fields # field # rest
     fresh TypePattern {name, position} = do
       level <- Unify.fresh Core.universe
       typex <- Unify.fresh (Core.typeWith level)
       pure
         Temporary.TypePattern
           { name,
+            kind = Strict.Nothing,
             typex,
             position
           }
@@ -121,15 +143,13 @@ check context kind = \case
 -- makes the type applied to its parameters.
 own ::
   Context s scope ->
+  Brand.Brand ->
   Semantic.GADTConstructor Resolve scope ->
   ST s (Unify.Solve s (Made.Constructor Check (Scope.Local ':+ scope)))
-own context Semantic.GADTConstructor {position, name, syntax, typex} = do
+own context brand Semantic.GADTConstructor {position, name, syntax, typex} = do
   let Semantic.Scheme {parameters, constraints, result = signature} = typex
-  variables <- for parameters $ \TypePattern {name, position} -> do
-    level <- Unify.fresh Core.universe
-    typex <- Unify.fresh (Core.typeWith level)
-    pure Temporary.TypePattern {name, typex, position}
-  let inner = TypePattern.augment variables context
+  variables <- Scheme.kinded context parameters
+  let inner = Scheme.within variables context
       (held, made) = taken signature
   -- What it requires is of two kinds. That something holds of a type is
   -- required with evidence, which a value it makes holds. That two types
@@ -155,11 +175,14 @@ own context Semantic.GADTConstructor {position, name, syntax, typex} = do
       right <- right
       pure (left, right)
   entries <- traverse (Entry.check inner) held
+  case brand of
+    Brand.Newtype -> for_ entries $ \(representation, _) -> Unify.unify inner position Core.typex (Core.represented representation)
+    _ -> pure ()
   made <- Type.check inner Core.typex made
   pure $ do
     required <- required
     equated <- sequence equated
-    entries <- sequence entries
+    entries <- traverse snd entries
     made <- made
     pure $
       requiring
@@ -194,7 +217,7 @@ own context Semantic.GADTConstructor {position, name, syntax, typex} = do
               Semantic.Value {levity} -> Held.Polymorphic {levity}
               Semantic.Strict -> Held.Strict
               _ -> Held.Lazy
-         in (Written.Entry {startPosition, entry = parameterScheme, strict, multiplicity = fielded startPosition multiplicity} : held, made)
+         in (Written.Entry {startPosition, entry = parameterScheme, strict, multiplicity = fielded startPosition multiplicity, representation = Inferred} : held, made)
       made -> ([], made)
     -- The multiplicity of a field is that of its arrow. Where linear names
     -- are counted, an arrow with none written is a plain one, as in GHC:
@@ -227,7 +250,8 @@ own context Semantic.GADTConstructor {position, name, syntax, typex} = do
           strict = case strictness of
             Semantic.Strict -> Held.Strict
             _ -> Held.Lazy,
-          multiplicity
+          multiplicity,
+          representation = Inferred
         }
     -- What a type is applied to.
     applied typex arguments = case typex of

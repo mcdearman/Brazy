@@ -17,7 +17,7 @@ import Core.Tree.Forall (ForallOver (..))
 import qualified Core.Tree.Forall as Forall (logicals, mono)
 import Core.Tree.Type (TypeF (..))
 import qualified Core.Tree.Type as Simple (Type)
-import qualified Core.Tree.Type as Levity (lazy)
+import qualified Core.Tree.Type as Levity (boxed, lazy, typex)
 import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (for_, toList, traverse_)
 import Data.Map (Map)
@@ -27,7 +27,7 @@ import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector (empty)
 import Data.Void (Void)
-import Error (unsupportedFeatureConstraintedTypeDefaulting)
+import Error (lazyUnboxed, unsupportedFeatureConstraintedTypeDefaulting)
 import qualified Semantic.Check.Binding.Local as Local (LocalBinding (..))
 import Semantic.Check.Context (Context (..))
 import qualified Semantic.Check.Context as Context
@@ -94,6 +94,17 @@ skolem :: Type s scope -> ST s (Type s scope)
 skolem kind = do
   box <- newSTRef $! Skolem {kind}
   pure $ Logical $ Box box
+
+-- |
+-- New unknowns for the variables of a scheme, whose kinds may name each
+-- other (see 'telescope').
+freshes :: Strict.Vector (TypeF (Logical s scope) (Local ':+ scope)) -> ST s (Strict.Vector (Type s scope))
+freshes = telescope (\kind -> Unsolved {kind, constraints = Map.empty, erasure = Mask.Erased})
+
+-- |
+-- New types that stand for themselves alone, for the variables of a scheme.
+skolems :: Strict.Vector (TypeF (Logical s scope) (Local ':+ scope)) -> ST s (Strict.Vector (Type s scope))
+skolems = telescope (\kind -> Skolem {kind})
 
 -- | Unify two types
 --
@@ -270,14 +281,14 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
           unify type2 type2'
         -- The arrow written alone, @(->)@, is that of a plain function.
         plain (Function multiplicity type1 type2) (Call function' type2') = do
-          typeCheck context position (Type Small) type1
-          typeCheck context position (Type Small) type2
+          typeCheck context position Levity.typex type1
+          typeCheck context position Levity.typex type2
           unify multiplicity (Constructor Type2.MultiplicityMany)
           unify (Call (Constructor Type2.Arrow) type1) function'
           unify type2 type2'
         plain (Call function type2) (Function multiplicity' type1' type2') = do
-          typeCheck context position (Type Small) type1'
-          typeCheck context position (Type Small) type2'
+          typeCheck context position Levity.typex type1'
+          typeCheck context position Levity.typex type2'
           unify (Constructor Type2.MultiplicityMany) multiplicity'
           unify function (Call (Constructor Type2.Arrow) type1')
           unify type2 type2'
@@ -318,11 +329,12 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
         plain (Type universe) (Type universe') = do
           unify universe universe'
         plain Constraint Constraint = pure ()
-        plain Small Small = pure ()
+        plain (Small representation) (Small representation') = unify representation representation'
         plain Large Large = pure ()
         plain Universe Universe = pure ()
         plain Levity Levity = pure ()
         plain Multiplicity Multiplicity = pure ()
+        plain Representation Representation = pure ()
         plain _ _ = mismatch
         -- Two schemes are the same if they are the same whatever their
         -- variables are: each is taken at the same new types, which stand for
@@ -338,9 +350,9 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
             -- What two schemes say are the same type has to be said alike.
             | length equations /= length equations' = mismatch
             | otherwise = do
-                zipWithM_ unify (toList parameters) (toList parameters')
-                own <- traverse skolem parameters
+                own <- telescope (\kind -> Skolem {kind}) parameters
                 let at = instanced own
+                zipWithM_ unify (at <$> toList parameters) (at <$> toList parameters')
                 case (constraints, constraints') of
                   (Value {levity}, Value {levity = levity'}) -> unify levity levity'
                   (Constraints required, Constraints required')
@@ -468,6 +480,7 @@ sealed context position own typex = do
       SchemeFunction multiplicity scheme result -> either (part multiplicity) (foldr (either . part . Logical) (part result) (Forall.logicals scheme))
       Quantified scheme -> foldr (either . part . Logical) (pure False) (Forall.logicals scheme)
       Type universe -> part universe
+      Small representation -> part representation
       _ -> pure False
     is logical = \case
       Logical other -> same logical other
@@ -506,11 +519,12 @@ lowerEquality = \case
       Quantified {} -> Nothing
       Type universe -> Type <$> lower universe
       Constraint -> Just Constraint
-      Small -> Just Small
+      Small representation -> Small <$> lower representation
       Large -> Just Large
       Universe -> Just Universe
       Levity -> Just Levity
       Multiplicity -> Just Multiplicity
+      Representation -> Just Representation
 
 -- |
 -- Match a type that the type of what is taken apart is given against what
@@ -585,13 +599,14 @@ refined context position left right = do
         (Quantified {}, _) -> plain
         (_, Quantified {}) -> plain
         (Type universe, Type universe') -> go impossible found universe universe'
+        (Small representation, Small representation') -> go impossible found representation representation'
         -- Anything else is either the same on both sides or cannot be.
         (Constructor index, Constructor index') | index == index' -> pure found
         (Constraint, Constraint) -> pure found
-        (Small, Small) -> pure found
         (Large, Large) -> pure found
         (Universe, Universe) -> pure found
         (Levity, Levity) -> pure found
+        (Representation, Representation) -> pure found
         _ -> cannot
     -- A type as far as it has been worked out. An unknown from a scope
     -- further out that has been worked out is the type it was found to
@@ -633,6 +648,7 @@ within context equality typex = part typex
       SchemeFunction multiplicity scheme result -> either (part multiplicity) (foldr (either . part . Logical) (part result) (Forall.logicals scheme))
       Quantified scheme -> foldr (either . part . Logical) (pure False) (Forall.logicals scheme)
       Type universe -> part universe
+      Small representation -> part representation
       _ -> pure False
     either left right = do
       left <- left
@@ -644,16 +660,16 @@ within context equality typex = part typex
 -- lazy type, and that of one given its argument evaluated, @!a -> b@, is a
 -- strict one.
 function :: Type s scope -> ST s (Maybe (ForallOver TypeF (Logical s scope) scope, Type s scope))
-function typex = fmap (\(_, scheme, result) -> (scheme, result)) <$> arrow typex
+function typex = fmap (\(_, scheme, result) -> (scheme, result)) <$> functionParts typex
 
 -- |
 -- What a type is known to be so far, if that is a function: its
 -- multiplicity, the scheme of its parameter, and what it gives, as
 -- 'function' has them.
-arrow :: Type s scope -> ST s (Maybe (Type s scope, ForallOver TypeF (Logical s scope) scope, Type s scope))
-arrow typex =
+functionParts :: Type s scope -> ST s (Maybe (Type s scope, ForallOver TypeF (Logical s scope) scope, Type s scope))
+functionParts typex =
   known typex >>= \case
-    found | Just expanded <- stArrow found -> arrow expanded
+    found | Just expanded <- stArrow found -> functionParts expanded
     Function multiplicity parameter result -> lazily multiplicity parameter result
     SchemeFunction multiplicity scheme result -> pure (Just (multiplicity, scheme, result))
     Call head result ->
@@ -762,7 +778,10 @@ typeCheck context_ position = typeCheckWith context_
           Constraint -> unify context position (Type Large) kind
           Levity -> unify context position (Type Large) kind
           Multiplicity -> unify context position (Type Large) kind
-          Small -> unify context position Universe kind
+          Representation -> unify context position (Type Large) kind
+          Small representation -> do
+            typeCheck Representation representation
+            unify context position Universe kind
           Large -> unify context position Universe kind
           Universe -> error "type checking universe"
           Call functionx parameter -> do
@@ -773,21 +792,136 @@ typeCheck context_ position = typeCheckWith context_
           Function multiplicity argument result -> do
             level <- fresh Universe
             level' <- fresh Universe
-            unify context position (Type level') kind
             typeCheck Multiplicity multiplicity
             typeCheck (Type level) argument
             typeCheck (Type level') result
+            arrow context position level level' kind
           -- The scheme was checked where it was written.
           SchemeFunction multiplicity _ result -> do
-            level <- fresh Universe
-            unify context position (Type level) kind
+            unify context position Levity.typex kind
             typeCheck Multiplicity multiplicity
-            typeCheck (Type level) result
-          -- So was this.
-          Quantified _ -> unify context position (Type Small) kind
+            keptAnyhow result
+          -- So was this, which is held as a constructor holds a field of
+          -- its scheme: boxed.
+          Quantified _ -> unify context position Levity.typex kind
           Type universe -> do
-            unify context position Small universe
+            typeCheck Universe universe
             unify context position (Type Large) kind
+        -- Whether a type is one of values, kept in whichever way.
+        keptAnyhow typex = do
+          representation <- fresh Representation
+          typeCheck (Type (Small representation)) typex
+
+-- |
+-- Say what kind a function type has, given the universe of what the function
+-- is given and that of what it gives. A function between types is a value
+-- that is kept boxed, whatever it gives. What it is given is not evaluated
+-- yet, so that is kept boxed too: something that has to be evaluated is
+-- given with @!a -> b@. A function between kinds is a kind. Which of the two
+-- this is may be known from any of the three.
+arrow :: forall s scope. Context s scope -> Position -> Type s scope -> Type s scope -> Type s scope -> ST s ()
+arrow context position argument result kind = do
+  argument' <- shallow argument
+  result' <- shallow result
+  whole <-
+    shallow kind >>= \case
+      Type universe -> shallow universe
+      kind -> pure kind
+  let known = [argument', result', whole]
+  if
+    | any large known -> do
+        unify context position Large result
+        unify context position (Type Large) kind
+    | any small known -> do
+        case argument' of
+          Small representation ->
+            shallow representation >>= \case
+              Logical _ -> unify context position Levity.boxed representation
+              Constructor Type2.Boxed -> pure ()
+              _ -> lazyUnboxed position
+          _ -> unify context position (Small Levity.boxed) argument
+        representation <- fresh Representation
+        unify context position (Small representation) result
+        unify context position Levity.typex kind
+    | otherwise -> unify context position (Type result) kind
+  where
+    large, small :: Type s scope -> Bool
+    large = \case
+      Large -> True
+      _ -> False
+    small = \case
+      Small _ -> True
+      _ -> False
+
+-- |
+-- A type as far as its outside has been worked out.
+shallow :: Type s scope -> ST s (Type s scope)
+shallow = \case
+  Logical logical ->
+    solution logical >>= \case
+      Just typex -> shallow typex
+      Nothing -> pure (Logical logical)
+  typex -> pure typex
+
+-- |
+-- How the values of a type are kept, as its kind says, which goes by what
+-- the type is made with. What is not a type of values, such as a levity, is
+-- not kept at all, and is taken to be boxed.
+representation :: forall s scope. Context s scope -> Position -> Type s scope -> ST s (Type s scope)
+representation context position = made (0 :: Int)
+  where
+    made :: Int -> Type s scope -> ST s (Type s scope)
+    made count typex =
+      shallow typex >>= \case
+        Logical logical -> kindOf logical >>= given count
+        Variable index -> case localEnvironment context Local.Table.! index of
+          Local.Rigid {rigid} -> given count (Type.Substitute.logical rigid)
+          Local.Wobbly {wobbly} -> given count wobbly
+        Constructor constructor -> Context.lookupKind position context constructor >>= given count
+        Call function _ -> made (count + 1) function
+        _ -> pure Levity.boxed
+    -- What a type of some kind is kept as, once it is given as many types as
+    -- are said.
+    given :: Int -> Type s scope -> ST s (Type s scope)
+    given count kind =
+      shallow kind >>= \case
+        Function _ _ result | count > 0 -> given (count - 1) result
+        Type universe ->
+          shallow universe >>= \case
+            Small representation -> pure representation
+            Large -> pure Levity.boxed
+            universe -> do
+              representation <- fresh Representation
+              unify context position (Small representation) universe
+              pure representation
+        kind@(Logical _) | count == 0 -> do
+          representation <- fresh Representation
+          unify context position (Type (Small representation)) kind
+          pure representation
+        _ -> pure Levity.boxed
+    kindOf :: forall scope'. Logical s scope' -> ST s (Type s scope')
+    kindOf = \case
+      Box reference ->
+        readSTRef reference >>= \case
+          Unsolved {kind} -> pure kind
+          Skolem {kind} -> pure kind
+          Solved {} -> error "a type that is worked out has no kind of its own"
+      Shift logical -> Type.Substitute.shift <$> kindOf logical
+
+-- |
+-- New unknowns, or new types that stand for themselves alone, for the
+-- variables of a scheme. The kind of one may name another, as in
+-- @forall (r :: Representation) (a :: TYPE r)@, so they are all made before
+-- any is given its kind.
+telescope ::
+  (Type s scope -> Box s scope) ->
+  Strict.Vector (TypeF (Logical s scope) (Local ':+ scope)) ->
+  ST s (Strict.Vector (Type s scope))
+telescope box parameters = do
+  references <- traverse (const (newSTRef $! box Representation)) parameters
+  let types = Logical . Box <$> references
+  zipWithM_ (\reference kind -> writeSTRef reference $! box (instanced types kind)) (toList references) (toList parameters)
+  pure types
 
 -- |
 -- Marking a type with `Known` forces a type to not be erased so that the
@@ -825,11 +959,12 @@ mark context position erasure term_ = mark context term_
       Quantified {} -> pure ()
       Type {} -> pure ()
       Constraint -> pure ()
-      Small -> pure ()
+      Small {} -> pure ()
       Large -> pure ()
       Universe -> pure ()
       Levity -> pure ()
       Multiplicity -> pure ()
+      Representation -> pure ()
     mismask = abort position (Mismask context term_)
 
 occurs ::
@@ -869,11 +1004,12 @@ occurs context position erasure reference term_ = do
       Type universe -> do
         occurs universe
       Constraint -> pure ()
-      Small -> pure ()
+      Small representation -> occurs representation
       Large -> pure ()
       Universe -> pure ()
       Multiplicity -> pure ()
       Levity -> pure ()
+      Representation -> pure ()
     occurrenece = abort position (Occurs context reference term_)
 
 reconstrain ::
@@ -961,11 +1097,12 @@ compared open = go
         both (go multiplicity multiplicity') (both (go argument argument') (go result result'))
       (Type left, Type right) -> go left right
       (Constraint, Constraint) -> pure True
-      (Small, Small) -> pure True
+      (Small left, Small right) -> go left right
       (Large, Large) -> pure True
       (Universe, Universe) -> pure True
       (Levity, Levity) -> pure True
       (Multiplicity, Multiplicity) -> pure True
+      (Representation, Representation) -> pure True
       _ -> pure False
     both left right = do
       left <- left
@@ -1073,11 +1210,14 @@ unshift context position typex = unshift typex
         universe <- unshift universe
         pure (Type universe)
       Constraint -> pure Constraint
-      Small -> pure Small
+      Small representation -> do
+        representation <- unshift representation
+        pure (Small representation)
       Large -> pure Large
       Universe -> pure Universe
       Levity -> pure Levity
       Multiplicity -> pure Multiplicity
+      Representation -> pure Representation
     misshift = do
       abort position $ Unshift context typex
     escaped = error "a type variable of a scope that is left, in a scheme"
@@ -1091,7 +1231,7 @@ unshift context position typex = unshift typex
       ForallOver TypeF (Logical s (scope ':+ scopes)) inner ->
       ST s (ForallOver TypeF (Logical s scopes) outer)
     movedScheme indexes placed ForallOver {parameters, constraints, equations, result} = do
-      parameters <- traverse (movedType indexes placed) parameters
+      parameters <- traverse (movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed)) parameters
       constraints <- case constraints of
         Value {levity} -> do
           levity <- movedType indexes placed levity
@@ -1122,11 +1262,12 @@ unshift context position typex = unshift typex
       Quantified scheme -> Quantified <$> movedScheme indexes placed scheme
       Type universe -> Type <$> movedType indexes placed universe
       Constraint -> pure Constraint
-      Small -> pure Small
+      Small representation -> Small <$> movedType indexes placed representation
       Large -> pure Large
       Universe -> pure Universe
       Levity -> pure Levity
       Multiplicity -> pure Multiplicity
+      Representation -> pure Representation
 
 -- |
 -- What a type that nothing is asked of, and that was never worked out, is
@@ -1150,6 +1291,10 @@ defaultFrom position kind = case kind of
   -- unification leaves only such unknowns open, whatever they turn out to
   -- be.
   Multiplicity -> pure $ Constructor Type2.MultiplicityMany
+  -- What nothing says is kept in another way is kept boxed. That is all that
+  -- is ever worked out of a representation: one that varies is written.
+  Representation -> pure Levity.boxed
+  Universe -> pure (Small Levity.boxed)
   -- A variable of another kind, such as a promoted one, that nothing asks
   -- anything of: what a definition is given at a type that is used nowhere.
   -- Nothing is done with types once they are checked, so any type will do.
@@ -1159,10 +1304,12 @@ defaultUniverse position universe = case universe of
   Logical (Box reference) ->
     readSTRef reference >>= \case
       Solved kind -> defaultUniverse position kind
-      Unsolved {} -> pure $ Type Small
+      Unsolved {} -> pure Levity.typex
       Skolem {} -> unsupportedFeatureConstraintedTypeDefaulting position
-  Small -> pure $ Constructor (Type2.Tuple 0)
-  Large -> pure $ Type Small
+  -- Nothing is done with types once they are checked, however their values
+  -- are kept, so any type will do.
+  Small _ -> pure $ Constructor (Type2.Tuple 0)
+  Large -> pure Levity.typex
   _ -> error "unexpected universe kind"
 
 -- |

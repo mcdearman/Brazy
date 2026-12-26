@@ -40,6 +40,7 @@ import Semantic.Unify.Region (atMost)
 import Control.Monad (when)
 import Control.Monad.ST (ST)
 import qualified Core.Substitute as Substitute
+import qualified Core.Representation as Representation (ofLevity)
 import Core.Tree.Constraints (Constraints, ConstraintsF (..))
 import Core.Tree.Forall (Forall, ForallOver (..))
 import qualified Core.Tree.Instanciation as Simple (Instanciation, InstanciationF ((::<>)), StrategyF (Mono, levity))
@@ -98,7 +99,9 @@ data Step scope
   | -- | A value made into one of a type with a @forall@ of its own: what is
     -- done inside is done whatever the variables are.
     Generalize
-      { kinds :: !(Strict.Vector (Core.Type scope)),
+      { -- | The kinds of the variables, in their own scope (see
+        -- 'ForallOver').
+        kinds :: !(Strict.Vector (Core.Type (Local ':+ scope))),
         required :: !(Constraints scope),
         inner :: !(Coercion (Local ':+ scope))
       }
@@ -128,7 +131,7 @@ instance Shift.Functor Step where
         }
     Generalize {kinds, required, inner} ->
       Generalize
-        { kinds = Shift.map category <$> kinds,
+        { kinds = Shift.map (Shift.Over category) <$> kinds,
           required = Shift.map category required,
           inner = Shift.map (Shift.Over category) inner
         }
@@ -165,8 +168,8 @@ subsume context position expected actual = do
 -- (see "Semantic.Check.Linear").
 functions :: Context s scope -> Position -> Unify.Type s scope -> Unify.Type s scope -> ST s (Made s scope)
 functions context position expected actual = do
-  expectedArrow <- Unify.arrow expected
-  actualArrow <- Unify.arrow actual
+  expectedArrow <- Unify.functionParts expected
+  actualArrow <- Unify.functionParts actual
   case (expectedArrow, actualArrow) of
     (Just (expectedMultiplicity, offered, expectedResult), Just (actualMultiplicity, wanted, actualResult)) -> do
       atMost context position (Unify.Error.abort position (Unify.Error.Unify context expected actual)) actualMultiplicity expectedMultiplicity
@@ -351,7 +354,7 @@ step position = \case
         call =
           Solved.Call
             { function = shift function,
-              argument = if evaluate then Solved.Evaluated {evaluated = bound} else bound
+              argument = if evaluate then Solved.Evaluated {representation = Representation.ofLevity levity, evaluated = bound} else bound
             }
      in lambda position parameter (apply position (shift result) call)
   Instantiate {scheme, instanciation} -> \case

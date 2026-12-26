@@ -8,6 +8,7 @@
 -- "Semantic.Resolve.Temporary.TypeInfix".
 module Semantic.Resolve.Go.Type where
 
+import Error (partialSynonym)
 import qualified Semantic.Index.Constructor as Constructor
 import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Index.Type3 as Type3
@@ -46,6 +47,9 @@ resolve context = \case
       Type3.Universe -> Universe {startPosition, unsupported = Refl}
       Type3.Levity -> Levity {startPosition}
       Type3.Multiplicity -> Multiplicity {startPosition}
+      Type3.Representation -> Representation {startPosition}
+      -- It is a kind only once it is given a representation.
+      Type3.Represented -> partialSynonym startPosition
   Syntax.Unit {startPosition = constructorPosition@startPosition} ->
     Constructor
       { startPosition,
@@ -85,6 +89,12 @@ resolve context = \case
       { startPosition,
         elements = fmap (resolve context) elements
       }
+  Syntax.Call {startPosition, function = Syntax.Constructor {constructor}, argument}
+    | Type3.Represented <- context Resolved.!=.* constructor ->
+        Represented
+          { startPosition,
+            representation = resolve context argument
+          }
   Syntax.Call {startPosition, function, argument} ->
     Call
       { startPosition,

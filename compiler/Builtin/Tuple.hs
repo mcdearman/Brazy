@@ -11,6 +11,7 @@ import Core.Tree.Data (Data (Data), DefinitionF (..), TypesInfo (TypesNormal))
 import qualified Core.Tree.Data as Data
 import Core.Tree.Entry (EntryF (..))
 import qualified Core.Tree.Forall as Forall (mono)
+import qualified Core.Representation as Representation (Representation (Boxed))
 import qualified Core.Tree.Type as Type
 import Data.Foldable (Foldable (toList))
 import Data.Text (pack)
@@ -44,7 +45,8 @@ definition n =
           entries = Strict.Vector.generate n $ \n ->
             Entry
               { entry = Forall.mono Type.lazy (Type.Variable (Local.Local n)),
-                multiplicity = Type.one
+                multiplicity = Type.one,
+                representation = Representation.Boxed
               },
           syntax = Standard,
           shape = Ordinary,

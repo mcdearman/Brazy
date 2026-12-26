@@ -30,14 +30,22 @@ parameter ::
   Unify.Type s scope ->
   ST s (EntryInstance s scope, Unify.Type s scope, Unify.Type s scope)
 parameter context position typex =
-  Unify.arrow typex >>= \case
+  Unify.functionParts typex >>= \case
     Just (multiplicity, scheme, resultType) -> pure (EntryInstance.given position scheme, multiplicity, resultType)
     Nothing -> do
       parameterType <- Unify.fresh Core.typex
       multiplicity <- Linear.arrowMultiplicity context
-      resultType <- Unify.fresh Core.typex
+      resultType <- freshResult
       Unify.unify context position typex (Core.Function multiplicity parameterType resultType)
       pure (EntryInstance.given position (Forall.mono Core.lazy parameterType), multiplicity, resultType)
+
+-- |
+-- What a function gives, when nothing is known of it: a type whose values
+-- may be kept in any way.
+freshResult :: ST s (Unify.Type s scope)
+freshResult = do
+  representation <- Unify.fresh Core.representation
+  Unify.fresh (Core.represented representation)
 
 -- |
 -- Check the pattern for a function's parameter against what the function's

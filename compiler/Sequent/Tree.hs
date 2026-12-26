@@ -18,6 +18,7 @@ import Data.Map (Map)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
+import qualified Data.Text as Text
 import Generate.Global (Global)
 import Sequent.Primitive (Primitive)
 
@@ -33,6 +34,28 @@ data Strategy
     ByName
   deriving (Eq, Show)
 
+-- |
+-- The name of a variable whose value is kept as its bits, as an @Int#@ and a
+-- @Double#@ are: 64 of them, which mean nothing to whatever only holds or
+-- passes them, and are not counted. Every other variable is a value that may
+-- be counted, or a thunk. The calculus has no types, so the name is what
+-- says it, wherever the variable goes: a pass that makes a name out of
+-- another adds to the end of it. A name in a program cannot start with this.
+raw :: Text -> Text
+raw = Text.cons '\''
+
+isRaw :: Text -> Bool
+isRaw name = Text.take 1 name == Text.singleton '\''
+
+-- |
+-- The tag of a struct. A struct is its fields and nothing else, so it is
+-- never made, held or named. It is only given, constructed with this tag, to
+-- a consumer that takes it apart at once, which is a function that is
+-- entered with each of the fields. A function that takes a struct has a
+-- parameter for each of them. A struct inside a struct is its fields as well.
+structTag :: Int
+structTag = -1
+
 data Binder = Binder
   { name :: !Text,
     strategy :: !Strategy
@@ -45,6 +68,8 @@ data Literal
   | Text !Text
   | -- | A @Double@, or a @Float@ as the @Double@ it is exactly.
     Double !Double
+  | -- | The 64 bits of an @Int#@ or a @Double#@, as a signed number.
+    Bits !Integer
   deriving (Eq, Show)
 
 data Producer

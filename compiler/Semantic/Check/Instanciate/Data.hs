@@ -7,8 +7,10 @@
 module Semantic.Check.Instanciate.Data where
 
 import Control.Monad.ST (ST)
+import qualified Core.Representation as Representation (Representation (..))
 import Core.Tree.Type ((#), (-#>))
 import qualified Core.Tree.Type as Core
+import qualified Core.Tree.Forall as Forall (strictFunction)
 import Data.Foldable (toList, traverse_)
 import qualified Data.Strict.Maybe as Strict (Maybe (..))
 import qualified Data.Vector.Strict as Strict (Vector)
@@ -18,6 +20,7 @@ import Semantic.Check.Instanciate.Constructor (ConstructorInstance (..))
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
+import qualified Semantic.Check.Instanciate.Entry as EntryInstance (kept, representation)
 import Semantic.Check.Temporary.SelectorInfo (Select (..), SelectorInfo (..))
 import qualified Semantic.Check.Temporary.SelectorInfo as SelectorInfo
 import Semantic.Check.Temporary.UpdateInfo (UpdateInfo (..))
@@ -59,7 +62,17 @@ constructed ConstructorInstance {result} typeIndex = foldl (#) (Core.constructor
 
 selectorFunction :: DataInstance s scope -> Selector.Index scope -> Unify.Type s scope
 selectorFunction instancex Selector.Index {typeIndex, selectorIndex} =
-  selected instancex typeIndex selectorIndex -#> selectorType instancex selectorIndex
+  selecting instancex typeIndex selectorIndex (selectorType instancex selectorIndex)
+
+-- |
+-- The type of a selector that gives something of a type. A struct is always
+-- evaluated, so its selectors are given it that way.
+selecting :: DataInstance s scope -> Type2.Index scope -> Int -> Unify.Type s scope -> Unify.Type s scope
+selecting instancex@DataInstance {constructors} typeIndex selectorIndex result = case brand of
+  Brand.Struct -> Forall.strictFunction Core.many (selected instancex typeIndex selectorIndex) result
+  _ -> selected instancex typeIndex selectorIndex -#> result
+  where
+    ConstructorInstance {brand} = Strict.Vector.head constructors
 
 -- |
 -- The type of what a selector selects from. It is what the first
@@ -92,10 +105,16 @@ selectorInfo DataInstance {position, constructors, selectors} index = case brand
   Brand.Newtype -> SelectorInfo.Newtype
   -- A struct is selected from as data is, as far as checking goes.
   _ -> case selector of
-    Selector {first, index, uniform = Selector.Uniform} -> Uniform {position, levity}
+    Selector {first, index, uniform = Selector.Uniform} -> 
+      Uniform
+        { position,
+          levity = EntryInstance.kept (entries Strict.Vector.! index),
+          whole = case brand of
+            Brand.Struct -> Representation.Fields (EntryInstance.representation <$> toList entries)
+            _ -> Representation.Boxed
+        }
       where
         ConstructorInstance {entries} = constructors Strict.Vector.! first
-        EntryInstance {levity} = entries Strict.Vector.! index
     Selector {uniform = Selector.Disjoint {indexes}} ->
       Disjoint
         { position,
@@ -104,13 +123,12 @@ selectorInfo DataInstance {position, constructors, selectors} index = case brand
       where
         pick index = \case
           Strict.Just select -> case constructors Strict.Vector.! index of
-            constructor@ConstructorInstance {entries} -> case entries Strict.Vector.! select of
-              EntryInstance {levity} ->
-                Select
-                  { entryCount = length (holding constructor),
-                    specificLevity = levity,
-                    selection = select
-                  }
+            constructor@ConstructorInstance {entries} ->
+              Select
+                { entryCount = length (holding constructor),
+                  specificLevity = EntryInstance.kept (entries Strict.Vector.! select),
+                  selection = select
+                }
           Strict.Nothing -> Bottom {entryCount = length (holding (constructors Strict.Vector.! index))}
   where
     selector@Selector {first} = selectors Strict.Vector.! index

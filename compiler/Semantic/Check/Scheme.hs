@@ -59,7 +59,7 @@ augmentGeneral ::
   Bool ->
   (Int -> VariableIdentifier) ->
   Position ->
-  Strict.Vector (Type scope) ->
+  Strict.Vector (Type (Local ':+ scope)) ->
   Constraints scope ->
   Strict.Vector (Equation Void (Local ':+ scope)) ->
   Mask ->
@@ -96,7 +96,7 @@ augmentGeneral written name position parameters constraints equations mask Conte
           rigid index typex constraints =
             LocalBinding.Rigid
               { label = Label.LocalBinding {name = name index},
-                rigid = shift typex,
+                rigid = typex,
                 constraints,
                 mask
               }
@@ -128,7 +128,7 @@ augmentGeneral written name position parameters constraints equations mask Conte
 
 augmentAnonymous ::
   Position ->
-  Strict.Vector (Type scope) ->
+  Strict.Vector (Type (Local ':+ scope)) ->
   Constraints scope ->
   Strict.Vector (Equation Void (Local ':+ scope)) ->
   Mask ->
@@ -149,7 +149,7 @@ augmentAnonymous' position ForallOver {parameters, constraints, equations} =
 
 augmentNominal ::
   Position ->
-  Strict.Vector (TypePattern Position Check scope) ->
+  Strict.Vector (TypePattern Position Check (Local ':+ scope)) ->
   Semantic.Constraints Position Check scope ->
   Mask ->
   Context s scope ->
@@ -171,7 +171,7 @@ augmentNominal position parameters constraints =
 -- was written.
 augmentNominalNeeding ::
   Position ->
-  Strict.Vector (TypePattern Position Check scope) ->
+  Strict.Vector (TypePattern Position Check (Local ':+ scope)) ->
   Constraints scope ->
   Mask ->
   Context s scope ->

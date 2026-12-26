@@ -342,14 +342,14 @@ fmap context position typeIndex datax scheme = do
     -- \f x -> what f makes of x
     mapper :: Shape (Evidence scope') -> Expression scope'
     mapper = \case
-      Fixed -> Expression.Lambda $ Expression.Lambda Expression.lambdaVariable
+      Fixed -> Expression.lambda $ Expression.lambda Expression.lambdaVariable
       Whole ->
-        Expression.Lambda $
-          Expression.Lambda $
+        Expression.lambda $
+          Expression.lambda $
             shift Expression.lambdaVariable `Expression.call` Expression.lambdaVariable
       Inside evidence rest ->
-        Expression.Lambda $
-          Expression.Lambda $
+        Expression.lambda $
+          Expression.lambda $
             method Method.fmap Functor.definition (shift (shift evidence)) (Strict.Vector.empty ::<> Mono {levity = Levity.lazy})
               `Expression.call` (shift (shift (mapper rest)) `Expression.call` shift Expression.lambdaVariable)
               `Expression.call` Expression.lambdaVariable
@@ -418,21 +418,21 @@ foldr context position typeIndex datax scheme = do
     -- \f x rest -> rest, with x folded in front of it by f
     step :: Shape (Evidence scope') -> Expression scope'
     step = \case
-      Fixed -> Expression.Lambda $ Expression.Lambda $ Expression.Lambda Expression.lambdaVariable
+      Fixed -> Expression.lambda $ Expression.lambda $ Expression.lambda Expression.lambdaVariable
       Whole ->
-        Expression.Lambda $
-          Expression.Lambda $
-            Expression.Lambda $
+        Expression.lambda $
+          Expression.lambda $
+            Expression.lambda $
               shift (shift Expression.lambdaVariable)
                 `Expression.call` shift Expression.lambdaVariable
                 `Expression.call` Expression.lambdaVariable
       Inside evidence rest ->
-        Expression.Lambda $
-          Expression.Lambda $
-            Expression.Lambda $
+        Expression.lambda $
+          Expression.lambda $
+            Expression.lambda $
               method Method.foldr Foldable.definition (shift (shift (shift evidence))) (Strict.Vector.empty ::<> Mono {levity = Levity.lazy})
-                `Expression.call` ( Expression.Lambda $
-                                      Expression.Lambda $
+                `Expression.call` ( Expression.lambda $
+                                      Expression.lambda $
                                         shift (shift (shift (shift (shift (step rest)))))
                                           `Expression.call` shift (shift (shift (shift Expression.lambdaVariable)))
                                           `Expression.call` shift Expression.lambdaVariable
@@ -499,17 +499,17 @@ traverse context position typeIndex datax scheme = do
     stepper :: Evidence scope' -> Shape (Evidence scope') -> Expression scope'
     stepper given = \case
       Fixed ->
-        Expression.Lambda $
-          Expression.Lambda $
+        Expression.lambda $
+          Expression.lambda $
             method Method.pure Applicative.definition (shift (shift given)) (Strict.Vector.empty ::<> Mono {levity = Levity.lazy})
               `Expression.call` Expression.lambdaVariable
       Whole ->
-        Expression.Lambda $
-          Expression.Lambda $
+        Expression.lambda $
+          Expression.lambda $
             shift Expression.lambdaVariable `Expression.call` Expression.lambdaVariable
       Inside evidence rest ->
-        Expression.Lambda $
-          Expression.Lambda $
+        Expression.lambda $
+          Expression.lambda $
             method
               Method.traverse
               Traversable.definition

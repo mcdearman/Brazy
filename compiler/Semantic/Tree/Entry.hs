@@ -13,6 +13,9 @@ import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
 
 import qualified Data.Strict.Maybe as Strict
+import qualified Core.Tree.Type as Simple (Type)
+import Semantic.Stage (IsResolve)
+import Semantic.Tree.Combinators.Inferred (Inferred)
 import Semantic.Tree.Scheme (Scheme)
 import Semantic.Tree.Type (Type)
 import qualified Semantic.Tree.Type as Type
@@ -25,20 +28,29 @@ data Entry position stage scope = Entry
     -- | The scheme of what is held. It may have a @forall@ of its own.
     entry :: !(Scheme position stage scope),
     strict :: !(StrictnessAnnotation position stage scope),
-    multiplicity :: !(Strict.Maybe (Type position stage scope))
+    multiplicity :: !(Strict.Maybe (Type position stage scope)),
+    -- | How it is kept, once checked: a representation with no variable in
+    -- it, as the type that says it.
+    representation :: !(Inferred Simple.Type stage scope)
   }
-  deriving (Show, Eq)
+  deriving (Show)
+
+-- How it is kept goes by its type.
+instance (Eq position, IsResolve stage) => Eq (Entry position stage scope) where
+  Entry {startPosition, entry, strict} == Entry {startPosition = startPosition', entry = entry', strict = strict'} =
+    startPosition == startPosition' && entry == entry' && strict == strict'
 
 instance Shift0.Functor (Entry position stage) where
   map = Shift.mapDefault
 
 instance Shift.Functor (Entry position stage) where
-  map category Entry {startPosition, entry, strict, multiplicity} =
+  map category Entry {startPosition, entry, strict, multiplicity, representation} =
     Entry
       { startPosition,
         entry = Shift.map category entry,
         strict = Shift.map category strict,
-        multiplicity = fmap (Shift.map category) multiplicity
+        multiplicity = fmap (Shift.map category) multiplicity,
+        representation = Shift.map category representation
       }
 
 instance FreeTypeVariables (Entry position) where
@@ -50,10 +62,11 @@ instance FreeTypeVariables (Entry position) where
       ]
 
 anonymize :: Entry position stage scope -> Entry () stage scope
-anonymize Entry {entry, strict, multiplicity} =
+anonymize Entry {entry, strict, multiplicity, representation} =
   Entry
     { startPosition = (),
       entry = Scheme.anonymize entry,
       strict = StrictnessAnnotation.anonymize strict,
-      multiplicity = fmap Type.anonymize multiplicity
+      multiplicity = fmap Type.anonymize multiplicity,
+      representation
     }

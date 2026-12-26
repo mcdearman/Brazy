@@ -167,6 +167,7 @@ expressionUses depth look = \case
   Expression.Selector {argument} -> expressionUses depth look argument
   Expression.Method {} -> []
   Expression.Integer {} -> []
+  Expression.Unboxed {} -> []
   Expression.Character {} -> []
   Expression.Let {declarations, letBody} ->
     let inner = under look

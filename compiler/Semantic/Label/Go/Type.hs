@@ -171,6 +171,12 @@ label context = \case
     Type2.Lazy -> builtin "Lazy"
     Type2.Strict -> builtin "Strict"
     Type2.Every -> builtin "Every"
+    Type2.Boxed -> builtin "Boxed"
+    Type2.RawInt -> builtin "RawInt"
+    Type2.RawDouble -> builtin "RawDouble"
+    Type2.NoFields -> builtin "NoFields"
+    Type2.Fields -> builtin "Fields"
+    Type2.Kept -> builtin "Kept"
     Type2.RegionJoin -> operator "\\/"
     Type2.RegionMeet -> operator "/\\"
     Type2.RegionXor -> operator "<+>"
@@ -305,6 +311,21 @@ label context = \case
       { startPosition = (),
         constructor = () :@ hazy :=. constructorIdentifier (pack "Type")
       }
+  Represented {representation} ->
+    Syntax.Call
+      { startPosition = (),
+        function =
+          Syntax.Constructor
+            { startPosition = (),
+              constructor = () :@ hazy :=. constructorIdentifier (pack "TYPE")
+            },
+        argument = label context representation
+      }
+  Representation {} ->
+    Syntax.Constructor
+      { startPosition = (),
+        constructor = () :@ hazy :=. constructorIdentifier (pack "Representation")
+      }
   Levity {} ->
     Syntax.Constructor
       { startPosition = (),
@@ -347,7 +368,7 @@ labelScheme context@Label.Context {terms, locals, types} Scheme {implicit, param
   | otherwise =
       Syntax.Scheme.Explicit
         { startPosition = (),
-          parameters = (\TypePattern {name} -> Syntax.TypePattern.TypePattern {position = (), name}) <$> parameters,
+          parameters = (\TypePattern {name, kind} -> Syntax.TypePattern.TypePattern {position = (), name, kind = label inner <$> kind}) <$> parameters,
           constraints = constraints',
           result = result'
         }
