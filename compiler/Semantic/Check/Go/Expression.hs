@@ -200,6 +200,7 @@ expressionPosition = \case
   Semantic.Annotation {operatorPosition} -> operatorPosition
   Semantic.If {condition} -> expressionPosition condition
   Semantic.Evaluated {evaluated} -> expressionPosition evaluated
+  Semantic.EvaluatedAt {evaluated} -> expressionPosition evaluated
   Semantic.Let {} -> internal
   Semantic.MultiwayIf {} -> internal
   Semantic.Generalized {} -> internal
@@ -235,10 +236,18 @@ given context function = \case
     let marked = do
           argument <- argument
           levity <- Unify.solve context position (EntryInstance.levity parameter)
-          pure $ case levity of
-            Core.Constructor Type2.Strict -> Solved.Evaluated {evaluated = argument}
-            Core.Constructor Type2.Lazy -> argument
-            _ -> unsupportedFeatureStrictFunctions position
+          case levity of
+            Core.Constructor Type2.Strict -> pure Solved.Evaluated {evaluated = argument}
+            Core.Constructor Type2.Lazy -> pure argument
+            -- A levity that is a variable is one of a class's, in its
+            -- default, which is put in each instance with the levity known
+            -- (see 'Solved.EvaluatedAt'). What has a @forall@ of its own is
+            -- held as a function of its evidence, which is no help here.
+            _
+              | quantified parameter -> unsupportedFeatureStrictFunctions position
+              | otherwise -> do
+                  scheme <- Unify.solve context position (scheme parameter)
+                  pure Solved.EvaluatedAt {scheme, evaluated = argument}
     (remaining, rest) <- given context result rest
     pure (remaining, marked : rest)
 
@@ -569,6 +578,7 @@ check context typex Semantic.RunST {startPosition, imperative} = do
 -- Only the checker makes these.
 check _ _ Semantic.Generalized {} = error "an expression the resolver does not make"
 check _ _ Semantic.Evaluated {} = error "an expression the resolver does not make"
+check _ _ Semantic.EvaluatedAt {} = error "an expression the resolver does not make"
 check context typex Semantic.Negate {startPosition, negative} = do
   evidence <- Unify.constrain context startPosition Type2.Num typex
   negative <- check context typex negative

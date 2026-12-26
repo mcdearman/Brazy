@@ -180,6 +180,21 @@ if grep -q '^define .*@"\(Main\.\(square\|sumSquares\|twice\|shown\|spread\)\|Ar
     exit 1
 fi
 
+# What a strict binder holds is a value, so nothing forces it: a strict
+# parameter of choose, and the strict local factor of scaled
+echo "Checking that a strict binder is never forced"
+$HAZY -q "test/run/strict-values" --debug-sequent > ".test/native/strict-values.sequent"
+awk '/^@Main\.choose/{p=1;print;next} /^@|^entry/{p=0} p' ".test/native/strict-values.sequent" > ".test/native/strict-values.choose"
+grep -q '^@Main\.choose' ".test/native/strict-values.choose"
+if grep -q 'force' ".test/native/strict-values.choose"; then
+    echo "A strict parameter is forced"
+    exit 1
+fi
+if grep -q 'factor[^ ]* | force' ".test/native/strict-values.sequent"; then
+    echo "A strict local definition is forced"
+    exit 1
+fi
+
 # Run one test natively as a whole program, with the packages compiled again
 echo "=== Execution (native, whole program) ==="
 echo "Running hello"

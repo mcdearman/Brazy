@@ -65,19 +65,24 @@ fresh Context {unique} = do
   writeSTRef unique $! tail list
   pure $ head list
 
+-- |
+-- The names of a @let@'s terms, each with whether it is held evaluated, and
+-- its instances.
 localBindings ::
   Vector Text ->
+  Vector Bool ->
   Vector (LocalType (Scope.Declaration ':+ scope)) ->
   Context s scope ->
   Context s (Scope.Declaration ':+ scope)
-localBindings names instances Context {terms, evidence, types, unique} =
+localBindings names stricts instances Context {terms, evidence, types, unique} =
   Context
-    { terms = Term.Declaration (Term.binding . Local <$> names) terms,
+    { terms = Term.Declaration (Vector.zipWith bind names stricts) terms,
       evidence = Evidence0.Declaration evidence,
       types = Type.Declaration (go <$> instances) types,
       unique
     }
   where
+    bind name strict = Term.Binding {name = Local name, strict, delayed = False}
     go LocalType {classInstances, dataInstances} =
       Type.Binding
         { classInstances = Map.map Local classInstances,

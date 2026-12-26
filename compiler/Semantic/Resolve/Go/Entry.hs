@@ -15,7 +15,7 @@ import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Tree.Scheme as Resolved (Scheme (..))
 import qualified Semantic.Tree.Type as Resolved (Type (..))
 import Semantic.Tree.StrictnessAnnotation (StrictnessAnnotation (..))
-import Error (lazyUnboxedField, nestedStrictness)
+import Error (constrainedLevity, lazyUnboxedField, nestedStrictness)
 import Syntax.Position (Position)
 import qualified Syntax.Tree.Constraints as Constraints (Constraints (..))
 import qualified Syntax.Tree.Scheme as Written (Scheme (..))
@@ -30,6 +30,10 @@ resolve context = \case
     | strictness entry -> nestedStrictness startPosition
   Syntax.Thunked {startPosition, entry}
     | strictness entry -> nestedStrictness startPosition
+  -- What requires something is held as a function of the evidence for it,
+  -- which is always a value, so a levity on it would say nothing.
+  Syntax.Polymorphic {startPosition, entry}
+    | constrained entry -> constrainedLevity startPosition
   -- What is held in a thunk is held lazily. For a newtype that has already
   -- made it a type of its own around what it holds.
   Syntax.Thunked {startPosition, entry} ->
@@ -62,6 +66,14 @@ resolve context = \case
             { levity = Type.resolve context levity
             }
       }
+
+-- |
+-- Whether a scheme requires something, as @forall a. Num a => a@ or
+-- @() => t@ do.
+constrained :: Written.Scheme position -> Bool
+constrained scheme = case Written.constraints scheme of
+  Constraints.Constraints {} -> True
+  _ -> False
 
 -- |
 -- Whether a scheme says how it is held, as @!t@ or @~!s t@ do.

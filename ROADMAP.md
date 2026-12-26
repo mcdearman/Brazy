@@ -1486,7 +1486,13 @@ difference is blocks made and given back: in Collatz, the heap and C's
       be put where it is called. A function given evidence that is known is
       put where it is called though it is bigger, and an `Integer` written
       in the program and made an `Int` is the `Int`. `even` on an `Int` is a
-      remainder and a comparison, where it was a dozen blocks
+      remainder and a comparison, where it was a dozen blocks. An instance
+      that is forced and then not used is not forced, but only where what it
+      forces on the way is certain to give a value, as an instance's
+      superclasses are (`Sequent.Inline.settled`). A constructor at the top
+      of a module with strict fields has the same shape, and with
+      `data S = S !Int; s = S undefined`, `case s of !x -> ...` ran on where
+      Haskell 2010 says it fails (test `strict-constant-fields`)
 - [x] A consumer that is only given values where it is made is not made
       (`AxCut.Join`, found by `AxCut.Lower.joined`). This is what a
       `case` whose value is used next is: each way through the `case` goes
@@ -2334,10 +2340,103 @@ Steps:
 
 - [ ] Parse and check strategy annotations on schemes (`!τ`, and `() => τ`
       for by name)
-- [ ] Decide the "limits on allowed terms" for by-value bindings; a strict
+- [x] Decide the "limits on allowed terms" for by-value bindings; a strict
       top-level binding, for instance, has to be evaluated at some defined
-      time
-- [ ] Carry strategies through Core into Sequent
+      time. Done as below, following Freddy's notes of Dec 24.
+
+The rules for strict definitions, as built. Freddy's notes of Dec 24 asked
+for these: `x = x` is never legal under a strict strategy, locally as well as
+at the top; locals are forced "in a non recursive topological order"; strict
+constructor fields need values while lazy ones may hold anything; where
+levity is involved the strict rules apply; and a levity-polymorphic
+declaration in a class's default obeys the strict rules.
+
+- At the top of a module a strict definition must be a value form: a
+  lambda, a function written with its arguments, a literal of a built-in
+  type, or a constructor with a value form in each strict field. Positional
+  arguments and record syntax are judged the same way, field by field; a
+  strict field that a record leaves out is bottom and is refused
+  (`Semantic/Check/ValueForm.hs`, error `StrictValueForm`).
+- A strict local definition, in a `let` or a `where`, may use the other
+  definitions of its group, but it may get back to itself only through a
+  lambda or a function written with its arguments. Any strict definition on
+  a cycle of uses that no lambda breaks is refused where Core is made, with
+  error `StrictRecursive` (`Core.Tree.Declarations.local`). A use counts
+  wherever evaluating the definition could get to it at once: in a lazy
+  constructor field or a function's argument too, and through lazy
+  definitions of the same group. So `xs :: ![Int]; xs = 1 : xs` is refused
+  locally, though the same definition is a value form at the top of a
+  module. The choice: counting lazy positions keeps the rule one line long
+  ("only through lambdas") and keeps every strict local evaluable before the
+  body without building a value that holds itself. The alternative,
+  following laziness of fields and arguments, would accept more programs and
+  needs a demand analysis in the checker.
+- Strict locals are evaluated where the `let` is entered, each after the
+  definitions it uses, through lambdas too, so that a function of the group
+  that one of them calls finds what it uses already evaluated; definitions
+  that use each other only through lambdas keep the order they are written
+  in (`Core.Tree.Declarations.forced`, used by `Sequent.FromCore`). Before,
+  they were forced in the order they were written.
+- A local whose levity is a variable, as in a class's default where the
+  class's variable is the levity, counts as strict for these rules, since it
+  may be. Freddy's `class L s` example with `z :: ~!s Int; z = z` is
+  refused. A default that no instance uses is never made into Core, so the
+  rule is not applied to it.
+- In a class's default, a function of type `~!s a -> b` may be given
+  something at the class's levity variable: it is named by a local
+  definition at that levity, which the default's instances evaluate first
+  where the levity is `Strict` and pass as it is where it is `Lazy`
+  (`Semantic.EvaluatedAt`). Before, this was "unsupported feature: strict
+  functions".
+- A field whose scheme requires something, as in
+  `~!s (forall a. Num a => a)`, is held as a function of its evidence,
+  which is always a value; a levity on it would say nothing, so it is
+  refused (error `ConstrainedLevity`). Before, the levity was silently
+  ignored. A `!` on such a field is still accepted and means nothing, as in
+  GHC ("slightly ignored", in Freddy's words).
+- The check for local cycles is where Core is made, not in the checker,
+  because only Core has the uses in a form small enough to walk; so
+  `--check` alone does not report it, as with `InvalidInline`.
+- [x] Carry strategies through Core into Sequent. Two places, as the
+      design above says: what a strict binder holds is never a thunk.
+  - A strict local definition that is a group of its own (it uses no
+    definition that uses it, through lambdas or not) is evaluated where its
+    group is made and bound by value, `mu~ !x`, instead of being a thunk in
+    the `let`'s `LetRec` that was forced on entry. The `let` is made group
+    by group, in the order of `Core.Tree.Declarations.groups`, so that a
+    by-value name is bound before any function or thunk that refers to it
+    is made. A strict definition that is a lambda is a function, which is a
+    value, and is not forced either. What is left a thunk and forced is a
+    strict definition that uses itself, or another that uses it, through a
+    lambda, and every strict definition of a `let` that has local instances,
+    whose uses are not looked at (`Sequent.FromCore.generateDeclarations`).
+  - A lambda at the head of a definition binds a parameter by value where
+    the definition's type says it is strict, as `!a -> b` does, or a scheme
+    at the strict levity once a class's default is put in an instance
+    (`Sequent.FromCore.lambdaWith`, `strictParameters`). That holds for the
+    definitions of a module and of a `let`, and for an annotated expression.
+    The callee then never forces it. It is sound because every call of a
+    function of such a type is one the checker marked to evaluate its
+    argument first (`Semantic.Evaluated`, `Semantic.EvaluatedAt`), and the
+    calls the compiler makes itself keep to that: the parameters
+    `Core.Eta` adds to a definition written with fewer arguments are
+    lambdas at its head, so they are bound by value by the same rule and
+    hand values on; the clauses of a definition with different numbers of
+    arguments are called with its own parameters; a function that is put
+    where it is called (`inline`) is compiled as a lambda that binds by
+    need; `Sequent.Hoist` makes captured names parameters by need, which
+    may hold values; and `Sequent.Inline` only writes an argument in place of
+    a by-value parameter when it is a name or a number, which here is a
+    name bound by value. A binder by need may always be given a value, so
+    anywhere the type is not known, as in an instance's method or a lambda
+    inside an expression, the parameter stays by need.
+  - Test `strict-values`; `tools/test.sh` checks with `--debug-sequent`
+    that its strict parameter and its strict local are never forced (with
+    the compiler before this, the parameter was forced on each use).
+  - What is not done: a class method's parameters (`m :: !a -> Int`) are
+    bound by need in the instances' definitions, as the method's type is not
+    looked at there; and a lambda that is not at the head of a definition,
+    as one a `case` gives back, binds by need.
 - [ ] Tests that tell by need from by name by counting evaluations, since
       their output is otherwise the same
 - [ ] Multi-argument functions: a function of known arity called with all its

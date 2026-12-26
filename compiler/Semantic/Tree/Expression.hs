@@ -9,6 +9,7 @@
 module Semantic.Tree.Expression where
 
 import qualified Core.Tree.Evidence as Simple (Evidence)
+import qualified Core.Tree.Forall as Simple (Forall)
 import qualified Core.Tree.Instanciation as Simple (Instanciation (..))
 import qualified Core.Tree.TypeLambda as Simple (Map (..), TypeLambdaOver (..), map)
 import Data.Functor.Const (Const)
@@ -159,6 +160,15 @@ data Expression layout stage scope
     Evaluated
       { evaluated :: !(Expression layout stage scope)
       }
+  | -- | What a function is given at a levity that is a variable, as a
+    -- class's default gives a function of type @~!s a -> b@ with @s@ the
+    -- class's variable: it is evaluated first if the levity turns out to be
+    -- strict once the default is put in an instance. The scheme is that of
+    -- the parameter. The checker makes these.
+    EvaluatedAt
+      { scheme :: !(Simple.Forall scope),
+        evaluated :: !(Expression layout stage scope)
+      }
   | RunST
       { startPosition :: !Position,
         imperative :: !(Expression layout stage scope)
@@ -289,6 +299,7 @@ instance Shift.Functor (Expression layout stage) where
         }
     Generalized {expression} -> Generalized {expression = Shift.map category expression}
     Evaluated {evaluated} -> Evaluated {evaluated = Shift.map category evaluated}
+    EvaluatedAt {scheme, evaluated} -> EvaluatedAt {scheme = Shift.map category scheme, evaluated = Shift.map category evaluated}
     RunSTAlone {startPosition} -> RunSTAlone {startPosition}
     Annotation {expression, operatorPosition, annotation, instanciation} ->
       Annotation
@@ -359,6 +370,7 @@ instance FreeTermVariables Expression where
     Generalized {expression} ->
       freeTermVariables target expression
     Evaluated {evaluated} -> freeTermVariables target evaluated
+    EvaluatedAt {evaluated} -> freeTermVariables target evaluated
     RunSTAlone {} -> []
     RunST {imperative} -> freeTermVariables target imperative
     Negate {negative} -> freeTermVariables target negative
@@ -477,6 +489,7 @@ instance Connect Expression where
         }
     Generalized {expression} -> Generalized {expression = connect expression}
     Evaluated {evaluated} -> Evaluated {evaluated = connect evaluated}
+    EvaluatedAt {scheme, evaluated} -> EvaluatedAt {scheme, evaluated = connect evaluated}
     RunSTAlone {startPosition} -> RunSTAlone {startPosition}
     Annotation {expression, operatorPosition, annotation} ->
       Annotation
@@ -589,6 +602,7 @@ instance Connect Expression where
         }
     Generalized {expression} -> Generalized {expression = seperate expression}
     Evaluated {evaluated} -> Evaluated {evaluated = seperate evaluated}
+    EvaluatedAt {scheme, evaluated} -> EvaluatedAt {scheme, evaluated = seperate evaluated}
     RunSTAlone {startPosition} -> RunSTAlone {startPosition}
     RunST {startPosition, imperative} ->
       RunST

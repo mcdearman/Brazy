@@ -26,7 +26,9 @@ import qualified Core.Tree.Class as Class
 import {-# SOURCE #-} qualified Core.Tree.Declaration as Declaration
 import {-# SOURCE #-} Core.Tree.Declarations (Declarations)
 import {-# SOURCE #-} qualified Core.Tree.Declarations as Declarations
+import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Evidence (Evidence)
+import Core.Tree.Forall (ForallOver (..))
 import qualified Core.Tree.Evidence as Evidence
 import Core.Tree.Instanciation (Instanciation, StrategyF (..))
 import qualified Core.Tree.Instanciation as Instanciation
@@ -563,6 +565,20 @@ class Simplify source where
 apply :: Expression scope -> Semantic.Expression Normal Check scope -> Expression scope
 apply function = \case
   Semantic.Evaluated {evaluated} -> evaluating function (simplify evaluated)
+  -- At a levity that is a variable, what is given is named by a local
+  -- definition at that levity, which is evaluated where it is named if the
+  -- levity turns out to be strict, as a strict local definition is.
+  Semantic.EvaluatedAt {scheme = scheme@ForallOver {constraints = Value {levity}}, evaluated} ->
+    Let
+      { declarations =
+          Declarations.single (Declaration.made (shift (TypeLambda.mono levity (simplify evaluated))) (shift scheme)),
+        letBody =
+          Call
+            { function = shift function,
+              argument = monoVariable (shift levity) (Term.Declaration 0)
+            }
+      }
+  Semantic.EvaluatedAt {} -> error "a scheme that requires something is given as a function of its evidence"
   argument -> Call {function, argument = simplify argument}
 
 -- |
@@ -725,7 +741,7 @@ instance (Monadic syntax) => Simplify (Semantic.Statements syntax) where
     Semantic.Statements.Done {done} -> simplifyPure (Proxy :: Proxy syntax) (simplify done)
     Semantic.Statements.Let {declarations = Semantic.Declarations.Local declarations, body} ->
       Let
-        { declarations = Declarations.simplify declarations,
+        { declarations = Declarations.local declarations,
           letBody = simplify body
         }
     Semantic.Statements.Run {evidence = Solved evidence, effect, after} ->
@@ -772,7 +788,7 @@ comprehension statements =
       Semantic.Statements.Run {effect, after = rest} -> ifx (simplify effect) (made rest before after) after
       Semantic.Statements.Let {declarations = Semantic.Declarations.Local declarations, body} ->
         Let
-          { declarations = Declarations.simplify declarations,
+          { declarations = Declarations.local declarations,
             letBody = made body (shift before) (shift after)
           }
       Semantic.Statements.Bind {patternx, effect, thenx, fail} ->
@@ -999,7 +1015,7 @@ instance Simplify Semantic.Expression where
     Semantic.Comprehension {statements} -> comprehension statements
     Semantic.Let {declarations = Semantic.Declarations.Local declarations, letBody} ->
       Let
-        { declarations = Declarations.simplify declarations,
+        { declarations = Declarations.local declarations,
           letBody = simplify letBody
         }
     Semantic.If {condition, thenx, elsex} ->
@@ -1048,6 +1064,7 @@ instance Simplify Semantic.Expression where
     Semantic.RunSTAlone {} -> error "runST with no action is checked away"
     -- Away from a call, what is to be evaluated first is only what it is.
     Semantic.Evaluated {evaluated} -> simplify evaluated
+    Semantic.EvaluatedAt {evaluated} -> simplify evaluated
     Semantic.Generalized {expression = Known TypeLambdaOver {parameters, constraints, result}} ->
       Generalized
         { definition =
