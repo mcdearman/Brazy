@@ -47,6 +47,7 @@ resolve context = \case
       Type3.Universe -> Universe {startPosition, unsupported = Refl}
       Type3.Levity -> Levity {startPosition}
       Type3.Multiplicity -> Multiplicity {startPosition}
+      Type3.Region -> Region {startPosition}
       Type3.Representation -> Representation {startPosition}
       -- It is a kind only once it is given a representation.
       Type3.Represented -> partialSynonym startPosition

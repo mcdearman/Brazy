@@ -2,7 +2,7 @@
 -- What a type constructor name can be resolved to: an
 -- "Semantic.Index.Type2" index, or one of the builtin names for kinds and
 -- universes (@Type@, @TYPE@, @Representation@, @Constraint@, @Small@, @Large@, @Universe@,
--- @Levity@, @Multiplicity@).
+-- @Levity@, @Multiplicity@, @Region@).
 module Semantic.Index.Type3 where
 
 import qualified Semantic.Index.Type2 as Type2
@@ -23,6 +23,7 @@ data Index scope
   | Universe
   | Levity
   | Multiplicity
+  | Region
   deriving (Show, Eq, Ord)
 
 instance Shift0.Functor Index where
@@ -40,6 +41,7 @@ instance Shift.Functor Index where
     Universe -> Universe
     Levity -> Levity
     Multiplicity -> Multiplicity
+    Region -> Region
 
 toType2 :: Type2.Index scope -> Index scope -> Type2.Index scope
 toType2 _ (Index index) = index

@@ -3189,6 +3189,50 @@ is one that nothing else holds. Reuse wants the second.
           reference to a place, and the places themselves, which were
           blocks of the heap.
 
+  - [x] A7. Regions have a kind of their own, `Region` (Dec 26, recheck).
+        A region was of kind `Type`, as the state of `ST` is in GHC, so
+        `ST (Int \/ Bool) ()` and `ST Int ()` were accepted. Now `Region`
+        is a kind, beside `Levity` and `Multiplicity` (Core's `Region`,
+        `Data.Kind.Region`, exported by `Data.Kind` and
+        `Control.Monad.ST.Region`). `\/`, `/\` and `<+>` are of kind
+        `Region -> Region -> Region`, `Not` of `Region -> Region`,
+        `Nowhere`, `Everywhere` and `RealWorld` of `Region`; `ST` is of
+        `Region -> Type -> Type`, `Pointer` of `Region -> Type -> Type`, and
+        the ST arrow `a -[s]> b` takes a region in its middle. `runST`'s
+        action is checked for any region of kind `Region`. Region variables
+        are still worked out with no kind written: a variable's kind is
+        found from where it is used, as for any type variable, and the
+        unknowns that Boolean unification makes are of the kind of the one
+        they stand for. Tests: run test `region-kind` (a kind signature
+        with `Region`, a variable written `(s :: Region)`, regions worked
+        out in an ST arrow and with no signature), and
+        `test/bad/check/RegionKindST.hs`, `RegionKindOperator.hs`,
+        `RegionKindValue.hs` (`Maybe Nowhere`), `RegionKindArrow.hs`.
+
+        What it costs, and the choices:
+        - A type of the program's own whose parameter is a region only
+          where nothing it holds says so, as `data STRef s a` with no
+          constructors or `newtype Arena r = Arena Int`, needs a kind
+          signature, `type STRef :: Region -> Type -> Type`: a parameter
+          that nothing constrains is taken to be of kind `Type`, as the
+          report has it, and Hazy has no kind polymorphism to leave it
+          open. The runtime's `STRef`, `Places` (and base's) and `Arena`
+          have one now. GHC programs never need it, so a program that GHC
+          compiles too has to put the region in a field instead, or take
+          the kind's name from a module that both have: Hazy's own source
+          does that for its few kind signatures that name a region
+          (`Data.Kind.Region`, which `base` has and which is `Type` in the
+          `workers` library that only GHC builds), and `Graph.Topological`
+          gives `loebCollectingWith` a state of the region,
+          `Unshared s`, where it gave `Const ()`, whose parameter is of
+          kind `Type`.
+        - The name `Region`, as the README and the errors already speak of
+          regions. Turned down: `Lifetime` (Aith's word, but a region here
+          is a set of places, which `\/` and `Not` make sense of, not a
+          span of time).
+        - A kind error says `couldn't match Region with Type`, through the
+          unifier's usual error, as for the other kinds.
+
   Not done: arrays in a region; and regions for values other than places,
   such as the constructors an action builds, which would need the code
   generator to allocate from a region's memory where the checker says a

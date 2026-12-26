@@ -8,6 +8,7 @@ import Core.Tree.Type (TypeF)
 import qualified Core.Tree.TypeLambda as Simple
 import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Kind as Kind
+import Data.Kind.Region (Region)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import Semantic.Scope (Environment (..))
 import {-# SOURCE #-} Semantic.Unify.Generalizable (Generalizable)
@@ -28,7 +29,7 @@ newtype Generalize typex s scopes = Generalize
 type Body ::
   (Kind.Type -> Environment -> Kind.Type) ->
   (Environment -> Kind.Type) ->
-  Kind.Type ->
+  Region ->
   Environment ->
   Kind.Type
 data Body typef term s scope = (:::)

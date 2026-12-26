@@ -336,6 +336,11 @@ label context = \case
       { startPosition = (),
         constructor = () :@ hazy :=. constructorIdentifier (pack "Multiplicity")
       }
+  Region {} ->
+    Syntax.Constructor
+      { startPosition = (),
+        constructor = () :@ hazy :=. constructorIdentifier (pack "Region")
+      }
   where
     -- A builtin is written as a program writes it, without a module.
     hazy = Local

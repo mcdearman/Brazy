@@ -334,6 +334,7 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
         plain Universe Universe = pure ()
         plain Levity Levity = pure ()
         plain Multiplicity Multiplicity = pure ()
+        plain Region Region = pure ()
         plain Representation Representation = pure ()
         plain _ _ = mismatch
         -- Two schemes are the same if they are the same whatever their
@@ -524,6 +525,7 @@ lowerEquality = \case
       Universe -> Just Universe
       Levity -> Just Levity
       Multiplicity -> Just Multiplicity
+      Region -> Just Region
       Representation -> Just Representation
 
 -- |
@@ -778,6 +780,7 @@ typeCheck context_ position = typeCheckWith context_
           Constraint -> unify context position (Type Large) kind
           Levity -> unify context position (Type Large) kind
           Multiplicity -> unify context position (Type Large) kind
+          Region -> unify context position (Type Large) kind
           Representation -> unify context position (Type Large) kind
           Small representation -> do
             typeCheck Representation representation
@@ -964,6 +967,7 @@ mark context position erasure term_ = mark context term_
       Universe -> pure ()
       Levity -> pure ()
       Multiplicity -> pure ()
+      Region -> pure ()
       Representation -> pure ()
     mismask = abort position (Mismask context term_)
 
@@ -1008,6 +1012,7 @@ occurs context position erasure reference term_ = do
       Large -> pure ()
       Universe -> pure ()
       Multiplicity -> pure ()
+      Region -> pure ()
       Levity -> pure ()
       Representation -> pure ()
     occurrenece = abort position (Occurs context reference term_)
@@ -1102,6 +1107,7 @@ compared open = go
       (Universe, Universe) -> pure True
       (Levity, Levity) -> pure True
       (Multiplicity, Multiplicity) -> pure True
+      (Region, Region) -> pure True
       (Representation, Representation) -> pure True
       _ -> pure False
     both left right = do
@@ -1217,6 +1223,7 @@ unshift context position typex = unshift typex
       Universe -> pure Universe
       Levity -> pure Levity
       Multiplicity -> pure Multiplicity
+      Region -> pure Region
       Representation -> pure Representation
     misshift = do
       abort position $ Unshift context typex
@@ -1267,6 +1274,7 @@ unshift context position typex = unshift typex
       Universe -> pure Universe
       Levity -> pure Levity
       Multiplicity -> pure Multiplicity
+      Region -> pure Region
       Representation -> pure Representation
 
 -- |

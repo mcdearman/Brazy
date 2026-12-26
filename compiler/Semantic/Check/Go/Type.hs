@@ -245,6 +245,9 @@ check context@Context {localEnvironment} kind = \case
   Multiplicity {startPosition} -> do
     Unify.unify context startPosition kind Core.kind
     pure $ pure Multiplicity {startPosition}
+  Region {startPosition} -> do
+    Unify.unify context startPosition kind Core.kind
+    pure $ pure Region {startPosition}
 
 -- |
 -- Check a type of values that may be kept in any way: what a function is

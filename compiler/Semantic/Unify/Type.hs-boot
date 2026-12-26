@@ -6,6 +6,7 @@ import Control.Monad.ST (ST)
 import {-# SOURCE #-} Core.Tree.Forall (ForallOver)
 import Core.Tree.Type (TypeF)
 import qualified Data.Kind as Kind
+import Data.Kind.Region (Region)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import {-# SOURCE #-} Semantic.Check.Binding.Local (Equality)
 import qualified Semantic.Check.Mask as Mask
@@ -19,14 +20,14 @@ type Type s scope = TypeF (Logical s scope) scope
 
 type role Logical nominal nominal
 
-type Logical :: Kind.Type -> Environment -> Kind.Type
+type Logical :: Region -> Environment -> Kind.Type
 data Logical s scopes
 
 instance Shift0.Functor (Logical s)
 
 type role Box nominal nominal
 
-type Box :: Kind.Type -> Environment -> Kind.Type
+type Box :: Region -> Environment -> Kind.Type
 data Box s scope
 
 arrow :: Context s scope -> Position -> Type s scope -> Type s scope -> Type s scope -> ST s ()
