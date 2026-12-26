@@ -7,7 +7,7 @@
 -- error.
 import GHC.Exts
 
-struct Vec = Vec {vx :: Double#, vy :: Double#}
+struct# Vec = Vec {vx :: Double#, vy :: Double#}
 
 -- Only bits, bits beside what is boxed, and nothing at all.
 data Item = Bits !Int# !Double# | Mixed String !Vec [Int] !Int# | Plain [Int] | None

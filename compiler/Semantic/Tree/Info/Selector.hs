@@ -20,7 +20,7 @@ data SelectorInfo scope
   = Newtype
   | Uniform
       { levity :: !(Simple.Type scope),
-        -- | How what it is a field of is kept: a struct is not boxed.
+        -- | How what it is a field of is kept: an unboxed struct is not boxed.
         whole :: !Representation
       }
   | Disjoint

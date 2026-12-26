@@ -1,13 +1,13 @@
 {-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- How a value of a data type is laid out, where that is not only its fields
--- as they are written: a struct, or a value that holds something that is not
--- boxed.
+-- as they are written: an unboxed struct, or a value that holds something
+-- that is not boxed, which a struct that is boxed may be.
 --
 -- A value holds what is boxed first, and then the bits of what is not, so
--- that what it holds that is counted is all in one place. A struct is its
--- fields, in the order they are written. Either way a struct that is a field
--- is its own fields, in its place.
+-- that what it holds that is counted is all in one place. An unboxed struct
+-- is its fields, in the order they are written. Either way an unboxed struct
+-- that is a field is its own fields, in its place.
 module Generate.Layout where
 
 import Core.Representation (Representation (..))

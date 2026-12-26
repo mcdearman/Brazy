@@ -614,7 +614,7 @@ rho
     updates <- sequence $ flip fmap updates checkSelect
     pure $ do
       base <- base
-      -- A struct is evaluated before it is updated.
+      -- An unboxed struct is evaluated before it is updated.
       representation <- representation
       let given = case representation of
             Representation.Boxed -> base

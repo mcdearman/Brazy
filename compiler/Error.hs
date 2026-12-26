@@ -521,7 +521,7 @@ representationError position left right =
         left,
         fromString "` with `",
         right,
-        fromString "`: the values of these types are kept in different ways. An ordinary type variable, a list, a tuple or a class is only given types of kind Type, whose values are boxed, and not Int#, Double# or a struct. Box the value first, as boxInt and boxDouble do, or hold it in a strict field of a data type"
+        fromString "`: the values of these types are kept in different ways. An ordinary type variable, a list, a tuple or a class is only given types of kind Type, whose values are boxed, and not Int#, Double# or an unboxed struct. Box the value first, as boxInt and boxDouble do, or hold it in a strict field of a data type"
       ]
 
 -- |
@@ -649,7 +649,7 @@ mismatchedConstructorArguments position =
 invalidStruct :: Position -> a
 invalidStruct position =
   errorAt InvalidStruct position $
-    fromString "a struct has one constructor, written as data's is"
+    fromString "a struct, boxed or not, has one constructor, written as data's is"
 
 invalidNewtype :: Position -> a
 invalidNewtype position = errorAt InvalidNewtype position $ fromString "Invalid newtype definition"

@@ -16,7 +16,7 @@ import qualified Syntax.Tree.LeftHandSide as LeftHandSide
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
 import Syntax.FreeVariables (TermBindingVariables (..))
-import qualified Syntax.Lexer as Lexer (Lexeme (Inline, Struct), variableIdentifier)
+import qualified Syntax.Lexer as Lexer (Lexeme (Inline, Struct, UnboxedStruct), variableIdentifier)
 import Syntax.Parser
   ( Parser,
     asum,
@@ -410,7 +410,10 @@ parse =
       -- @StructDeclarations@ extension is on (see 'Lexer.structKeywords'),
       -- so that a program may still name something @struct@.
       structx
-        <$> (structHead <$> position <* token' Lexer.Struct <*> typeHead)
+        <$> (structHead Brand.Struct <$> position <* token' Lexer.Struct <*> typeHead)
+        <*> Data.parse,
+      structx
+        <$> (structHead Brand.UnboxedStruct <$> position <* token' Lexer.UnboxedStruct <*> typeHead)
         <*> Data.parse,
       kindAnnotation
         <$> try (token "type" *> (Strict.fromNonEmpty <$> sepBy1Comma Marked.parse) <* token "::")
@@ -454,9 +457,9 @@ parse =
           parameters,
           typeDefinition
         }
-    -- A field of a struct is held as a value, so it is strict whether it
-    -- says so or not.
-    structHead startPosition head = datax startPosition Brand.Struct head
+    -- A field of a struct, boxed or not, is held as a value, so it is
+    -- strict whether it says so or not.
+    structHead brand startPosition head = datax startPosition brand head
     structx make dataDefinition = make $ case dataDefinition of
       Data.ADT {constructors, derivingx} -> Data.ADT {constructors = Constructor.strictly <$> constructors, derivingx}
       gadt -> gadt

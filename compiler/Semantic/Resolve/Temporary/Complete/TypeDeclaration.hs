@@ -130,7 +130,7 @@ merge entries@(entry :| _) =
                                 ()
                           _ -> invalidNewtype position
                         else invalidNewtype position
-                  | Brand.Struct <- brand =
+                  | Brand.isStruct brand =
                       if length constructors == 1 then () else invalidStruct position
                   | otherwise = ()
              in Verbose.resolving (Variable.print' name) $ case seq sane annotation of
@@ -168,7 +168,7 @@ merge entries@(entry :| _) =
                                 },
                         kind = Identity Inferred
                       }
-        | Just (position, More.GADT {brand = Brand.Struct}) <- gadt -> invalidStruct position
+        | Just (position, More.GADT {brand}) <- gadt, Brand.isStruct brand -> invalidStruct position
         | Just (_, More.GADT {brand, parameters, gadtConstructors, selectors}) <- gadt,
           constructorNames <- GADTConstructor.name <$> gadtConstructors,
           gadtConstructors <- fmap GADTConstructor.shrink gadtConstructors,

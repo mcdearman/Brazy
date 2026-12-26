@@ -105,15 +105,16 @@ definitionKept Term.Declaration {definition = TypeLambdaOver {constraints}} = ca
 
 -- |
 -- How the values of a type are laid out, if any of its constructors holds
--- something that is not boxed, or it is a struct. Any other type's are laid
--- out as they are written, and nothing has to be asked.
+-- something that is not boxed, or it is an unboxed struct. Any other type's
+-- are laid out as they are written, and nothing has to be asked. A struct
+-- that is boxed is laid out as data is.
 layout :: TypeDefinition scope -> Maybe Layout
 layout = \case
   TypeDefinition.Data Data.Data {definition = Data.Definition {brand, constructors}}
     | struct || any (any (/= Boxed)) held -> Just Layout {struct, held}
     where
       struct = case brand of
-        Brand.Struct -> True
+        Brand.UnboxedStruct -> True
         _ -> False
       held = map holding (toList constructors)
   _ -> Nothing

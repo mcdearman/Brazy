@@ -2583,6 +2583,8 @@ as far as the types go, with `Int#` and `Double#` as the unboxed types. He
 would like a C-like `struct`. On Dec 26 he added the point the rest hangs on:
 the unboxed types have to have kinds of their own, or `share :: a -> (a, a)`
 could be given an `Int#`, and a struct that is always boxed is only `data`.
+Later on Dec 26 he said what a struct is: "the struct itself is a boxed type".
+Its fields are unboxed, and it is one block on the heap (K7).
 
 - [x] K1. `Int#` and `Double#`, in `GHC.Exts` of the runtime package
       (README, "Unboxed Types"). At first an `Int#` was the value of an `Int`
@@ -2618,8 +2620,9 @@ could be given an `Int#`, and a struct that is always boxed is only `data`.
       not, since a field of a struct is always a value; anything else is
       `InvalidStruct`. It has the brand `Struct` from the parser to Core. A
       struct was a block of a kind of its own at first, and so differed from
-      data only in what its fields were; K6 took the block away (test
-      `struct`, `test/good/StructName.hs`, bad tests `Struct*`).
+      data only in what its fields were; K6 took the block away, and K7 gave
+      it back as data's (test `struct`, `test/good/StructName.hs`, bad tests
+      `Struct*`).
 - [x] K4. Representation polymorphism in the types (README, "Kinds" and
       "Representation Polymorphism"). `TYPE r` is the kind of the types whose
       values are kept as `r`, `r` is a type of the kind `Representation`, and
@@ -2629,7 +2632,7 @@ could be given an `Int#`, and a struct that is always boxed is only `data`.
       given the representation. What follows from it:
   - A type variable has kind `Type` unless its `forall` says otherwise, so
     `[Int#]`, `share 1#`, a class instance for `Int#` and a newtype of one
-    are refused (`RepresentationError`, bad tests `Unboxed*`, `StructList`).
+    are refused (`RepresentationError`, bad tests `Unboxed*`, `UnboxedStructList`).
   - `forall (r :: Representation) (a :: TYPE r).` is polymorphic in it.
     `($)`, `(.)`, `(&)`, `($!)`, `error` and `throw` are (test
     `representation`).
@@ -2667,16 +2670,37 @@ could be given an `Int#`, and a struct that is always boxed is only `data`.
     arithmetic on `Double` in one function makes none for what is between.
   - Not done: a `Double#` is passed as its bits in an integer register, and
     moved to a floating-point one where it is used.
-- [x] K6. A struct is its fields side by side: a parameter for each where it is
-      given, a register for each where it is given back, a word for each in
-      what holds it, and no block of its own anywhere (tests `struct-values`,
-      `struct`). A function that gives a struct calls what comes after it with
+- [x] K6. An unboxed struct, written `struct#` since K7, is its fields side by
+      side: a parameter for each where it is given, a register for each where
+      it is given back, a word for each in what holds it, and no block of its
+      own anywhere (tests `struct-values`, `representation`,
+      `unboxed-calls`). A function that gives a struct calls what comes after it with
       as many arguments as the struct has words, which costs what one does,
       since a compiled program calls what comes after it as it calls anything.
       The kind of block that K3 had is gone, and `StructNew` and
       `StructField` with it.
+- [x] K7. A struct is boxed, as Freddy said on Dec 26 (README, "Structs").
+      `struct Vec = Vec {vx :: Double#, vy :: Double#}` is of kind `Type`, so
+      `[Vec]`, `share (Vec 1.0## 2.0##)`, a lazy `Vec` parameter and a `Vec`
+      given to any type variable are allowed (tests `struct-list`,
+      `struct-share`, `struct-lazy`). A value of it is one block on the heap,
+      laid out as K5 lays out data that holds bits: what is boxed first, then
+      the 64 bits of each `Int#` and `Double#`, then the word that says how
+      many words are counted. So a `Vec` is one allocation of four words, and
+      reading `vx` is one load; no field has a box of its own, and the
+      reference counts and `HAZY_CHECK` never look at the bits. Its fields are
+      still always evaluated, without a `!`, and it still has one
+      constructor. Its selectors take it lazily, as data's do. What is still
+      refused is what was refused of data: a type argument that is not boxed,
+      as `Box Int#` for `struct Box a = Box a` (bad test
+      `StructRawArgument`). The form K6 made is kept as `struct#`, an unboxed
+      struct, with its old rules: it is bound with `!`, and `[Vec]` is
+      refused (bad tests `UnboxedStruct*`). Only the brand changed in the
+      compiler: `Struct` is now laid out and checked as data, and the new
+      brand `UnboxedStruct` takes every place where `Struct` was a struct's
+      fields side by side.
 
-What K4 to K6 choose, and what else they could have chosen:
+What K4 to K7 choose, and what else they could have chosen:
 
 - **`Type` is `TYPE Boxed`, with no kind above both.** So a type variable is
   always boxed unless it is written not to be. The other way is a kind that
@@ -2691,7 +2715,25 @@ What K4 to K6 choose, and what else they could have chosen:
   have been read as passing a value, since there is no other way to pass one.
   Brazy asks for the `!`, so that one arrow always means one thing, and so that
   a scheme says how it is evaluated and a kind only how it is kept.
-- **A struct's representation is a list of its fields', nested.** `Fields r
+- **`struct` is boxed, and the unboxed form is `struct#`.** Freddy's word
+  decides that a struct is a boxed type. The form with no block was kept,
+  because it costs nothing to keep (the code was there) and it is what lets a
+  function such as `plus :: !Vec -> !Vec -> Vec` take four doubles in
+  registers and give back two with no allocation at all; it is what GHC's
+  unboxed tuples are for. The `#` says it is unboxed, as it does of `Int#`.
+  The alternatives were to drop it, which loses that, or to keep it as an
+  unboxed tuple type `(# a, b #)`, which has no field names and needs a
+  syntax and kinds of its own. A boxed struct is data of one constructor
+  whose fields are all strict, as Freddy said a struct that is always boxed
+  would be; what `struct` adds is that this is said once in its declaration,
+  and that each field may be of any kind without a `!`.
+- **A struct inside a struct is a pointer, unless it is a `struct#`.** A
+  field of a boxed struct's type is a reference to its block, as a field of
+  data's type is. A field of an unboxed struct's type is its words, in place,
+  inside the block. Flattening a boxed struct into another (GHC's `UNPACK`)
+  would need a copy wherever the inner one is taken out and given away, and
+  is left out.
+- **An unboxed struct's representation is a list of its fields', nested.** `Fields r
   (Fields s NoFields)` can be polymorphic in one field. A builtin list,
   `Fields [r, s]`, reads better, and needs lists of representations in types.
 - **`Int#` is all 64 bits, and `Int` is 63.** The alternative is to keep the

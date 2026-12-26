@@ -48,11 +48,12 @@ isRaw :: Text -> Bool
 isRaw name = Text.take 1 name == Text.singleton '\''
 
 -- |
--- The tag of a struct. A struct is its fields and nothing else, so it is
--- never made, held or named. It is only given, constructed with this tag, to
--- a consumer that takes it apart at once, which is a function that is
--- entered with each of the fields. A function that takes a struct has a
--- parameter for each of them. A struct inside a struct is its fields as well.
+-- The tag of an unboxed struct. Such a struct is its fields and nothing
+-- else, so it is never made, held or named. It is only given, constructed
+-- with this tag, to a consumer that takes it apart at once, which is a
+-- function that is entered with each of the fields. A function that takes
+-- one has a parameter for each of them. One inside another is its fields as
+-- well. A struct that is boxed is data, and has a tag of its own.
 structTag :: Int
 structTag = -1
 

@@ -9,7 +9,7 @@ triangle :: !Int# -> Int#
 triangle 0# = 0#
 triangle n = n +# triangle (n -# 1#)
 
-struct Vec = Vec {vx :: Double#, vy :: Double#}
+struct# Vec = Vec {vx :: Double#, vy :: Double#}
 
 sumVecs :: Int -> Vec
 sumVecs 0 = Vec 0.0## 0.0##
