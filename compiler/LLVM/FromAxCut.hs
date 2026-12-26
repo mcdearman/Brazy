@@ -301,7 +301,7 @@ generate' shape target defined shared start = do
           (Seen linkage (comment name))
           (symbol name <> fromString ".code")
           Nothing
-          0
+          Nothing
           []
           object
         -- A package cannot tell who calls the second entry.
@@ -318,7 +318,7 @@ generate' shape target defined shared start = do
                 Unseen
                 (symbol name <> fromString ".whole")
                 Nothing
-                0
+                Nothing
                 []
                 object {parameters = wholeParameters, body = wholeBody, method = Apply, whole = Nothing}
             pure $
@@ -358,7 +358,7 @@ generate' shape target defined shared start = do
                   (Seen linkage (comment name))
                   (symbol name <> fromString ".lent")
                   Nothing
-                  0
+                  Nothing
                   lent
                   object
               pure ()
@@ -1109,7 +1109,8 @@ safepoint state roots
 -- An object may also have been given the block of a value that was taken
 -- apart, to build a value of as many fields in: see 'Token'. It is held
 -- after what the object captured. It is given how many words the object
--- holds, which says how big it is when it is given back.
+-- holds, which says how big it is when it is given back. A definition is not
+-- given back, since it is there for as long as the program is.
 --
 -- Some of the parameters may be lent and not owned, which is said for each
 -- in turn. What keeps those alive is the consumer of the function's result,
@@ -1117,7 +1118,7 @@ safepoint state roots
 --
 -- It gives back what the function is called, which is another function's
 -- name if that one does the same: see 'once'.
-function :: State s -> Sight -> Builder -> Maybe Int -> Int -> [Bool] -> Object -> ST s Builder
+function :: State s -> Sight -> Builder -> Maybe Int -> Maybe Int -> [Bool] -> Object -> ST s Builder
 function outer@State {target = Target {registers}} sight name husk holds lent object = do
   let Object {kind, captured, parameters, body} = object
   state <- afresh outer
@@ -1140,7 +1141,9 @@ function outer@State {target = Target {registers}} sight name husk holds lent ob
       (code, block) <- unpacked state held
       pure (loading, [(held, code)], Just (block, size))
   taken <- case kind of
-    Closure -> opened state self pointer (capturesAt + holds) (map snd captures ++ map fst carried)
+    Closure -> case holds of
+      Just words -> opened state self pointer (capturesAt + words) (map snd captures ++ map fst carried)
+      Nothing -> pure mempty
     -- A thunk that is forced and kept is given back by what keeps its
     -- value; one that nothing else refers to is given back here.
     Thunk -> pure $ line [fromString "call void @hazy_thunk_taken(i64 ", self, fromString ")"]
@@ -1271,7 +1274,7 @@ constant State {extra, written, unique} kind value = do
 anonymous :: State s -> Text -> Maybe Int -> Object -> ST s Builder
 anonymous state hint husk object = do
   (name, scope) <- named state hint
-  function state {scope} Unseen name husk (snd (shapeOf husk object)) [] object
+  function state {scope} Unseen name husk (Just (snd (shapeOf husk object))) [] object
 
 -- |
 -- Make an object, apart from what it captures.
@@ -1290,7 +1293,7 @@ object' state hint husk object@Object {kind, captured} = do
           Unseen
           wholeHint
           Nothing
-          held
+          (Just held)
           []
           object {parameters = wholeParameters, body = wholeBody, method = Apply, whole = Nothing}
       (code'', place') <- slot state block (capturesAt + length captured)

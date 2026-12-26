@@ -91,7 +91,7 @@ define internal tailcc void @"Repl.double.k%0"(i64 %t0, i64 %t1) {
   %t7 = icmp eq i64 %t6, 1
   br i1 %t7, label %L8, label %L9
 L8:
-  call void @hazy_open(i64 %t0)
+  call void @hazy_push(ptr %t2, i64 3)
   br label %L10
 L9:
   call void @hazy_share(i64 %t4)
@@ -108,7 +108,7 @@ L10:
 
 ; @Repl.double
 define internal tailcc void @"Repl.double.code"(i64 %t0, i64 %t1, i64 %t2) {
-  call void @hazy_open(i64 %t0)
+  %t3 = inttoptr i64 %t0 to ptr
   %t8 = and i64 %t1, 1
   %t9 = icmp ne i64 %t8, 0
   br i1 %t9, label %L17, label %L16

@@ -1722,10 +1722,11 @@ one core at work) `hazy-internal` took it 600 seconds and `base` 490, for
       on. Nearly everywhere the code had just seen that the reference was the
       only one, and what the block is and how big was known when it was
       written. There it is now put on its list of free blocks at once
-      (`hazy_push`), a constructor with no fields is left alone, and the
-      long way is a function that is called. clang takes about 15% less for
-      the packages, and programs do less: five of them run 4 to 13% fewer
-      instructions. The two changes above leave that number as it was
+      (`hazy_push`). A constructor with no fields and a definition at the
+      top, which are never given back, are left alone, and the long way is a
+      function that is called. clang takes about 23% less for the packages,
+      and programs do less: five of them run 5 to 14% fewer instructions.
+      The two changes above leave that number as it was
 
 What the threads do not share is the compiler's own work, about 11 seconds a
 package. Half of that is writing the LLVM, and doing that in the threads too
