@@ -32,6 +32,12 @@ released() {
     [ "$(gh release view "$1" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null)" = false ]
 }
 
+# What CHANGES.md says of a version, without its heading.
+changes() {
+    [ -f CHANGES.md ] || return 0
+    awk -v heading="## $1" '/^## / { inside = $0 == heading; next } inside' CHANGES.md
+}
+
 plan() {
     local event="$1" ref="$2" before="$3" new old tag build=true publish=false
     new=$(version < hazy.cabal)
@@ -87,9 +93,11 @@ publish() {
         cat > "$notes" << END
 Unpack the archive for your system and put its \`bin\` on your path. Compiling a program to native code also wants \`clang\`.
 
-- Linux (x86-64): \`brazy-$tag-linux-x86_64.tar.gz\`, for Ubuntu 24.04 or as new
+- Linux (x86-64): \`brazy-$tag-linux-x86_64.tar.gz\`, for Ubuntu 24.04 or anything as new
 - Windows (x86-64): \`brazy-$tag-windows-x86_64.tar.gz\`
 $WAITING
+
+$(changes "${tag#v}")
 END
         gh release create "$tag" "$dir"/*.tar.gz "$dir/SHA256SUMS" --repo "$GITHUB_REPOSITORY" \
             --target "$commit" --title "Brazy $tag" --notes-file "$notes" --generate-notes
