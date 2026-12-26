@@ -170,12 +170,17 @@ grep -q "after the region ended" .test/region-ended
 # pragma at its top, or names it in a pragma of its own. A record of one
 # field, or one whose constructor is an operator, may be used by where its
 # fields are (see "Use UnorderedRecords throughout the compiler" in
-# ROADMAP.md). Comments are not looked at.
+# ROADMAP.md). Comments are not looked at, the doc comment of a
+# constructor written after its bar included.
 echo "=== Unordered Records ==="
 for module in $(find compiler -name '*.hs' | sort); do
     grep -q '^{-# LANGUAGE_HAZY UnorderedRecords #-}' "$module" && continue
     ordered=$(awk '
-        !/^[ \t]*--/ { text = text " " $0 }
+        {
+            line = $0
+            sub(/(^|[ \t])--+([ \t].*)?$/, "", line)
+            text = text " " line
+        }
         END {
             named = ""
             for (rest = text; match(rest, /\{-# UnorderedRecords [^#]*#-\}/); rest = substr(rest, RSTART + RLENGTH)) {
