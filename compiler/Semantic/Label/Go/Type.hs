@@ -125,6 +125,7 @@ label context = \case
     Type2.ST -> builtin "ST"
     Type2.IO -> builtin "IO"
     Type2.Ptr -> builtin "Ptr"
+    Type2.Pointer -> builtin "Pointer"
     Type2.FunPtr -> builtin "FunPtr"
     Type2.Int8 -> builtin "Int8"
     Type2.Int16 -> builtin "Int16"
@@ -173,6 +174,7 @@ label context = \case
     Type2.RegionMeet -> operator "/\\"
     Type2.RegionXor -> operator "<+>"
     Type2.RegionNot -> builtin "Not"
+    Type2.STArrow -> builtin "STArrow"
     Type2.RegionNone -> builtin "Nowhere"
     Type2.RegionAll -> builtin "Everywhere"
     where
@@ -195,6 +197,14 @@ label context = \case
     Syntax.Tuple
       { startPosition = (),
         elements = fmap (label context) elements
+      }
+  Call {function = Call {function = Call {function = Constructor {constructor = Type2.STArrow}, argument = parameter}, argument = region}, argument = result} ->
+    Syntax.RegionFunction
+      { startPosition = (),
+        parameter = label context parameter,
+        operatorPosition = (),
+        region = label context region,
+        result = label context result
       }
   Call {function = Call {function = Constructor {constructor}, argument = left}, argument = right}
     | Just (name, precedence) <- regionOperator constructor ->

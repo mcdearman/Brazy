@@ -21,6 +21,10 @@ data Index scope
   | Arrow
   | -- | The type of a function given its argument evaluated, @!a -> b@.
     StrictArrow
+  | -- | The type of an ST arrow, @a -[s]> b@: a function whose result is an
+    -- action in the region @s@, which the checker takes to be the same as
+    -- @a -> ST s b@. It is kept as it was written, so that it is shown so.
+    STArrow
   | List
   | NonEmpty
   | Tuple !Int
@@ -45,6 +49,8 @@ data Index scope
   | Word64
   | Ptr
   | FunPtr
+  | -- | @Pointer r a@: a place in the region @r@ that holds an @a@.
+    Pointer
   | Num
   | Enum
   | Bounded
@@ -106,6 +112,7 @@ split = \case
   RealWorld -> Builtin RealWorld
   Arrow -> Builtin Arrow
   StrictArrow -> Builtin StrictArrow
+  STArrow -> Builtin STArrow
   List -> Builtin List
   NonEmpty -> Builtin NonEmpty
   Tuple count -> Builtin (Tuple count)
@@ -128,6 +135,7 @@ split = \case
   Word64 -> Builtin Word64
   Ptr -> Builtin Ptr
   FunPtr -> Builtin FunPtr
+  Pointer -> Builtin Pointer
   Num -> Builtin Num
   Enum -> Builtin Enum
   Bounded -> Builtin Bounded

@@ -2549,10 +2549,50 @@ is one that nothing else holds. Reuse wants the second.
           between 2 and 3, so `r <+> s \/ t` is `r <+> (s \/ t)`; that is
           why errors bracket the two when they are mixed.
 
+  - [x] A5. Pointers and ST arrows are the compiler's own (Dec 26, Freddy:
+        "I want to make ST arrows and region type checked pointers builtins
+        like in Aith"). `Pointer r a` is a builtin type
+        (`Type2.Pointer`, `Builtin.Pointer`), with no constructors, made
+        and used by primitives of `Hazy` that have its safe types:
+        `primPointerNew :: a -> ST (r \/ s) (Pointer r a)`,
+        `primPointerRead`, `primPointerWrite` and `primPointerSame`, which
+        `Control.Monad.ST.Region` gives out as `new`, `read` and `write`.
+        Before, it was a type of the library over the untyped references
+        of `Hazy`, which say nothing of regions. Its `Eq` is a builtin
+        instance (`Hazy.Helper`'s `HelperPointer`), so pointers of two
+        regions are never compared. The ST arrow `a -[s]> b` is the
+        builtin type `Type2.STArrow` given its parameter, region and
+        result, no longer resolved to `a -> ST s b`: the unifier takes the
+        two to be the same (`Semantic.Unify.Type.stArrow`), and so does
+        `function`, which applications ask, so an ST arrow is given where a
+        function whose result is an action is wanted and the other way
+        round. A type is kept as it was written, so an error shows
+        `(a -[s]> ()) -> a -[s]> ()` as it was written (round trip test
+        `STArrow`). Core keeps it too, and after checking only a foreign
+        import's type is looked into, which refuses an ST arrow as it
+        refuses any `ST` type. Tests `region-builtins`, `test/bad/check/
+        STArrowResult.hs` and `PointerEqual.hs`.
+
+        The syntax stays `a -[s]> b` behind the `Regions` pragma: `-[`,
+        `]` and `>` are tokens Haskell already has, the region sits where
+        Freddy's sketch put it, and nothing in Haskell 2010 is written so
+        (`x -[1] !! 0` is still an expression). Freddy's `Int* [s]` is
+        `Pointer s Int`, since a type is applied before what it is given
+        and `*` is a kind in GHC, and `*x` is `read x`, since `(*x)` is a
+        section.
+
+        Not taken: Aith's direct-style arrows, whose effects happen when
+        they are applied, with no action in between. In Haskell an `ST`
+        action is a value that `>>=` runs, and a lazy program decides when
+        an application is evaluated, not where it is written; effects on
+        application would need an effect on every expression and a strict
+        order of evaluation, which is Aith's world and not Haskell 2010's.
+        An ST arrow here is the function whose result is that action, as
+        Haskell's `ST` already has it, and the checker knows it as such.
+
   Not done: a region is not yet memory of its own that is given
   back whole where `region` ends, so a pointer is reference counted as an
-  `STRef` is; arrays in a region; and Aith's direct ST arrows, which run
-  their effects when applied rather than giving an action.
+  `STRef` is; and arrays in a region.
 - **First-class polymorphism** beyond polymorphic components.
 
 ## Open questions

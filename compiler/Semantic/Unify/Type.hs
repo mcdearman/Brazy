@@ -256,6 +256,11 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
         plain (Constructor index) (Constructor index')
           | index == index' = pure ()
           | otherwise = mismatch
+        -- An ST arrow is a function whose result is an action in its
+        -- region. Two ST arrows are made the same as they are written.
+        plain term term'
+          | Just function <- stArrow term, Nothing <- stArrow term' = unify function term'
+          | Nothing <- stArrow term, Just function' <- stArrow term' = unify term function'
         plain (Call term1 term2) (Call term1' term2') = do
           unify term1 term1'
           unify term2 term2'
@@ -596,6 +601,7 @@ within context equality typex = part typex
 function :: Type s scope -> ST s (Maybe (ForallOver TypeF (Logical s scope) scope, Type s scope))
 function typex =
   known typex >>= \case
+    arrow | Just expanded <- stArrow arrow -> function expanded
     Function parameter result -> pure (Just (Forall.mono Levity.lazy parameter, result))
     SchemeFunction scheme result -> pure (Just (scheme, result))
     Call head result ->
@@ -614,6 +620,14 @@ function typex =
           Just typex -> known typex
           Nothing -> pure (Logical logical)
       typex -> pure typex
+
+-- |
+-- An ST arrow, @a -[s]> b@, as the function it is, @a -> ST s b@.
+stArrow :: Type s scope -> Maybe (Type s scope)
+stArrow = \case
+  Call (Call (Call (Constructor Type2.STArrow) parameter) region) result ->
+    Just (Function parameter (Constructor Type2.ST `Call` region `Call` result))
+  _ -> Nothing
 
 -- |
 -- What an unknown was found to be, if it has been.

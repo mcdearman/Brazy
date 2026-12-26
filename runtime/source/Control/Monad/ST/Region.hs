@@ -19,8 +19,10 @@
 --
 -- 'region' runs an action in a new region inside the one around it, and a
 -- 'Pointer' is a place in a region. A pointer cannot leave its region, as
--- the state of 'runST' cannot leave it. A pointer is reference counted, as
--- everything else is, for now.
+-- the state of 'runST' cannot leave it. 'Pointer' is the compiler's own
+-- type, as the ST arrow @a -[s]> b@ is, and two pointers are equal if they
+-- are the one place. A pointer is reference counted, as everything else
+-- is, for now.
 module Control.Monad.ST.Region
   ( type (\/),
     type (/\),
@@ -37,17 +39,9 @@ module Control.Monad.ST.Region
   )
 where
 
-import Hazy (primNewRef, primReadRef, primSameRef, primWriteRef)
+import Hazy (primPointerNew, primPointerRead, primPointerWrite)
 import {-# BUILTIN #-} Hazy.Builtin
 import Prelude hiding (read)
-
--- A place that holds a value, in a region. It is the runtime's, and has
--- nothing that can be matched.
-data Pointer r a
-
--- Two are equal if they are the one place.
-instance Eq (Pointer r a) where
-  a == b = primSameRef a b
 
 -- | Run an action in a new region @r@, inside the region @s@ of the action
 -- that runs it: the action may touch both. Nothing of @r@ can be part of
@@ -57,13 +51,13 @@ region action = action
 
 -- | A new place in a region, holding a value.
 new :: a -> ST (r \/ s) (Pointer r a)
-new = primNewRef
+new = primPointerNew
 
 read :: Pointer r a -> ST (r \/ s) a
-read = primReadRef
+read = primPointerRead
 
 write :: Pointer r a -> a -> ST (r \/ s) ()
-write = primWriteRef
+write = primPointerWrite
 
 modify :: Pointer r a -> (a -> a) -> ST (r \/ s) ()
 modify pointer f = do

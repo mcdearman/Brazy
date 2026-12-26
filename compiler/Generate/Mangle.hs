@@ -80,6 +80,7 @@ mangleInstance run brand name target = Text.Lazy.toStrict $ Builder.toLazyText b
       Type2.ST -> fromString "Hazy.ST"
       Type2.IO -> fromString "Hazy.IO"
       Type2.Ptr -> fromString "Hazy.Ptr"
+      Type2.Pointer -> fromString "Hazy.Pointer"
       Type2.FunPtr -> fromString "Hazy.FunPtr"
       Type2.Int8 -> fromString "Hazy.Int8"
       Type2.Int16 -> fromString "Hazy.Int16"
@@ -133,6 +134,7 @@ mangleInstance run brand name target = Text.Lazy.toStrict $ Builder.toLazyText b
       Type2.RegionMeet -> fromString "Hazy.RegionMeet"
       Type2.RegionXor -> fromString "Hazy.RegionXor"
       Type2.RegionNot -> fromString "Hazy.RegionNot"
+      Type2.STArrow -> fromString "Hazy.STArrow"
       Type2.RegionNone -> fromString "Hazy.RegionNone"
       Type2.RegionAll -> fromString "Hazy.RegionAll"
     qualify :: FullyQualifiedConstructorIdentifier -> Builder

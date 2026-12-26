@@ -295,6 +295,11 @@ definitions =
             ("primReadRef", effect "read_ref"),
             ("primWriteRef", writeRef),
             ("primSameRef", wrap (outside "same_ref")),
+            -- A pointer is a reference that the checker knows the region of.
+            ("primPointerNew", newRef),
+            ("primPointerRead", effect "read_ref"),
+            ("primPointerWrite", writeRef),
+            ("primPointerSame", wrap (outside "same_ref")),
             ("primArrayNew", newArray),
             ("primArrayRead", effect "array_read"),
             ("primArrayWrite", writeArray),
