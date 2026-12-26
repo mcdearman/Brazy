@@ -219,6 +219,7 @@ data Extension
   | StructDeclarations
   | LinearTypes
   | InlineFunctions
+  | SchemeParameters
   deriving (Show, Bounded, Enum)
 
 data Toggle
@@ -246,6 +247,7 @@ extend extension = \case
     BangPatterns -> extension {bangPatterns = True}
     LinearTypes -> extension {linearTypes = True}
     InlineFunctions -> extension {inlineFunctions = True}
+    SchemeParameters -> extension {schemeParameters = True}
     _ -> extension
   NoExtension position removal -> case removal of
     ImplicitPrelude -> extension {implicitPrelude = False}
@@ -262,6 +264,7 @@ extend extension = \case
     BangPatterns -> extension {bangPatterns = False}
     LinearTypes -> extension {linearTypes = False}
     InlineFunctions -> extension {inlineFunctions = False}
+    SchemeParameters -> extension {schemeParameters = False}
     extension -> cannotTurnoff extension
     where
       cannotTurnoff = cannotTurnoffExtension position . formatExtension

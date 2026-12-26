@@ -10,7 +10,8 @@ import Data.List (intersperse)
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
 import Syntax.FreeVariables (FreeTypeVariables (..))
-import Syntax.Parser (Parser, asum, bang, betweenParens, many, optional, position, sepByComma, token, try, (<**>), (<|>))
+import Syntax.Parser (Parser, asum, bang, betweenParens, empty, many, optional, position, sepByComma, token, try, (<**>), (<|>))
+import qualified Syntax.Tree.Marked as Marked
 import Syntax.Position (Position)
 import Syntax.Printer (Printed)
 import qualified Syntax.Printer as Printer
@@ -77,6 +78,55 @@ parseForall = do
   startPosition <- position
   parameters <- forallx
   parseWith (const (scheme startPosition)) (pure (Just parameters)) (Just parameters) Type.parse Type.parse3
+
+-- |
+-- A signature's scheme, which may name parameters in its context, as
+-- Freddy proposed:
+--
+-- > forall a. (Num a, x :: a, y :: a). a
+--
+-- A named parameter is a parameter of the function, before any its type
+-- has, so the scheme is that of a function of them: here
+-- @forall a. Num a => a -> a -> a@. Each is given as its own scheme says,
+-- so @(x :: !Int)@ is given evaluated and @(f :: forall b. b -> b)@ is a
+-- polymorphic parameter. Their names are given back, for the definition to
+-- bind. The context ends with @.@, as Freddy wrote it, or with @=>@.
+parseNamed :: Parser (Scheme Position, Strict.Vector (Marked VariableIdentifier Position))
+parseNamed = asum [try named, (\scheme -> (scheme, Strict.Vector.empty)) <$> parse]
+  where
+    named = do
+      startPosition <- position
+      parameters <- optional forallx
+      items <- betweenParens (sepByComma item)
+      let required = [constraint | Left constraint <- items]
+          given = [parameter | Right parameter <- items]
+      if null given
+        then empty
+        else do
+          token "." <|> token "=>"
+          result <- Type.parse
+          let constraints
+                | null required = Lazy
+                | otherwise = Constraints (Strict.Vector.fromList required)
+              typex = foldr function result given
+          pure (scheme startPosition parameters constraints typex, Strict.Vector.fromList (fst <$> given))
+    item = asum [Right <$> ((,) <$> try (Marked.parse <* token "::") <*> parse), Left <$> Constraint.parse]
+    function (at :@ _, parameterScheme) result = case parameterScheme of
+      Implicit {constraints = Lazy, result = parameter} ->
+        Type.Function
+          { startPosition = Type.startPosition parameter,
+            parameter,
+            operatorPosition = Type.startPosition parameter,
+            result,
+            linear = False
+          }
+      _ ->
+        Type.SchemeFunction
+          { startPosition = at,
+            parameterScheme,
+            operatorPosition = at,
+            result
+          }
 
 -- |
 -- What an anonymous newtype that hides types holds: @exists a. t@. Nothing

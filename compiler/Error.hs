@@ -105,6 +105,7 @@ module Error
     strictDeclaration,
     nestedStrictness,
     levityName,
+    schemeParametersOff,
     strictValueForm,
     lazyUnboxed,
     lazyUnboxedField,
@@ -704,6 +705,14 @@ nestedStrictness :: Position -> a
 nestedStrictness position =
   errorAt NestedStrictness position $
     fromString "a strictness cannot be inside another, as in !(!t): give it once"
+
+-- |
+-- Parameters named in a signature's context where the extension that
+-- allows them is off.
+schemeParametersOff :: Position -> a
+schemeParametersOff position =
+  errorAt UnsupportedFeature position $
+    fromString "parameters named in a signature need {-# LANGUAGE SchemeParameters #-}"
 
 -- |
 -- A levity written for a field whose scheme has a context, as in

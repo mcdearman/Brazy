@@ -2691,6 +2691,52 @@ newtypes and even more with PTIAT".
       newtype nothing at run time. In Core the types are the builtins
       `AnonymousForall t` and `AnonymousExists (forall a. t)`, so the
       unifier needs nothing new.
+- [x] P5. Parameters on type schemes, under `{-# LANGUAGE SchemeParameters #-}`.
+      Freddy (review of Dec 24): "I was thinking about bolting on parameters
+      to type schemes because at runtime they're already uncurried",
+      `f :: forall a. (Num a, x :: a, y :: a). a; f = x + y`. Built as one
+      opinionated version:
+
+      ```haskell
+      f :: forall a. (Num a, x :: a, y :: a). a
+      f = x + y                       -- f 1 2 :: Int is 3
+
+      g :: (n :: !Int, h :: forall b. b -> b). (Int, Bool)
+      g = (h n, h True)               -- g 3 id
+
+      scale :: (factor :: Int). Int -> Int
+      scale z = factor * z            -- map (scale 10) [1, 2, 3]
+      ```
+
+      Design calls. A named parameter is a parameter of the function, after
+      the evidence for the context and before any parameter the scheme's
+      type has, so to the rest of the program `f`'s type is
+      `forall a. Num a => a -> a -> a`: callers give the parameters
+      positionally, in the order the scheme names them, and may give fewer
+      (they are curried in the source, as any function is). That is what
+      "already uncurried at run time" buys: the parameters sit beside the
+      dictionaries, so a known call that gives them all is one call (the
+      Sequent's uncurrying, M5), with no closure between the evidence and
+      the values. Each parameter has a scheme of its own, as any argument
+      may: `(x :: !Int)` is given evaluated, `(f :: forall b. b -> b)` is
+      polymorphic, `(x :: ~!s a)` is at a levity. The definition binds them
+      by name: a definition of something whose signature names parameters
+      gets them as its first parameters, in every equation, so they are in
+      scope in guards and `where` as any parameter is, and the equation may
+      take more parameters after them. A class's default definition binds
+      them too. An instance does not say its method's signature again, so
+      it takes them as ordinary parameters, by position. The context ends
+      with `.` as Freddy wrote it, or with `=>`. A context of named
+      parameters alone, `(x :: Int). Int`, is not the by-name `() =>`: the
+      value is a function of its parameters, by need. Callers cannot give
+      them by name (`f {x = 1}`): naming at the call is left out, since
+      order is what the run time uses and records already name things.
+      Only a declaration's signature may name parameters, not an annotated
+      expression or a field, since only a definition can bind them. Without
+      the pragma a named parameter is refused (UnsupportedFeature) though no
+      Haskell 2010 program could be read differently, because Freddy called
+      this "a future thing for me to test", so it is an experiment that
+      must be asked for.
 
 ## Open questions
 

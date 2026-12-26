@@ -11,6 +11,8 @@ import qualified Data.Text as Text
 import qualified Data.Text.Lazy as Lazy (toStrict)
 import Data.Text.Lazy.Builder (toLazyText)
 import qualified Data.Strict.Vector1 as Strict (Vector1, fromNonEmpty)
+import qualified Data.Map as Map
+import qualified Syntax.Tree.LeftHandSide as LeftHandSide
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
 import Syntax.FreeVariables (TermBindingVariables (..))
@@ -127,7 +129,10 @@ data Declaration position
     -- > x :: a
     Annotation
       { termNames :: !(Strict.Vector1 (Marked Variable position)),
-        annotation :: !(Scheme position)
+        annotation :: !(Scheme position),
+        -- | The parameters the scheme names, under @SchemeParameters@: see
+        -- 'Syntax.Tree.Scheme.parseNamed'.
+        parameterNames :: !(Strict.Vector (Marked Variable.VariableIdentifier position))
       }
   | -- |
     -- > type T :: A
@@ -241,12 +246,26 @@ exportBinding :: Variable -> Maybe StringLiteral -> Variable
 exportBinding name entity =
   Variable.VariableIdentifier (Lexer.variableIdentifier (Text.pack "foreign'export'" <> exportSymbol name entity))
 
+-- |
+-- A definition of something whose signature names parameters, made to
+-- bind them: see 'LeftHandSide.named'.
+parameterised ::
+  Map.Map Variable (Strict.Vector (Marked Variable.VariableIdentifier Position)) ->
+  Declaration Position ->
+  Declaration Position
+parameterised named = \case
+  Definition {startPosition, leftHandSide, rightHandSide}
+    | Just leftHandSide <- LeftHandSide.named named leftHandSide ->
+        Definition {startPosition, leftHandSide, rightHandSide}
+  declaration -> declaration
+
 fromClass :: ClassDeclaration position -> Declaration position
 fromClass = \case
   ClassDeclaration.Annotation
     { termNames,
-      annotation
-    } -> Annotation {termNames, annotation}
+      annotation,
+      parameterNames
+    } -> Annotation {termNames, annotation, parameterNames}
   ClassDeclaration.Definition
     { startPosition,
       leftHandSide,
