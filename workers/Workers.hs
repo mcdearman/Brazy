@@ -1,0 +1,85 @@
+{-# LANGUAGE ScopedTypeVariables #-}
+
+-- |
+-- Work done side by side. It knows nothing about the compiler: a piece of
+-- work is an action, and each is given a green thread of its own.
+--
+-- This is what the compiler that GHC builds has. A compiler made by Hazy has
+-- the module of this name in @base@, which does the pieces in turn.
+module Workers (sideBySide) where
+
+import Control.Concurrent (MVar, forkIOWithUnmask, killThread, modifyMVar_, newEmptyMVar, newMVar, putMVar, readMVar, takeMVar)
+import Control.Exception (SomeException, bracket_, mask, onException, throwIO, try)
+import Control.Monad (unless)
+import Data.Foldable (for_, traverse_)
+import Data.IORef (atomicModifyIORef', modifyIORef', newIORef, readIORef)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Data.Traversable (for)
+import GHC.Conc (getNumProcessors)
+
+-- |
+-- Do something that hands out work as it goes. Each piece it hands out is
+-- started in a green thread of its own, and all of them are done when this
+-- is.
+--
+-- As many pieces are at work at once as the machine has processors, and the
+-- others wait. A piece is a program that is run, and more of them at once
+-- would take more memory and no less time. Each is handed out with how big
+-- it is, and of those that wait the biggest goes first, so that it is not
+-- what everything waits for in the end.
+--
+-- What goes wrong is the same as if the pieces were done in turn. If one
+-- fails, the pieces handed out after it are not begun, the ones before it
+-- are, and the first that failed is what is thrown. If handing out the work
+-- fails, what was begun is stopped.
+sideBySide :: ((Integer -> IO () -> IO ()) -> IO a) -> IO a
+sideBySide hand = mask $ \restore -> do
+  room <- newMVar . Room Map.empty =<< getNumProcessors
+  -- The first piece that failed, by its place, and what was handed out,
+  -- the last first.
+  failed <- newIORef maxBound
+  handed <- newIORef []
+  let start size work = do
+        done <- newEmptyMVar
+        place <- length <$> readIORef handed
+        thread <- forkIOWithUnmask $ \unmask -> do
+          result <- try $ unmask $ bracket_ (enter room size place) (leave room) $ do
+            first <- readIORef failed
+            unless (first < place) work
+          case result of
+            Left (_ :: SomeException) -> atomicModifyIORef' failed $ \first -> (min first place, ())
+            Right () -> pure ()
+          putMVar done result
+        modifyIORef' handed ((thread, done) :)
+      stop = do
+        started <- readIORef handed
+        for_ started $ \(thread, _) -> killThread thread
+        for_ started $ \(_, done) -> readMVar done
+  flip onException stop $ do
+    given <- restore (hand start)
+    results <- readIORef handed >>= \started -> for (reverse started) (\(_, done) -> readMVar done)
+    traverse_ (either throwIO pure) results
+    pure given
+
+-- |
+-- Where pieces of work wait to begin: each by how big it is and then by its
+-- place, with what tells it to go on, and how many more can go in at once.
+data Room = Room !(Map (Integer, Int) (MVar ())) !Int
+
+-- |
+-- Wait to begin. A thread that is stopped while it waits keeps its place in
+-- the line: threads are only stopped all together.
+enter :: MVar Room -> Integer -> Int -> IO ()
+enter room size place = do
+  go <- newEmptyMVar
+  modifyMVar_ room $ \(Room waiting free) ->
+    if free > 0
+      then Room waiting (free - 1) <$ putMVar go ()
+      else pure (Room (Map.insert (size, negate place) go waiting) free)
+  takeMVar go
+
+leave :: MVar Room -> IO ()
+leave room = modifyMVar_ room $ \(Room waiting free) -> case Map.maxView waiting of
+  Just (go, waiting) -> Room waiting free <$ putMVar go ()
+  Nothing -> pure (Room waiting (free + 1))

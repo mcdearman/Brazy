@@ -1704,6 +1704,27 @@ one core at work) `hazy-internal` took it 600 seconds and `base` 490, for
       million, and clang takes 220 seconds for `hazy-internal` and 145 for
       `base`
 
+- [x] Compile each module by itself, each in a green thread. All modules of
+      a package are checked together as before, and by the time LLVM is
+      written what one uses of another is only a name. So modules that import
+      each other need nothing special, and `--native-object` makes a
+      directory with an object for each. As many run at once as the machine
+      has processors, the biggest first (`workers/Workers.hs`; a compiler
+      that Hazy made has them done in turn, `library/base/source/Workers.hs`).
+      With no such limit clang took 92 seconds for `hazy-internal` on four
+      processors where it takes 54. All of it, with what the compiler does
+      itself, takes 79 seconds for `hazy-internal` and 56 for `base` there,
+      and `Hazy.Helper` alone is 54 of them
+
+What the threads do not share is the compiler's own work, about 11 seconds a
+package. Half of that is writing the LLVM, and doing that in the threads too
+took three seconds off on four processors. It is not done. Checking is lazy,
+and what finds a definition that needs itself (`Graph.Topological`,
+`Graph.StronglyConnected`) marks definitions as it goes and is right on one
+thread only. Everything that writing LLVM could still ask for would have to
+be worked out first, and one thing that was forgotten would now and then be
+reported as a loop that is not there.
+
 ## Track A: Hazy's own list
 
 Fixed as the milestones above run into them. Anything still open after M6 is

@@ -62,8 +62,8 @@ done
 # Pack base: its source, and what says which modules it has
 $DIST/bin/hazy --pack --bare-runtime library/base/source -o $PACKAGE/base $(cat library/base/flags)
 
-# Compile both packages to native objects, for programs to link against
+# Compile both packages to native objects, one for each module, for programs to link against
 $DIST/bin/hazy --bare -I runtime/header runtime/source\
- -O2 --native-object $PACKAGE/hazy-internal/native.o $(cat runtime/flags)
+ -O2 --native-object $PACKAGE/hazy-internal/native $(cat runtime/flags)
 $DIST/bin/hazy --bare-runtime library/base/source\
- -O2 --native-object $PACKAGE/base/native.o $(cat library/base/flags)
+ -O2 --native-object $PACKAGE/base/native $(cat library/base/flags)

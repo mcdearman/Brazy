@@ -197,8 +197,9 @@ with these in it:
 * `$PACKAGE/header`: This contains the compiler generated header files that are
    not looked at for code generation. As of now, these files are just copies of
    their original source files.
-* `$PACKAGE/native.o`: The package compiled to native code, which a program
-   that uses the package is linked with.
+* `$PACKAGE/native`: The package compiled to native code, which a program
+   that uses the package is linked with. It holds an object for each module and
+   the file `objects`, which lists them.
 
 To generate a package, just compile a set of modules and pass `--pack`.
 
@@ -208,10 +209,12 @@ hazy Module.hs modules/ -o mypackage --pack
 ```
 This will generate a package into a directory with the specified name.
 
-The native object is made separately and kept in the package as `native.o`:
+The native code is made separately and kept in the package as `native`:
 ```sh
-hazy Module.hs modules/ --native-object mypackage/native.o
+hazy Module.hs modules/ --native-object mypackage/native
 ```
+Each module is compiled by itself, and as many at once as the machine has
+processors. Modules that import each other are no exception.
 
 To load a package, pass `--package $NAME` or `--package $PATH`. `--package` will
 try to load a package from the system package directory if the argument doesn't
@@ -223,7 +226,7 @@ hazy --package pkg ... # system package
 hazy --package ./mypackage ... # specific package
 ```
 This causes of all of the packages modules to be added to the module list and,
-when generating a full executable, the package's native object to be linked
+when generating a full executable, the package's native objects to be linked
 into the final program.
 
 As of now, compiled packages have to be manually moved to into system packages
