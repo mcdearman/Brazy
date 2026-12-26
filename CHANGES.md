@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+### Fixed
+
+- A strict local that reaches itself through a function, even one defined inside its own right-hand side, is refused when it is compiled. Only a strict local that is itself a lambda or a function with arguments may use itself.
+- A definition can name arguments past a `forall` on the right of an arrow, as in `g :: Int -> forall a. Show a => a -> String; g n x = ...`. In a function with several clauses, only the last may have patterns that can fail, or guards, past the `forall`.
+- Every strict parameter is bound by value, also in instance methods, class defaults, local functions, lambdas passed or returned, and `\case`. A parameter with a levity of its own, `f :: ~!s Int -> Int`, stays lazy.
+- Compiling a program checks every declaration of its own modules, as `--check` does, so a type nobody uses can no longer hide a kind error.
+- A parse error names each expected token once.
+
+### Known gaps
+
+- Uniqueness types and specialising by levity are not built.
+
 ## 0.2.0.0
 
 ### New in the language
