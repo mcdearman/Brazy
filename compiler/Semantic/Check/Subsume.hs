@@ -356,7 +356,7 @@ step position = \case
             { function = shift function,
               argument = if evaluate then Solved.Evaluated {representation = Representation.ofLevity levity, evaluated = bound} else bound
             }
-     in lambda position parameter (apply position (shift result) call)
+     in lambda position levity parameter (apply position (shift result) call)
   Instantiate {scheme, instanciation} -> \case
     -- A name is taken at types where it is used.
     Solved.CallHead {callHead = Solved.Variable {variablePosition, variable, arguments}}
@@ -364,7 +364,7 @@ step position = \case
           Solved.CallHead {callHead = Solved.Variable {variablePosition, variable, instanciation = Solved instanciation, arguments}}
     expression ->
       Solved.Call
-        { function = lambda position scheme (Solved.CallHead {callHead = variableHead position (shift instanciation)}),
+        { function = lambda position Core.lazy scheme (Solved.CallHead {callHead = variableHead position (shift instanciation)}),
           argument = expression
         }
   Generalize {kinds, required, inner} -> \expression ->
@@ -379,15 +379,21 @@ step position = \case
       }
 
 -- |
--- A function of one parameter, bound at a scheme.
+-- A function of one parameter, bound at a scheme, that is given its
+-- argument at a levity. Only a function whose callers evaluate what they
+-- give it, as its type says, is given it at the strict levity. The one made
+-- to take something at the types it is used at is called at once with that
+-- as it is, so it is lazy.
 lambda ::
   Position ->
+  Core.Type scope ->
   Forall scope ->
   Solved.Expression Group Check (Scope.Pattern ':+ scope) ->
   Solved.Expression Group Check scope
-lambda position scheme body =
+lambda position levity scheme body =
   Solved.Lambda
     { startPosition = position,
+      levity = Solved levity,
       parameter =
         Solved.Pattern.Wildcard
           { startPosition = position,

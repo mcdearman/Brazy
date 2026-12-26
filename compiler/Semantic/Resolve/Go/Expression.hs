@@ -243,12 +243,14 @@ resolveWith context expression [] = case expression of
       parameter <- Pattern.resolve context initial ->
         Lambda
           { startPosition,
+            levity = Inferred,
             parameter,
             body = Lambda.resolve (Pattern.augment parameter context) patterns body
           }
   Syntax.LambdaCase {startPosition, cases} ->
     LambdaCase
       { startPosition,
+        levity = Inferred,
         cases = fmap (Alternative.resolve context) cases
       }
   Syntax.Infix {left, operator, right} ->

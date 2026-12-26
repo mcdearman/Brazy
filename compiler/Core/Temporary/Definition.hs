@@ -8,6 +8,7 @@ module Core.Temporary.Definition where
 import Core.Representation (Representation)
 import Core.Temporary.Function (Function)
 import qualified Core.Temporary.Function as Function
+import Core.Tree.Type (Type)
 import Core.Tree.Expression (Expression)
 import qualified Core.Tree.Expression as Expression
 import qualified Core.Tree.Statements as Statements
@@ -80,6 +81,16 @@ kept = \case
     | Function.etaExpandable definition -> Function.kept definition
     | otherwise -> kept alternative
 
+-- |
+-- The levity at which the next argument is given, going by the first
+-- alternative that takes one. The others are checked against the same type.
+parameterLevity :: Definition scope -> Type scope
+parameterLevity = \case
+  Definition {definition} -> Function.parameterLevity definition
+  Alternative {definition, alternative}
+    | Function.etaExpandable definition -> Function.parameterLevity definition
+    | otherwise -> parameterLevity alternative
+
 etaExpand :: Definition scope -> Definition (Scope.SimpleDeclaration ':+ scope)
 etaExpand = \case
   Definition {definition} -> Definition {definition = Function.etaExpand definition}
@@ -94,6 +105,7 @@ desugar cases
   | etaExpandable cases =
       Expression.Lambda
         { representation = kept cases,
+          parameterLevity = parameterLevity cases,
           body = desugar $ etaExpand cases
         }
   | otherwise =

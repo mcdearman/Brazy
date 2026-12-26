@@ -45,6 +45,7 @@ import Core.Tree.Expression (Expression (..), lambdaVariable)
 import Core.Tree.Instanciation (Instanciation, InstanciationF ((::<>)), StrategyF (Instanciation, Mono))
 import qualified Core.Tree.Statements as Flow (Statements (..))
 import qualified Core.Tree.Module as Core (Module (..))
+import qualified Core.Tree.Type as Type (lazy)
 import Core.Tree.TypeLambda (TypeLambdaOver (..))
 import Data.Text (pack)
 import Data.Vector (Vector)
@@ -156,7 +157,7 @@ declaration known original@Declaration {name, definition = TypeLambdaOver {param
   where
     under :: Expression scope -> Expression scope
     under = \case
-      Lambda {representation, body} -> Lambda {representation, body = under body}
+      Lambda {representation, parameterLevity, body} -> Lambda {representation, parameterLevity, body = under body}
       Wrap {newtypex, wrapped = wrapped@TypeLambdaOver {constraints = Value {}, result}} ->
         Wrap {newtypex, wrapped = wrapped {result = under result}}
       Unwrap {newtypex, expression, instanciation} -> Unwrap {newtypex, expression = under expression, instanciation}
@@ -173,7 +174,7 @@ declaration known original@Declaration {name, definition = TypeLambdaOver {param
     wrap :: [Representation] -> Expression scope -> Expression scope
     wrap [] expression = expression
     wrap (representation : rest) expression =
-      Lambda {representation, body = wrap rest Call {function = shift expression, argument = lambdaVariable}}
+      Lambda {representation, parameterLevity = Type.lazy, body = wrap rest Call {function = shift expression, argument = lambdaVariable}}
 
 -- |
 -- The arguments an expression is still to be given, if it is a

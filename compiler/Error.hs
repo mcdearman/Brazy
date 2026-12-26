@@ -110,6 +110,7 @@ module Error
     schemeParametersOff,
     strictValueForm,
     strictRecursive,
+    clausePastForall,
     constrainedLevity,
     lazyUnboxed,
     lazyUnboxedField,
@@ -131,7 +132,7 @@ module Error
 where
 
 import Control.Exception (Exception, throw)
-import Data.List (intersperse)
+import Data.List (intersperse, nub)
 import Data.Map (Map)
 import qualified Data.Map as Map
 import qualified Data.Text.Lazy as Lazy (Text)
@@ -342,6 +343,7 @@ data Type
   | NestedStrictness
   | StrictValueForm
   | StrictRecursive
+  | ClausePastForall
   | ConstrainedLevity
   | LazyUnboxed
   | NonLinear
@@ -371,8 +373,11 @@ expected position expect found = errorAt Expected position (mconcat builders)
         fromString " but found ",
         found
       ]
-    tokens = intersperse (fromString ", ") expect
-    many = case expect of
+    -- Two alternatives that start with the same token each expect it, so
+    -- each is said once, where it is first expected.
+    distinct = nub expect
+    tokens = intersperse (fromString ", ") distinct
+    many = case distinct of
       [_] -> mempty
       _ -> fromString "one of "
 
@@ -707,7 +712,12 @@ strictValueForm position =
 strictRecursive :: Position -> a
 strictRecursive position =
   errorAt StrictRecursive position $
-    fromString "a strict local definition is evaluated where its let or where is entered, so it cannot use itself, directly or through other definitions of the same let or where, except inside a lambda or a function with arguments; without the ! it is lazy"
+    fromString "a strict local definition is evaluated where its let or where is entered, so it cannot use itself, directly or through other definitions of the same let or where, the functions it calls among them, even inside their lambdas or arguments; only a strict definition that is itself a lambda or a function with arguments may use itself; without the ! it is lazy"
+
+clausePastForall :: Position -> a
+clausePastForall position =
+  errorAt ClausePastForall position $
+    fromString "this clause binds a parameter past a forall in its function's type, as g n x does for g :: Int -> forall a. a -> a, and it is matched there by itself: were a pattern there not to match, or a guard to be false, the next clause would not be tried, so only the last clause may have patterns there that can fail, or guards; match on them with a case inside one clause instead"
 
 constrainedLevity :: Position -> a
 constrainedLevity position =

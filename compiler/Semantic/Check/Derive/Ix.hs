@@ -172,7 +172,7 @@ through context position typeIndex datax = do
                 held' = [Expression.patternVariableAt' Levity.lazy place | place <- [0 .. count - 1]]
                 function patternx done =
                   Definition.desugar
-                    Definition {definition = Bound {patternx, body = Plain {plain = Done {done}}}}
+                    Definition {definition = Bound {levity = Levity.lazy, patternx, body = Plain {plain = Done {done}}}}
                 to = function matched $ case held' of
                   [one] -> one
                   _ -> tuple held'
@@ -226,7 +226,7 @@ range context position typeIndex datax = do
             `Expression.call` ( method Method.ixRange (shift evidence)
                                   `Expression.call` tuple [shift to `Expression.call` low, shift to `Expression.call` high]
                               )
-        body = Definition.desugar Definition {definition = Bound {patternx = matchTuple 2, body = Plain {plain = Done {done}}}}
+        body = Definition.desugar Definition {definition = Bound {levity = Levity.lazy, patternx = matchTuple 2, body = Plain {plain = Done {done}}}}
     pure $ Generated $ Solved $ TypeLambda.mono Levity.lazy body
 
 -- |
@@ -271,10 +271,12 @@ compared which context position typeIndex datax = do
             Definition
               { definition =
                   Bound
-                    { patternx = matchTuple 2,
+                    { levity = Levity.lazy,
+                      patternx = matchTuple 2,
                       body =
                         Bound
-                          { patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
+                          { levity = Levity.lazy,
+                            patternx = Pattern.Wildcard {startPosition = (), typex = Solved (Pattern.levityOnly Levity.lazy), names = Map.empty, forced = False},
                             body = Plain {plain = Done {done}}
                           }
                     }

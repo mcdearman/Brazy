@@ -2327,7 +2327,30 @@ Planned toggles and TODOs:
       there is no order to get wrong, and so is one whose constructor is an
       operator (`:@`, `:::`), as an operator is: their modules name each of
       their other records in a pragma of its own instead,
-      `{-# UnorderedRecords A, B #-}`
+      `{-# UnorderedRecords A, B #-}`. Dec 26 (recheck): 31 modules that
+      declare records had neither, among them `Core.Arity`, `Status` and
+      `Sequent.FromCore` (whose records of several fields were ordered)
+      and `Core.Tree.Expression`'s `Lambda`; they have it now. The modules
+      that keep a pragma of their own because a record of one field or an
+      operator's is used by position are `Core.Tree.Expression`,
+      `Core.Tree.Evidence`, `Core.Temporary.Definition`,
+      `Graph.StronglyConnected`, `Graph.Topological`, `Semantic.Functor2`,
+      `Semantic.Resolve.Functor2`, `Semantic.Resolve.Binding.Term`,
+      `.Constructor` and `.Type`, `Semantic.Resolve.Canonical`,
+      `Semantic.Shift`, `Semantic.Tree.Body`, `Semantic.Tree.Definition`,
+      `Semantic.Tree.Module`, `Semantic.Unify.Forall` and `Verbose`. The
+      test suite checks it ("Unordered Records" in `tools/test.sh`): a
+      module without the pragma at its top may not declare a record of
+      more than one field that is not an operator and that no pragma of
+      its own names. The `.hs-boot` files, which only GHC reads, follow
+      their modules.
+- [x] A parse error names each token it expected once (Dec 26, recheck).
+      Where two alternatives that the parser tried start with the same
+      token, each said it was expected, so `f :: Int -> )` gave
+      `expected one of "(", "(", "!", "!", "~!"`. `Error.expected` now
+      drops repeats, keeping the order in which they were first expected.
+      Test: `test/bad/parse/ArrowWithoutResult.hs`, whose message "Bad
+      Parse" in `tools/test.sh` checks for repeats.
 - [x] A module may be its body alone, as the report has it: it is then
       `module Main (main) where`. Hazy asked for the header (test
       `headerless-module`, which agrees with GHC)
@@ -2472,24 +2495,63 @@ declaration in a class's default obeys the strict rules.
   strict field that a record leaves out is bottom and is refused
   (`Semantic/Check/ValueForm.hs`, error `StrictValueForm`).
 - A strict local definition, in a `let` or a `where`, may use the other
-  definitions of its group, but it may get back to itself only through a
-  lambda or a function written with its arguments. Any strict definition on
-  a cycle of uses that no lambda breaks is refused where Core is made, with
-  error `StrictRecursive` (`Core.Tree.Declarations.local`). A use counts
-  wherever evaluating the definition could get to it at once: in a lazy
-  constructor field or a function's argument too, and through lazy
-  definitions of the same group. So `xs :: ![Int]; xs = 1 : xs` is refused
-  locally, though the same definition is a value form at the top of a
-  module. The choice: counting lazy positions keeps the rule one line long
-  ("only through lambdas") and keeps every strict local evaluable before the
-  body without building a value that holds itself. The alternative,
-  following laziness of fields and arguments, would accept more programs and
-  needs a demand analysis in the checker.
+  definitions of its group, but it may not get back to itself through them
+  unless it is itself a lambda or a function written with its arguments.
+  The exact rule (`Core.Tree.Declarations.recursive`, error
+  `StrictRecursive`, checked where Core is made): for a strict definition
+  that is not a lambda or a function with arguments, start from everything
+  its right-hand side uses, anywhere in it, inside lambdas and inside the
+  definitions of a `let` or `where` of its own too. A use in a lazy
+  constructor field or a function's argument counts. From each
+  definition of the group reached, follow everything it uses, inside its
+  lambdas and its arguments too. If the walk gets back to the strict
+  definition, it is refused. So:
+  - `a :: !Int; a = f 0; f k = a + k` is refused: `a` calls `f`, and `f`'s
+    body uses `a`. Before Dec 26 this was accepted, since the walk stopped at
+    `f`'s arguments, and it looped at run time (`<<loop>>`). GHC refuses any
+    recursive bang binding.
+  - `a :: !Int; a = let f k = a + k in f 0` is refused, and so is the same
+    with `f` in a `where` of `a`'s own: `f` is defined inside `a`'s
+    right-hand side, so its use of `a` counts though it is inside `f`'s
+    arguments. Before the recheck of Dec 26 the walk started from what `a`
+    uses at once, which stopped at `f`'s arguments, and this looped at run
+    time (test/bad/core `StrictLocalInnerLet`, `StrictLocalInnerWhere`,
+    `StrictWhereInnerLet`).
+  - `xs :: ![Int]; xs = 1 : xs` is refused locally, though the same
+    definition is a value form at the top of a module.
+  - `count :: !(Int -> Int); count k = ... count (k - 1)` is accepted: the
+    walk starts from what `count` uses at once, which is nothing, since it
+    is a function. Strict lambdas may be recursive, and may call lazy
+    functions that call them back.
+  - A strict value may call recursive functions of its group and read lazy
+    values that refer to themselves (`ones = 1 : ones`), as long as none of
+    them gets back to it. Lazy definitions are not checked: they may form
+    any cycle.
+  The choices: following everything a reached definition uses, rather than
+  only what calling or forcing it runs at once, refuses some programs that
+  would run, such as a strict value that reads a lazy pair holding a lambda
+  that uses the value but is never called. It keeps the rule short and
+  needs no analysis of which functions are called; it is what "forced in a
+  non recursive topological order" asks for, since every strict value is
+  then made after everything it could need and is on no cycle. Counting
+  lazy positions where the walk starts likewise keeps every strict local
+  evaluable before the body without building a value that holds itself.
+  Starting from everything a strict value's right-hand side uses, rather
+  than from what it uses at once and then from the definitions of its own
+  `let`s, also refuses a strict value that only holds a lambda using it, as
+  `a :: !(Maybe (Int -> Int)); a = Just (\k -> k + fromJust a 0)`. A
+  strict value is made before anything can refer to it, so such a lambda
+  could not capture it by value anyway; the only alternative, a lambda
+  that holds a thunk of the value, is what a lazy definition is for.
+  The alternative, following laziness of fields and arguments and which
+  functions are called, would accept more programs and needs a demand
+  analysis in the checker. GHC is stricter still: it refuses a recursive
+  strict lambda too.
 - Strict locals are evaluated where the `let` is entered, each after the
   definitions it uses, through lambdas too, so that a function of the group
   that one of them calls finds what it uses already evaluated; definitions
   that use each other only through lambdas keep the order they are written
-  in (`Core.Tree.Declarations.forced`, used by `Sequent.FromCore`). Before,
+  in (`Core.Tree.Declarations.groups`, used by `Sequent.FromCore`). Before,
   they were forced in the order they were written.
 - A local whose levity is a variable, as in a class's default where the
   class's variable is the levity, counts as strict for these rules, since it
@@ -2511,6 +2573,19 @@ declaration in a class's default obeys the strict rules.
 - The check for local cycles is where Core is made, not in the checker,
   because only Core has the uses in a form small enough to walk; so
   `--check` alone does not report it, as with `InvalidInline`.
+- Every declaration of a program's own modules is checked when the program
+  is compiled, with `--run-axcut`, `--native` or the debug outputs, as
+  `--check` checks them (Dec 26, recheck; `Main.checkOwn`). Before, only
+  what the program reached was checked there, since checking is worked out
+  when it is wanted: a type nothing used with a kind error,
+  `!(forall x. !x)` in a field, or `~!s` on a constrained field was
+  accepted, while `--check` refused it. The packages a program uses were
+  checked when they were packed and are not checked again. Tests
+  `test/bad/core/UnusedKindError.hs`, `UnusedNestedStrictness.hs` and
+  `UnusedConstrainedLevity.hs`. It costs nothing that can be measured:
+  compiling every run test to AxCut, one after the other with the compiler
+  before and after, took 798.7 s before and 795.7 s after in all, on a
+  shared machine; most of a program's own modules is reached anyway.
 - [x] Carry strategies through Core into Sequent. Two places, as the
       design above says: what a strict binder holds is never a thunk.
   - A strict local definition that is a group of its own (it uses no
@@ -2529,9 +2604,10 @@ declaration in a class's default obeys the strict rules.
     it needs, and one that gets back to itself, or is in a group of more
     than one, has no value and stops the program with `<<loop>>`, as
     `Sequent.FromCore.entering` does where a `let` has local instances
-    (chosen when this was merged with K4 to K6). One that uses itself
-    other than through a lambda is refused at compile time already
-    (`StrictRecursive`), so this is only met through a lambda, where a
+    (chosen when this was merged with K4 to K6). One that gets back to
+    itself through the other definitions of its group is refused at compile
+    time already (`StrictRecursive`), so this is only met through a lambda
+    inside its own body, where a
     boxed strict local would be a thunk forced after its group. The
     alternative would be to refuse any unboxed local in such a group.
   - A lambda at the head of a definition binds a parameter by value where
@@ -2547,20 +2623,68 @@ declaration in a class's default obeys the strict rules.
     lambdas at its head, so they are bound by value by the same rule and
     hand values on; the clauses of a definition with different numbers of
     arguments are called with its own parameters; a function that is put
-    where it is called (`inline`) is compiled as a lambda that binds by
-    need; `Sequent.Hoist` makes captured names parameters by need, which
-    may hold values; and `Sequent.Inline` only writes an argument in place of
-    a by-value parameter when it is a name or a number, which here is a
-    name bound by value. A binder by need may always be given a value, so
-    anywhere the type is not known, as in an instance's method or a lambda
-    inside an expression, the parameter stays by need.
-  - Test `strict-values`; `tools/test.sh` checks with `--debug-sequent`
-    that its strict parameter and its strict local are never forced (with
-    the compiler before this, the parameter was forced on each use).
-  - What is not done: a class method's parameters (`m :: !a -> Int`) are
-    bound by need in the instances' definitions, as the method's type is not
-    looked at there; and a lambda that is not at the head of a definition,
-    as one a `case` gives back, binds by need.
+    where it is called (`inline`) is called with what its callers
+    evaluated, as any function of its type is; `Sequent.Hoist` makes
+    captured names parameters by need, which may hold values; and
+    `Sequent.Inline` only writes an argument in place of a by-value
+    parameter when it is a name or a number, which here is a name bound by
+    value.
+  - Every other lambda binds a strict parameter by value too (Dec 26,
+    after the first version above left them by need): one in a method of
+    an instance and in a class's default, one given to a function or given
+    back by one, one in a `let` or a `where` written `f = \x -> ...`, and a
+    `\case`. Each lambda in Core says at what levity it is given its
+    parameter (`Core.Tree.Expression.parameterLevity`). The checker knows
+    it where it takes apart the type the lambda is checked against
+    (`Semantic.Check.Arrow.bound`, and for a `\case`
+    `Semantic.Check.Arrow.parameter`), keeps it in the checked tree (the
+    `levity` of a lambda, of each further parameter and of each parameter
+    of a function's clause), and it is solved with the rest of the types.
+    It is the levity the callers see, since a strict function and a lazy
+    one are never used for each other, so a lambda is bound by value
+    exactly where every call of it evaluates first; it is the same
+    reasoning as for the head of a definition, with the lambda's own type
+    in place of the definition's. A lambda the compiler writes itself says
+    lazy (the alternatives of a `case`, the functions a comprehension or a
+    derived instance is made of, the parameters `Core.Eta` adds), and the
+    coercion that takes a name at the types it is used at is lazy too,
+    since it is called with what it coerces as it is. Where the definition's
+    type and the lambda's both say something the parameter is by value if
+    either says strict (`Sequent.FromCore.lambdaWith`); the definition's
+    type now also reaches through a definition with nothing before its `=`
+    (`f = \x -> ...`), which the first version missed.
+  - A class's default whose parameter is at the class's levity
+    (`m :: Choice s -> ~!s Int -> Int`) is bound by value in an instance at
+    `Strict` and by need in one at `Lazy`: the lambda's levity is the
+    variable `s`, which becomes `Strict` or `Lazy` where the default is
+    put in each instance. It is sound because every call of such a method
+    knows its levity: one outside the class needs it known (the checker's
+    `Mismask` error, "needs to have a precise type"), and one in a
+    default is put in each instance with the default, where the argument
+    is named at the instance's levity and so evaluated first
+    (`Semantic.EvaluatedAt`). What stays by need is a function at the top
+    of a module whose parameter has a levity of its own,
+    `f :: ~!s Int -> Int`: it is one function for every levity its callers
+    give, and some give it lazily. Binding it by value would need a copy
+    of it at each levity, which is the levity monomorphisation that is not
+    built.
+  - Inside such a lambda the checker still takes the parameter as what may
+    not have been evaluated where its levity is not known when the lambda
+    is checked, as before; only the code made for it changes. A `\case`
+    was refused where a strict function was wanted (it was checked against
+    a plain arrow); it is now checked against the arrow it is given, as a
+    lambda is, and matches what it is given without forcing it.
+  - Tests `strict-values` and `strict-parameters`; `tools/test.sh` checks
+    with `--debug-sequent` that their strict parameters and strict locals
+    are never forced: the parameter of a top-level function, of an
+    instance's method, of a class's default put in an instance at `Strict`
+    (at the plain strict levity and at the class's), of a lambda in a `let`
+    and in a `where`, of a lambda and a `\case` given to a function, and of
+    a lambda that a function gives back, and a strict local in a `where`
+    and in an instance's method. With the compiler before this, each of
+    those parameters but the top-level function's was bound by need and
+    forced where it was used (and the `\case` was refused); the strict
+    locals were values already.
 - [ ] Tests that tell by need from by name by counting evaluations, since
       their output is otherwise the same
 - [ ] Multi-argument functions: a function of known arity called with all its
@@ -3166,6 +3290,45 @@ is one that nothing else holds. Reuse wants the second.
           reference to a place, and the places themselves, which were
           blocks of the heap.
 
+  - [x] A7. Regions stay of kind `Type` (Dec 26, recheck). A kind of its
+        own, `Region`, was built and then taken out again, so `ST Int ()`
+        and `ST (Int \/ Bool) ()` are still accepted.
+
+        Why: GHC gives the `s` of `ST s` kind `Type`, so code written for
+        GHC with standalone kind signatures says `s :: Type`. Hazy's own
+        source does: `type Logical :: Kind.Type -> Environment ->
+        Kind.Type` holds an `STRef s`, and with a `Region` kind the CI
+        check `tools/upstream.sh`, which compiles Hazy's compiler from its
+        own unchanged source, failed with "couldn't match `Region` with
+        `Type`" at `compiler/Semantic/Check/Binding/Local.hs`. A `Region`
+        kind also refused a type whose region parameter nothing it holds
+        says, as `data STRef s a` with no constructors, unless it had a
+        kind signature naming `Region`, which GHC programs never write.
+        Brazy's rule is that its experiments do not change what Haskell
+        programs mean, so a program that GHC takes keeps compiling.
+
+        What it costs: `ST Int a`, or an action whose region is an
+        operator applied to types that are not regions, is accepted. Such
+        an action can never be run by `runST`, which quantifies over its
+        region, nor by `region` or `arena`, whose inner region is fresh,
+        so nothing unsound comes of it: it is a type that no program can
+        use, as `Maybe Maybe` would be if kinds were not checked.
+
+        Alternatives considered:
+        - A kind `Region`, beside `Levity` and `Multiplicity`, with the
+          operators, `Nowhere`, `Everywhere` and `RealWorld` of it and `ST`
+          and `Pointer` of `Region -> Type -> Type` (the one built, PR 174).
+          Turned down for the reasons above.
+        - A `Region` kind only under a pragma. Impossible: `ST`'s kind is
+          one thing shared by every module, those with the pragma and
+          those without, so a module that writes `s :: Type` and one that
+          writes `s :: Region` could not pass the same `STRef` between
+          them.
+        - `Region` as a sub-kind of `Type`, so that `s :: Type` is still
+          accepted. Then `Int` is of kind `Type` and `ST Int` is legal
+          again, which was all that the kind refused, so there is no gain
+          for the cost of sub-kinding in the unifier.
+
   Not done: arrays in a region; and regions for values other than places,
   such as the constructors an action builds, which would need the code
   generator to allocate from a region's memory where the checker says a
@@ -3271,6 +3434,38 @@ newtypes and even more with PTIAT".
         `Just id :: Maybe (forall a. a -> a)`, `pair $ id`, `map pair []`
         and `map pair [id, \x -> x]` work, and `strictF $ 3` works by
         subsumption.
+
+      - A definition may bind parameters past such a `forall` (Dec 26,
+        recheck): `g :: Int -> forall a. Show a => a -> String;
+        g n x = show n ++ show x`, as GHC allows. Where a clause, or a
+        lambda, still has parameters when the type it is checked against
+        is a `forall`, the rest of it is checked as an expression of that
+        type: the `forall`'s variables are rigid and its constraints given,
+        as for any expression at such a type (`Semantic.Check.Go.Function`,
+        `Semantic.Check.Go.Lambda`). For a lambda the rest is the lambda of
+        the parameters that are left; for a clause it is a `\case` of one
+        alternative for each parameter that is left, the last leading to
+        the clause's right-hand side, `where` and guards included. Several
+        foralls one after another work the same way. Tests: run test
+        `forall-right-arguments` (output the same as GHC 9.12.4's), and
+        `test/bad/check/ClausePastForall.hs`.
+
+        The choice, and what it costs: the clauses of a function are
+        matched one after another, and this way a clause's patterns past
+        the `forall` are matched after the clause was chosen by the ones
+        before it, so a pattern there that does not match, or a guard
+        that is false, would not lead to the next clause, as it does in
+        GHC. So only the last clause may have patterns past the `forall`
+        that can fail (a constructor's, even of a type of one constructor,
+        or a literal) or guards; another is refused with its own error,
+        `ClausePastForall`, which says to match with a `case` inside one
+        clause. GHC's way, matching every clause after all the arguments,
+        needs the evidence of the `forall` to be bound outside the
+        patterns that come before it, which in Core means moving a scope of
+        types out past scopes of patterns. Core's moves of scopes
+        (`Semantic.Shift.Category`) have no such move; adding one to every
+        kind of index was more than this item was worth, and nothing that
+        GHC accepts is given another meaning: it is accepted or refused.
 
       Choices made here. Brazy's unifier lets a type not worked out yet
       become a polymorphic one even outside Quick Look (it already let one

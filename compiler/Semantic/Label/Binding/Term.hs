@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- What is kept of a term declaration to print it back as syntax: its
 -- qualified name, or, for the value a pattern binding shares among its

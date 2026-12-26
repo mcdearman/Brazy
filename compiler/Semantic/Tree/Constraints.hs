@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- The context of a type scheme: the class constraints it lists, or else
 -- how a value of the type is evaluated: 'Lazy' when no context is written,

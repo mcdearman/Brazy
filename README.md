@@ -104,6 +104,12 @@ Only the program's own modules are compiled. The packages it loads were
 compiled when they were made, and are linked in. `--whole` compiles everything
 together instead.
 
+Compiling a program, natively or with `--run-axcut`, checks every declaration
+of its own modules, as `--check` does, whether the program uses it or not. A
+type that nothing uses is refused if it has a kind error, and so is a field
+such as `!(forall x. !x)`. The packages it uses were checked when they were
+packed.
+
 Memory is freed by counting references, and by nothing else: there is no
 garbage collector. Counting cannot free a value that holds itself, so the
 compiler makes none. A value in a `let` or a `where` that refers to itself
@@ -387,7 +393,9 @@ A strict function and a lazy one are different types, either way round:
 `map strictF xs` is refused, as Freddy put it, "the types don't match".
 The error says so and suggests a lambda, `\x -> strictF x`, which is a
 lazy function that calls the strict one, and evaluates the element only
-when it is applied:
+when it is applied. A lambda or a `\case` is strict or lazy as the type it is
+checked against says. One bound with no signature is worked out from itself
+alone, and is lazy:
 ```haskell
 strictF :: !Int -> Int
 strictF x = x + 1
@@ -435,6 +443,20 @@ variable that has to be polymorphic is known to be before the arguments
 that need it are checked (Quick Look). A field written
 `T (forall a. a -> a)` is still a polymorphic field (see "Polymorphic
 Components").
+
+A definition may bind parameters past such a `forall`, in a clause or in a
+lambda, and the `forall`'s constraints are given there:
+```haskell
+shown :: Int -> forall a. Show a => a -> String
+shown n x = show n ++ show x
+
+main = putStrLn (shown 1 True)          -- 1True
+```
+The rest of such a clause is matched only after the clause has been chosen
+by its patterns before the `forall`. So only the last clause of a function may
+have patterns past the `forall` that can fail, or guards. Another clause that
+has them is refused (`ClausePastForall`); a `case` inside one clause does the
+same job.
 
 ### Anonymous Newtypes
 * Toggleable: False, since `newtype` is a keyword that no Haskell 2010
@@ -522,11 +544,15 @@ limited:
   holds for record syntax as for positional arguments, field by field.
   `x :: !Int; x = 1` is fine; `x = y`, `x = x` and `x = length []` are not.
 - In a `let` or a `where`, a strict definition may use the others of its
-  group, but it may get back to itself only through a lambda or a function
-  with arguments. `let x :: !Int; x = x` is refused at compile time, and so
-  is a cycle through other definitions, lazy ones included. Strict locals
-  are evaluated when the `let` is entered, each after the definitions it
-  uses, whatever order they are written in.
+  group, but it may not get back to itself through them, not even through
+  the body of a function it calls. `let x :: !Int; x = x` is refused at
+  compile time, and so are a cycle through other definitions, lazy ones
+  included, and `a :: !Int; a = f 0; f k = a + k`. Only a strict definition
+  that is itself a lambda or a function with arguments may use itself, as
+  `count :: !(Int -> Int); count k = ... count (k - 1)` does. Lazy
+  definitions may use each other as they like. Strict locals are evaluated
+  when the `let` is entered, each after the definitions it uses, whatever
+  order they are written in.
 - Where the levity is a variable, as with `~!s` in a class's default, the
   strict rules apply, since it may turn out strict:
 
@@ -563,9 +589,16 @@ choose a n = if n == 0 then a else if n > 5 then 0 else choose a (n - 1)
 -- @Main.choose.direct = fun(!a, !c; d). ... <a | d> ...   (no force of a)
 ```
 
-The parameters of a class method's instances, and of a lambda that is not at
-the head of a definition, are still bound lazily. A value of an unboxed type
-is always bound this way, as its words (see "Unboxed Types").
+This holds of a strict parameter wherever its function is: in a method of an
+instance, in a class's default, in a lambda given to a function or given back
+by one, in a lambda bound in a `let` or a `where`, and in a `\case`, which can
+be a strict function as a lambda can. Each lambda's parameter is strict where the type it
+is checked against says so. A class's default whose parameter is at the
+class's levity, `m :: Choice s -> ~!s Int -> Int`, binds it by value in an
+instance at `Strict` and lazily in one at `Lazy`. What still binds lazily is a
+function whose parameter has a levity of its own, `f :: ~!s Int -> Int`: it is
+one function for every levity, and some callers give it a thunk. A value of an
+unboxed type is always bound by value, as its words (see "Unboxed Types").
 
 ### Unboxed Types
 * Module: `GHC.Exts`, and `Data.Kind` for `TYPE` and `Representation`
@@ -693,14 +726,17 @@ may touch. A region is a Boolean expression, and all of it can be written:
 | `Everywhere` | true | the whole region |
 
 The checker makes two regions the same by Boolean unification, as Aith did:
-two regions are the same if they have the same places whatever the regions
-that stand for themselves are. So an action of `ST (r \/ s)` runs where the
+two regions are the same if they hold the same places whatever places their
+region variables stand for. So an action of `ST (r \/ s)` runs where the
 state is `s \/ r` or `r \/ t \/ s`, `ST (r \/ r)` is `ST r`, and the laws of
 a Boolean algebra hold: `r /\ Not r` is `Nowhere`, `r \/ Not r` is
 `Everywhere`, `Not (Not r)` is `r`, and `Not (r \/ s)` is `Not r /\ Not s`.
 A region is a type of kind `Type`, as the state is in GHC, and only regions
 written with these are worked out this way, so code written for GHC's `ST`
-means what it did.
+means what it did. A kind of its own would have broken programs that GHC
+takes, whose kind signatures say `s :: Type`; the cost is that `ST Int a` is
+accepted, though no such action can ever be run, since `runST` takes an
+action of every region.
 
 An error shows a region the checker worked out in the same syntax, so a type
 it shows can be written back as a signature. For example, it works out that
@@ -746,8 +782,6 @@ leak = do
   p <- region (new 1) -- refused: the place would leave its region
   read p
 ```
-
-With `{-# LANGUAGE Regions #-}`, `a -[s]> b` is an ST arrow" with this
 
 With `{-# LANGUAGE Regions #-}`, `a -[s]> b` is an ST arrow, a function whose
 result is an action in the region `s`. It is the compiler's own type, as
@@ -1396,20 +1430,12 @@ of each parameter of the type that it can be asked of.
 
 # Deviations:
 ## Bugs
-These are deviations that will are planned to get fixed at some point.
+These are deviations that are planned to be fixed at some point.
 
-### Deriving clauses require the class of every parameter that is a type of values
-
-A `deriving` clause is taken as `deriving instance` with the class required
-of each of the type's parameters whose kind is the kind the class takes. So
-nothing is required of a parameter that stands for a type that takes
-arguments, or for something that is not a type of values at all. But the
-class is required of a parameter that is the type of nothing the value
-holds, which Haskell would not require. For that, write the
-`deriving instance` out with what it requires.
+None are known at the moment.
 
 ## Intentional
-These are deviations that are unlikely to be fixed in the the near future.
+These are deviations that are unlikely to be fixed in the near future.
 
 ### No orphan instances
 Hazy does not support orphan instances. All instance declarations must have
