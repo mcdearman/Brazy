@@ -2276,9 +2276,10 @@ Questions his specification leaves open, and what Brazy does:
 ### Unboxed types and struct
 
 Freddy's view (review of Dec 24): `Int` and `Double` should always be boxed
-as far as the types go, with `Int#` and `Double#` as the unboxed types.
-Unboxing `Int` itself would be representation polymorphism on the arrow,
-which he is less sure of. He would like a C-like `struct`.
+as far as the types go, with `Int#` and `Double#` as the unboxed types. He
+would like a C-like `struct`. On Dec 26 he added the point the rest hangs on:
+the unboxed types have to have kinds of their own, or `share :: a -> (a, a)`
+could be given an `Int#`, and a struct that is always boxed is only `data`.
 
 - [x] K1. `Int#` and `Double#`, in `GHC.Exts` of the runtime package
       (README, "Unboxed Types"). An `Int#` is the value of an `Int` and a
@@ -2287,10 +2288,9 @@ which he is less sure of. He would like a C-like `struct`.
       are a force. A value of one is never a thunk: a name for one is bound
       strictly (`!Int# -> Int#`, `x :: !Int#`, a bang pattern in a case or
       a function) and a field of one is strict, or `LazyUnboxed` is
-      reported. Both have kind `Type` and may fill a type variable, since
-      they are held as words as everything is; so `[Int#]` is allowed,
-      unlike GHC, and a value there may be in a thunk, which the primitives
-      evaluate as they evaluate any argument. Names may end in `#`
+      reported. Both had kind `Type` at first and could fill a type
+      variable, so that `[Int#]` was allowed; that was wrong, and K4 gave
+      them kinds of their own. Names may end in `#`
       (GHC's `MagicHash`, always on); `3#` and `2.5##` are literals, in
       patterns too, checked as the `Int` or `Double` they are the value of.
       The primitives are GHC's names, written over the ones `Int` and
@@ -2332,16 +2332,64 @@ which he is less sure of. He would like a C-like `struct`.
     is not unboxed itself, as `Int#` is. A struct given in registers is
     representation on the arrow, K4.
   - A struct of a local scope is held as data with strict fields is.
-  - A field of a struct is not another struct, and a struct is not taken
-    apart in place when it is matched right where it is made, as data is.
+  - A struct is not taken apart in place when it is matched right where it
+    is made, as data is.
   - Each field read borrows the struct, so a struct used more than once is
     shared and given up around each read.
-  - `boxDouble . vy` is refused, as any composition with a function of a
-    strict arrow is: `!a -> b` is not `a -> b`. `\v -> boxDouble (vy v)` is
-    what works
-- [ ] K4. Representation polymorphism, once Freddy's picture of it is
-      complete. Until then a `Double#` given to another function goes in
-      a block, as a `Double` does.
+- [x] K4. Representation polymorphism in the types (README, "Kinds" and
+      "Representation Polymorphism"). `TYPE r` is the kind of the types whose
+      values are kept as `r`, `r` is a type of the kind `Representation`, and
+      `Type` is `TYPE Boxed`. The other representations are `RawInt`,
+      `RawDouble`, and for a struct `Fields r s` and `NoFields`, so a
+      struct's kind says what its fields are. In Core, `Small` of a kind is
+      given the representation. What follows from it:
+  - A type variable has kind `Type` unless its `forall` says otherwise, so
+    `[Int#]`, `share 1#`, a class instance for `Int#` and a newtype of one
+    are refused (`RepresentationError`, bad tests `Unboxed*`, `StructList`).
+  - `forall (r :: Representation) (a :: TYPE r).` is polymorphic in it.
+    `($)`, `(.)`, `(&)`, `($!)`, `error` and `throw` are (test
+    `representation`).
+  - A representation has to be known wherever a value is bound, given
+    evaluated, or held: `VaryingRepresentation` otherwise. A function may
+    give, and pass on to what called it, something it does not know the
+    representation of, since it never has it in hand.
+  - One that is not written is never inferred to vary. It is worked out, and
+    is `Boxed` where nothing says.
+  - A struct may hold a struct, or anything boxed.
+  - `!a -> b` is still not `a -> b`, so `boxDouble . vy` is refused for the
+    strictness of its arrows, not for its representations.
+- [ ] K5. The representation in the generated code. A value of an unboxed type
+      is given to a function, given back, captured and held as its 64 bits,
+      never in a block, and its kind is what says it is not counted. Until
+      then an `Int#` is held as an `Int` is, and a `Double#` that goes from one
+      function to another goes in a block.
+- [ ] K6. A struct as its fields side by side, given to a function and given
+      back in a register for each, with no block. Until then a struct is a
+      block of its own kind, as K3 has it.
+
+What K4 to K6 choose, and what else they could have chosen:
+
+- **`Type` is `TYPE Boxed`, with no kind above both.** So a type variable is
+  always boxed unless it is written not to be. The other way is a kind that
+  `Type` and `TYPE RawInt` are both below, which would let some functions take
+  either without being written for it, at the price of subkinding, or of
+  inferring a representation for every function and compiling most of them
+  many times.
+- **A representation is a type of a kind of its own**, as `Levity` is, and
+  not a second argument to every arrow. The arrow does not change: how what it
+  is given is passed is read from the kind of the parameter's type.
+- **An unboxed value is still written `!Int#`.** An arrow `Int# -> Int#` could
+  have been read as passing a value, since there is no other way to pass one.
+  Brazy asks for the `!`, so that one arrow always means one thing, and so that
+  a scheme says how it is evaluated and a kind only how it is kept.
+- **A struct's representation is a list of its fields', nested.** `Fields r
+  (Fields s NoFields)` can be polymorphic in one field. A builtin list,
+  `Fields [r, s]`, reads better, and needs lists of representations in types.
+- **`Int#` is all 64 bits, and `Int` is 63.** The alternative is to keep the
+  tag, so that boxing is nothing. That makes an `Int#` a second name for an
+  evaluated `Int`, and a value that is not counted only because a bit in it
+  says so. With 64 bits, `boxInt` is a shift and an `or`, and drops the top
+  bit of a number that needs it, and `unboxInt` is a shift.
 
 ### Linearity and uniqueness
 
@@ -2527,7 +2575,7 @@ is one that nothing else holds. Reuse wants the second.
 - **Regions and uniqueness in the type system.** A thunk can outlive the scope
   that made it. Aith was strict and did not face this. Brazy's answer for
   regions is that what leaves a region is an action's result, whose type may
-  not name the region (A1 to A3); its answer for uniqueness is R3's, that a
+  not name the region (A1 to A3); its answer for uniqueness is R2's, that a
   thunk cannot capture a unique value.
 - **How experiments are switched on.** An extension that changes what a
   Haskell 2010 program means has a pragma (U1, T1). One that only accepts
