@@ -5,6 +5,7 @@
 -- checking is done.
 module Semantic.Unify.Solve where
 
+import Data.Traversable (for)
 import Control.Monad (ap, liftM)
 import Control.Monad.ST (ST)
 import Core.Tree.Constraint (ConstraintF (..))
@@ -109,10 +110,11 @@ instance SolveType TypeF where
       universe <- solveWith context category position universe
       pure $ Type.Type universe
     Type.Constraint -> pure Type.Constraint
-    Type.Small -> pure Type.Small
+    Type.Small representation -> Type.Small <$> solveWith context category position representation
     Type.Large -> pure Type.Large
     Type.Universe -> pure Type.Universe
     Type.Levity -> pure Type.Levity
+    Type.Representation -> pure Type.Representation
 
 instance SolveType ConstraintF where
   solveWith context category position Constraint {classx, head, arguments} = do
@@ -129,11 +131,15 @@ instance SolveType ConstraintsF where
       pure Value {levity}
 
 instance (SolveType typef) => SolveType (ForallOver typef) where
-  solveWith context category position ForallOver {parameters, constraints, result} = do
-    parameters <- traverse (solveWith context category position) parameters
+  solveWith context category position ForallOver {parameters, constraints, equations, result} = do
+    parameters <- traverse (solveWith context (Shift0.Shift Shift0.:. category) position) parameters
     constraints <- solveWith context category position constraints
+    equations <- for equations $ \(left, right) -> do
+      left <- solveWith context (Shift0.Shift Shift0.:. category) position left
+      right <- solveWith context (Shift0.Shift Shift0.:. category) position right
+      pure (left, right)
     result <- solveWith context (Shift0.Shift Shift0.:. category) position result
-    pure ForallOver {parameters, constraints, result}
+    pure ForallOver {parameters, constraints, equations, result}
 
 type SolveEvidence :: (Kind.Type -> Kind.Type -> Environment -> Kind.Type) -> Constraint
 class SolveEvidence evidencef where

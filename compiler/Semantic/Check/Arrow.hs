@@ -32,9 +32,17 @@ parameter context position typex =
     Just (scheme, resultType) -> pure (EntryInstance.given position scheme, resultType)
     Nothing -> do
       parameterType <- Unify.fresh Core.typex
-      resultType <- Unify.fresh Core.typex
+      resultType <- freshResult
       Unify.unify context position typex (parameterType -#> resultType)
       pure (EntryInstance.given position (Forall.mono Core.lazy parameterType), resultType)
+
+-- |
+-- What a function gives, when nothing is known of it: a type whose values
+-- may be kept in any way.
+freshResult :: ST s (Unify.Type s scope)
+freshResult = do
+  representation <- Unify.fresh Core.representation
+  Unify.fresh (Core.represented representation)
 
 -- |
 -- Check the pattern for a function's parameter against what the function's

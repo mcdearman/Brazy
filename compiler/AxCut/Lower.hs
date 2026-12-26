@@ -26,7 +26,8 @@ import qualified Data.Set as Set
 import Data.Text (Text, pack, unpack)
 import Generate.Global (Global)
 import qualified Sequent.Runtime as Runtime (helperGlobal)
-import qualified Sequent.Tree as Tree (Literal (Int), free)
+import qualified Sequent.Primitive as Primitive (bare)
+import qualified Sequent.Tree as Tree (Literal (Bits, Int), free)
 import Sequent.Tree
   ( Alternative (..),
     Binder (..),
@@ -35,6 +36,8 @@ import Sequent.Tree
     Program (..),
     Statement (..),
     Strategy (..),
+    raw,
+    structTag,
   )
 
 lower :: Program -> AxCut.Program
@@ -154,7 +157,7 @@ focus supply = \case
         body <- focus supply body
         pure $ Primitive primitive arguments (MuTilde binder body)
       _ -> do
-        value <- fresh supply "v"
+        value <- (if Primitive.bare primitive then raw else id) <$> fresh supply "v"
         body <- focus supply (Cut (Variable value) consumer)
         pure $ Primitive primitive arguments (MuTilde (byNeed value) body)
   statement@(Cut producer consumer) -> case (producer, consumer) of
@@ -188,11 +191,25 @@ focus supply = \case
     (_, MuTilde binder body) -> do
       body <- focus supply body
       bound supply producer binder body
+    -- A struct is given to its consumer as its fields.
+    (Constructor tag fields, Covariable _)
+      | tag == structTag ->
+          naming supply fields $ \fields -> pure $ Cut (Constructor tag fields) consumer
+    (Constructor tag fields, Case [Alternative _ binders body] _)
+      | tag == structTag ->
+          focus supply $ foldr (\(binder, field) rest -> Cut field (MuTilde binder rest)) body (zip binders fields)
     _ -> do
-      name <- fresh supply "x"
+      name <- named' supply producer
       focus supply $ Cut producer (MuTilde (byNeed name) (Cut (Variable name) consumer))
   where
     alternative (Alternative tag binders body) = Alternative tag binders <$> focus supply body
+
+-- |
+-- A name for what a producer gives.
+named' :: Supply s -> Producer -> ST s Text
+named' supply = \case
+  Literal (Tree.Bits _) -> raw <$> fresh supply "x"
+  _ -> fresh supply "x"
 
 -- |
 -- The most arguments a function that is not known is given together.
@@ -224,6 +241,10 @@ standing :: Supply s -> Consumer -> ST s Consumer
 standing supply = \case
   consumer@(Covariable _) -> pure consumer
   MuTilde binder body -> MuTilde binder <$> focus supply body
+  Case [Alternative tag binders body] _
+    | tag == structTag -> do
+        body <- focus supply body
+        pure $ Case [Alternative tag binders body] Nothing
   consumer -> do
     name <- fresh supply "x"
     MuTilde (byNeed name) <$> focus supply (Cut (Variable name) consumer)
@@ -246,7 +267,7 @@ naming supply producers continue = case producers of
   [] -> continue []
   producer@(Variable _) : rest -> naming supply rest (continue . (producer :))
   producer : rest -> do
-    name <- fresh supply "x"
+    name <- named' supply producer
     body <- naming supply rest (continue . (Variable name :))
     bound supply producer (byNeed name) body
 
@@ -346,6 +367,7 @@ joined consumer = go
       Halt -> True
       Abort -> True
       Cut (Variable _) (Covariable _) -> True
+      Cut (Constructor _ _) (Covariable _) -> True
       Cut (Variable _) (MuTilde _ body) -> go body
       Cut (Variable _) (Case alternatives otherwise) ->
         and [go body | Alternative _ _ body <- alternatives] && all go otherwise
@@ -361,7 +383,7 @@ joined consumer = go
       -- A consumer made inside is one more place to go to, if it is not
       -- made either; otherwise it would hold this one. If it goes to this
       -- one, nothing else inside goes to this one: it would be held twice.
-      Cut (Mu inner first) (MuTilde _ outer) ->
+      Cut (Mu inner first) consuming | Just (_, outer) <- taking consuming ->
         if Set.member consumer (Tree.free outer)
           then Set.notMember consumer (Tree.free first) && joined inner first && go outer
           else go first
@@ -391,6 +413,15 @@ patternMatchFail =
     consumer = pack "never%"
     function = pack "patternMatchFail%"
 
+-- |
+-- What a consumer that is given a value names, and what it goes on to do: one
+-- name for a value, or one for each field of a struct.
+taking :: Consumer -> Maybe ([Text], Statement)
+taking = \case
+  MuTilde Binder {name} body -> Just ([name], body)
+  Case [Alternative tag binders body] _ | tag == structTag -> Just ([name | Binder {name} <- binders], body)
+  _ -> Nothing
+
 named :: Producer -> Text
 named = \case
   Variable name -> name
@@ -403,6 +434,8 @@ linearly = \case
   -- A value to its consumer.
   Cut (Variable value) (Covariable consumer) ->
     leaving [value, consumer] (AxCut.Invoke AxCut.Return)
+  Cut (Constructor tag fields) (Covariable consumer)
+    | tag == structTag -> leaving (map named fields ++ [consumer]) (AxCut.Invoke AxCut.Return)
   Cut (Variable old) (MuTilde Binder {name = new} body) ->
     renamed new old (linearly body)
   Cut (Variable scrutinee) (Case alternatives otherwise) ->
@@ -439,10 +472,10 @@ linearly = \case
   Cut (Constructor tag fields) (MuTilde Binder {name} body) ->
     binding (map named fields) name (AxCut.Let name tag (length fields)) (linearly body)
   -- What consumes the value is the rest: an object that takes the value.
-  Cut (Mu covariable inner) (MuTilde Binder {name} outer) ->
+  Cut (Mu covariable inner) consumer | Just (names, outer) <- taking consumer ->
     let Linear {free = innerFree, build = innerBuild} = linearly inner
         Linear {free = outerFree, build = outerBuild} = linearly outer
-        capturedSet = Set.delete name outerFree
+        capturedSet = outerFree Set.\\ Set.fromList names
         before = Set.delete covariable innerFree
      in Linear
           { free = before <> capturedSet,
@@ -454,8 +487,8 @@ linearly = \case
                       { kind = if joined covariable inner then AxCut.Join else AxCut.Closure,
                         captured,
                         method = AxCut.Return,
-                        parameters = [name],
-                        body = outerBuild (name : captured),
+                        parameters = names,
+                        body = outerBuild (names ++ captured),
                         whole = Nothing
                       }
                in arrange environment (same (kept ++ captured)) $

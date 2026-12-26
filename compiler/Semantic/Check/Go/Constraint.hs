@@ -2,7 +2,8 @@
 -- |
 -- A class constraint in a context, a class applied to a type variable and
 -- then to other types, checked against the class's kind into what solving it
--- gives. A constraint that two types are equal is not supported here.
+-- gives; or a constraint that two types are equal, checked to be of one
+-- kind.
 module Semantic.Check.Go.Constraint where
 
 import Control.Monad.ST (ST)
@@ -13,7 +14,6 @@ import Data.Foldable (toList)
 import Data.List.Reverse (List (Nil, (:>)))
 import qualified Data.List.Reverse as Reverse
 import qualified Data.Vector.Strict as Strict.Vector
-import Error (unsupportedFeatureEqualityConstraints)
 import qualified Semantic.Check.Binding.Local as LocalBinding
 import Semantic.Check.Context (Context (..))
 import qualified Semantic.Check.Context as Context
@@ -72,4 +72,13 @@ check
             head,
             arguments
           }
-check _ Equality {startPosition} = unsupportedFeatureEqualityConstraints startPosition
+-- Two types said to be the same have to be of the same kind.
+check context Equality {startPosition, left, right} = do
+  universe <- Unify.fresh Core.universe
+  kind <- Unify.fresh (Core.typeWith universe)
+  left <- Type.check context kind left
+  right <- Type.check context kind right
+  pure $ do
+    left <- left
+    right <- right
+    pure Solved.Equality {startPosition, left, right}

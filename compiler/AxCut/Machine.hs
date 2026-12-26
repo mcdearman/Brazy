@@ -30,6 +30,7 @@ import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (peekArray, pokeArray)
 import Foreign.Ptr (Ptr)
 import qualified System.Directory as Directory
+import Data.Int (Int64)
 import Data.Word (Word8)
 import GHC.Float (castDoubleToWord64, castFloatToWord32, castWord32ToFloat, castWord64ToDouble)
 import Data.List (sort)
@@ -46,6 +47,7 @@ import Sequent.Primitive (Primitive (..))
 import qualified Sequent.Primitive as Primitive
 import qualified Sequent.Runtime as Runtime
 import qualified Sequent.Tree as Literal (Literal (..))
+import Sequent.Tree (isRaw)
 import qualified Sequent.Tree as Tree (int63, intMaxBound, intMinBound)
 import GHC.IO.Exception (IOErrorType (..), IOException (..))
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, listDirectory, removeFile)
@@ -95,6 +97,9 @@ data Value
     Array !(IORef (Vector Value))
   | -- | A floating-point number. A Float is kept as the Double it is.
     Floating !Double
+  | -- | The bits of a value of an unboxed type. Only a variable that is said
+    -- to be kept so may have one: see 'row'.
+    Bits !Int64
 
 -- |
 -- What a program has of the world outside while it runs: what catches a
@@ -243,6 +248,20 @@ splitEnd count environment
   | count > length environment = bug "the environment is too short"
   | otherwise = pure $ splitAt (length environment - count) environment
 
+-- |
+-- Some values and what they are called. A native value has nothing on it that
+-- says whether it is counted: the name says that, so a value under a name of
+-- the other kind would be a program that native code gets wrong.
+row :: [Text] -> [Value] -> IO Environment
+row names values = for (zip names values) $ \(name, value) ->
+  if isRaw name == bits value
+    then pure (name, value)
+    else bug $ unpack name ++ " is not kept as its name says"
+  where
+    bits = \case
+      Bits _ -> True
+      _ -> False
+
 unit, false, true :: Value
 unit = Data 0 []
 false = Data 0 []
@@ -260,7 +279,8 @@ execute world globals = go
     go statement environment = case statement of
       Substitute pairs rest -> do
         environment <- for pairs $ \(new, old) -> case lookup old environment of
-          Just value -> pure (new, value)
+          Just value | isRaw new == isRaw old -> pure (new, value)
+          Just _ -> bug $ unpack old ++ " is given a name of another kind, " ++ unpack new
           Nothing -> bug $ unpack old ++ " is not in the environment"
         go rest environment
       Let name tag count rest -> do
@@ -272,7 +292,7 @@ execute world globals = go
           [(_, Data tag fields)]
             | (names, body) : _ <- [(names, body) | Clause tag' names body <- clauses, tag == tag'] ->
                 if length names == length fields
-                  then go body (kept ++ zip names fields)
+                  then row names fields >>= go body . (kept ++)
                   else bug "a clause has the wrong number of fields"
             | Just body <- fallback -> go body kept
             | otherwise -> bug $ "no clause for tag " ++ show tag
@@ -284,12 +304,12 @@ execute world globals = go
       Invoke method -> do
         (arguments, taken) <- splitEnd 1 environment
         case (method, map snd arguments, taken) of
-          (Return, [value], [(_, consumer)]) -> deliver value consumer
+          (Return, values, [(_, consumer)]) -> deliver values consumer
           (Apply, values, [(_, Reference cell)]) ->
             readIORef cell >>= \case
               Closure Apply parameters body environment
                 | length parameters == length values ->
-                    go body (zip parameters values ++ environment)
+                    row parameters values >>= go body . (++ environment)
                 | otherwise -> bug "a function was given the wrong number of arguments"
               _ -> bug "apply of something that is not a function"
           -- A function given its arguments in turn: given the first, and
@@ -311,14 +331,15 @@ execute world globals = go
               Literal.Integer integer -> Integer integer
               Literal.Text text -> Text text
               Literal.Double double -> Floating double
-         in go rest (environment ++ [(name, value)])
+              Literal.Bits bits -> Bits (fromInteger bits)
+         in row [name] [value] >>= go rest . (environment ++)
       Global name global _ rest -> case Map.lookup global globals of
         Just cell -> go rest (environment ++ [(name, Reference cell)])
         Nothing -> bug $ "undefined global: " ++ Runtime.showGlobal global
       Primitive name primitive rest -> do
         (kept, taken) <- splitEnd (Primitive.arity primitive) environment
         value <- apply world primitive (map snd taken)
-        go rest (kept ++ [(name, value)])
+        row [name] [value] >>= go rest . (kept ++)
       Rec objects rest -> do
         let mine Recursive {object, others} = length (captured object) - length others
         (kept, taken) <- splitEnd (sum (map mine objects)) environment
@@ -352,26 +373,26 @@ execute world globals = go
             modifyIORef (working world) (cell :)
             update <- newIORef (Update cell consumer)
             go body (zip parameters [Reference update] ++ environment)
-          Done value -> deliver value consumer
+          Done value -> deliver [value] consumer
           Again thrower -> force thrower consumer
           Working -> do
             hPutStrLn stderr "<<loop>>"
             exitFailure
-          Closure {} -> deliver value consumer
+          Closure {} -> deliver [value] consumer
           Update {} -> bug "force of a consumer"
-      _ -> deliver value consumer
+      _ -> deliver [value] consumer
 
-    -- Give a value to a consumer.
-    deliver :: Value -> Value -> IO ()
-    deliver value = \case
+    -- Give a value to a consumer, or the fields of a struct.
+    deliver :: [Value] -> Value -> IO ()
+    deliver values = \case
       Reference cell ->
         readIORef cell >>= \case
-          Closure Return [parameter] body environment ->
-            go body ((parameter, value) : environment)
-          Update thunk consumer -> do
+          Closure Return parameters body environment
+            | length parameters == length values -> row parameters values >>= go body . (++ environment)
+          Update thunk consumer | [value] <- values -> do
             writeIORef thunk (Done value)
             modifyIORef (working world) (drop 1)
-            deliver value consumer
+            deliver [value] consumer
           _ -> bug "a value was given to something that is not a consumer"
       _ -> bug "a value was given to something that is not an object"
 
@@ -387,12 +408,31 @@ apply world primitive arguments = case (primitive, arguments) of
     pure (Int (fromIntegral address))
   (Field index, [Data _ fields])
     | index < length fields -> pure $ fields !! index
-  -- A struct is held here as a constructed value is: how it is laid out
-  -- is the native code's.
-  (StructNew doubles, fields)
-    | length fields == length doubles -> pure $ Data 0 fields
-  (StructField index _, [Data _ fields])
-    | index < length fields -> pure $ fields !! index
+  (BoxInt, [Bits bits]) -> pure $ Int $ Tree.int63 $ toInteger bits
+  (UnboxInt, [Int int]) -> pure $ Bits $ fromIntegral int
+  (BoxDouble, [Bits bits]) -> pure $ Floating $ real bits
+  (UnboxDouble, [Floating double]) -> pure $ bitsOf double
+  (RawAdd, [Bits left, Bits right]) -> pure $ Bits $ left + right
+  (RawMinus, [Bits left, Bits right]) -> pure $ Bits $ left - right
+  (RawMultiply, [Bits left, Bits right]) -> pure $ Bits $ left * right
+  (RawQuot, [Bits left, Bits right])
+    | right == 0 -> divideByZero
+    | right == -1 -> pure $ Bits $ negate left
+    | otherwise -> pure $ Bits $ left `quot` right
+  (RawRem, [Bits left, Bits right])
+    | right == 0 -> divideByZero
+    | right == -1 -> pure $ Bits 0
+    | otherwise -> pure $ Bits $ left `rem` right
+  (RawNegate, [Bits value]) -> pure $ Bits $ negate value
+  (RawEqual, [Bits left, Bits right]) -> pure $ bool $ left == right
+  (RawLessThenEqual, [Bits left, Bits right]) -> pure $ bool $ left <= right
+  (RawDoubleBinary operation, [Bits left, Bits right]) -> pure $ bitsOf $ operator operation (real left) (real right)
+  (RawDoubleUnary operation, [Bits value]) -> pure $ bitsOf $ case operation of
+    0 -> negate (real value)
+    1 -> abs (real value)
+    2 -> signum (real value)
+    _ -> function operation (real value)
+  (RawDoubleCompare, [Bits left, Bits right]) -> outside world "float_compare" [Floating (real left), Floating (real right)]
   (Error, [Text message]) -> do
     hPutStrLn stderr (unpack message)
     exitFailure
@@ -469,6 +509,8 @@ apply world primitive arguments = case (primitive, arguments) of
       exitFailure
     -- An Int is 63 bits, as in native code, and comes round at its bounds.
     wrapped = Tree.int63 . toInteger
+    real = castWord64ToDouble . fromIntegral
+    bitsOf = Bits . fromIntegral . castDoubleToWord64
 
 -- |
 -- A floating-point number of a precision: 32 for a Float, worked out as a

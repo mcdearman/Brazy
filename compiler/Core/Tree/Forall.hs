@@ -36,16 +36,33 @@ type InstanceHeader = ForallOver Instance Void
 -- levity and you'd normally want that on a per variable basis
 
 data ForallOver typef logical scope = ForallOver
-  { parameters :: !(Strict.Vector (TypeF logical scope)),
+  { -- | The kinds of the variables. The kind of one may name another, as in
+    -- @forall (r :: Representation) (a :: TYPE r)@, so they are in the
+    -- scope of the variables themselves.
+    parameters :: !(Strict.Vector (TypeF logical (Local ':+ scope))),
     constraints :: !(ConstraintsF logical scope),
+    -- | What the context says are the same type, @t ~ u@, in terms of
+    -- the variables. Unlike a class, an equality needs no evidence: where
+    -- the scheme is used the two are made the same, and where something is
+    -- checked against it the two are known to be the same.
+    equations :: !(Strict.Vector (Equation logical (Local ':+ scope))),
     result :: !(typef logical (Local ':+ scope))
   }
+
+-- |
+-- Two types that a context says are the same.
+type Equation logical scope = (TypeF logical scope, TypeF logical scope)
+
+-- |
+-- An equation with each of its types changed alike.
+both :: (TypeF logical scope -> TypeF logical' scope') -> Equation logical scope -> Equation logical' scope'
+both change (left, right) = (change left, change right)
 
 instance (Show logical, Core.Show typef) => Scope.Show (ForallOver typef logical) where
   showsPrec = showsPrec
 
 instance (Show logical, Core.Show typef) => Show (ForallOver typef logical scope) where
-  showsPrec _ ForallOver {parameters, constraints, result} =
+  showsPrec _ ForallOver {parameters, constraints, equations, result} =
     foldr
       (.)
       id
@@ -53,6 +70,8 @@ instance (Show logical, Core.Show typef) => Show (ForallOver typef logical scope
         shows parameters,
         showString ", constraints = ",
         shows constraints,
+        showString ", equations = ",
+        shows equations,
         showString ", result = ",
         Core.showsPrec 0 result,
         showString " }"
@@ -62,10 +81,11 @@ instance (Shift.Functor (typef logical)) => Shift0.Functor (ForallOver typef log
   map = Shift.mapDefault
 
 instance (Shift.Functor (typef logical)) => Shift.Functor (ForallOver typef logical) where
-  map category ForallOver {parameters, constraints, result} =
+  map category ForallOver {parameters, constraints, equations, result} =
     ForallOver
-      { parameters = Shift.map category <$> parameters,
+      { parameters = Shift.map (Shift.Over category) <$> parameters,
         constraints = Shift.map category constraints,
+        equations = both (Shift.map (Shift.Over category)) <$> equations,
         result = Shift.map (Shift.Over category) result
       }
 
@@ -76,10 +96,11 @@ instance
   map = Type.Substitute.mapDefault
 
 instance (Type.Substitute.Functor typex) => Type.Substitute.Functor (ForallOver typex) where
-  map category ForallOver {parameters, constraints, result} =
+  map category ForallOver {parameters, constraints, equations, result} =
     ForallOver
-      { parameters = Type.Substitute.map category <$> parameters,
+      { parameters = Type.Substitute.map (Type.Substitute.over category) <$> parameters,
         constraints = Type.Substitute.map category constraints,
+        equations = both (Type.Substitute.map (Type.Substitute.over category)) <$> equations,
         result = Type.Substitute.map (Type.Substitute.over category) result
       }
 
@@ -92,6 +113,7 @@ mono levity result =
   ForallOver
     { parameters = Strict.Vector.empty,
       constraints = Value {levity},
+      equations = Strict.Vector.empty,
       result = shift result
     }
 
@@ -102,6 +124,7 @@ equal :: (Eq logical) => ForallOver TypeF logical scope -> ForallOver TypeF logi
 equal scheme1 scheme2 =
   parameters scheme1 == parameters scheme2
     && constraints scheme1 == constraints scheme2
+    && equations scheme1 == equations scheme2
     && result scheme1 == result scheme2
 
 -- |
@@ -109,8 +132,9 @@ equal scheme1 scheme2 =
 -- no more than a type at a levity that is known is a plain function, or
 -- one that is given its argument evaluated, @!a -> b@.
 function :: ForallOver TypeF Void scope -> TypeF Void scope -> TypeF Void scope
-function scheme@ForallOver {parameters, constraints, result} given
+function scheme@ForallOver {parameters, constraints, equations, result} given
   | null parameters,
+    null equations,
     Value {levity} <- constraints =
       let plain = Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result
        in case levity of
@@ -122,8 +146,11 @@ function scheme@ForallOver {parameters, constraints, result} given
 -- |
 -- The logical variables of a scheme, wherever they are in it.
 logicals :: ForallOver TypeF logical scope -> [logical]
-logicals ForallOver {parameters, constraints, result} =
-  foldMap Type.logicals parameters ++ required ++ Type.logicals result
+logicals ForallOver {parameters, constraints, equations, result} =
+  foldMap Type.logicals parameters
+    ++ required
+    ++ foldMap (\(left, right) -> Type.logicals left ++ Type.logicals right) equations
+    ++ Type.logicals result
   where
     required = case constraints of
       Value {levity} -> Type.logicals levity
@@ -131,23 +158,26 @@ logicals ForallOver {parameters, constraints, result} =
 
 reinstanciate :: ForallOver typef logical scope -> ForallOver typef logical scope
 reinstanciate = \case
-  ForallOver {parameters, constraints, result} ->
+  ForallOver {parameters, constraints, equations, result} ->
     ForallOver
       { parameters,
         constraints = case constraints of
           Constraints constraints -> Constraints constraints
           Value {} -> Value {levity = Type.lazy},
+        equations,
         result
       }
 
 simplify :: Solved.Scheme position Check scope -> Forall scope
 simplify Solved.Scheme {parameters, constraints, result}
   | parameters <- fmap Solved.TypePattern.typex' parameters,
+    equations <- Strict.Vector.fromList (Constraints.equalities constraints),
     constraints <- Constraints.simplify constraints,
     result <- Type.simplify result =
       ForallOver
         { parameters,
           constraints,
+          equations,
           result
         }
 
@@ -159,28 +189,29 @@ type Map ::
 newtype Map logical typef typef' = Map (forall scope. typef logical scope -> typef' logical scope)
 
 map :: Map logical typef typef' -> ForallOver typef logical scope -> ForallOver typef' logical scope
-map (Map map) ForallOver {parameters, constraints, result} =
+map (Map map) ForallOver {parameters, constraints, equations, result} =
   ForallOver
     { parameters,
       constraints,
+      equations,
       result = map result
     }
 
 -- |
 -- What an instance's header says once its parameters and what it requires
--- of them are said. That something holds of its parameters is required with
--- evidence, in the constraints. That a parameter is a particular type,
+-- of them are said: the types it is an instance for, in terms of its
+-- parameters. That something holds of its parameters is required with
+-- evidence, in the constraints of its scheme. That two types are the same,
 --
 -- > instance (a ~ Int) => C (T a)
 --
--- needs none: the instance is one for the type whatever it is given, and
--- where it is used what the type is given is made that type. Each such
--- parameter is here by its place, with the type it is to be.
+-- needs none, and is in the equations of its scheme: the instance is one
+-- for the type whatever it is given, and where it is used what the type is
+-- given is made that type.
 type Instance :: Kind.Type -> Environment -> Kind.Type
-data Instance logical scope = Instance
+newtype Instance logical scope = Instance
   { -- | The types it is an instance for, in terms of its parameters.
-    types :: !(Strict.Vector (TypeF logical scope)),
-    equated :: !(Strict.Vector (Int, TypeF logical scope))
+    types :: Strict.Vector (TypeF logical scope)
   }
   deriving (Show)
 
@@ -188,17 +219,15 @@ instance Shift0.Functor (Instance logical) where
   map = Shift.mapDefault
 
 instance Shift.Functor (Instance logical) where
-  map category Instance {types, equated} =
+  map category Instance {types} =
     Instance
-      { types = Shift.map category <$> types,
-        equated = fmap (\(index, typex) -> (index, Shift.map category typex)) equated
+      { types = Shift.map category <$> types
       }
 
 instance Type.Substitute.Functor Instance where
-  map category Instance {types, equated} =
+  map category Instance {types} =
     Instance
-      { types = Type.Substitute.map category <$> types,
-        equated = fmap (\(index, typex) -> (index, Type.Substitute.map category typex)) equated
+      { types = Type.Substitute.map category <$> types
       }
 
 instance Core.Show Instance where

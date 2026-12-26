@@ -18,4 +18,6 @@ data Scheme s scope
 
 check :: Context s scope -> Semantic.Scheme Position Resolve scope -> ST s (Scheme s scope)
 
+boxed :: Context s scope -> Scheme s scope -> ST s ()
+
 solve :: Context s scope -> Scheme s scope -> Unify.Solve s (Semantic.Scheme Position Check scope)

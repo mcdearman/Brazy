@@ -7,9 +7,12 @@
 -- "Semantic.Check.Temporary.ConstructorInfo".
 module Semantic.Tree.Info.Constructor where
 
+import Core.Representation (Representation (Boxed))
+import qualified Core.Representation as Representation (ofLevity)
 import Core.Tree.Evidence (Evidence)
 import qualified Core.Tree.Type as Core
 import qualified Data.Vector.Strict as Strict
+import qualified Data.Vector.Strict as Strict.Vector ((!))
 import qualified Semantic.Scope as Scope
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
@@ -35,6 +38,14 @@ entryCount :: ConstructorInfo scope -> Int
 entryCount ConstructorInfo {levities} = length levities
 entryCount Newtype = 1
 entryCount Holding {levities, held} = length levities - length held
+
+-- |
+-- How one of the things a constructor holds is kept.
+kept :: ConstructorInfo scope -> Int -> Representation
+kept info index = case info of
+  Newtype -> Boxed
+  ConstructorInfo {levities} -> Representation.ofLevity (levities Strict.Vector.! index)
+  Holding {levities} -> Representation.ofLevity (levities Strict.Vector.! index)
 
 instance Shift0.Functor ConstructorInfo where
   map = Shift.mapDefault

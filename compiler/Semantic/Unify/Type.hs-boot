@@ -28,6 +28,9 @@ type role Box nominal nominal
 type Box :: Kind.Type -> Environment -> Kind.Type
 data Box s scope
 
+arrow :: Context s scope -> Position -> Type s scope -> Type s scope -> Type s scope -> ST s ()
+shallow :: Type s scope -> ST s (Type s scope)
+representation :: Context s scope -> Position -> Type s scope -> ST s (Type s scope)
 fresh :: Type s scope -> ST s (Type s scope)
 skolem :: Type s scope -> ST s (Type s scope)
 sealed :: Context s scope -> Position -> [Type s scope] -> Type s scope -> ST s ()

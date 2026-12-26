@@ -1,9 +1,16 @@
 # Brazy Roadmap
 
 Brazy is a fork of [Hazy](https://github.com/Superstar64/Hazy), Freddy Cubas's
-(Superstar64) Haskell compiler. It is a testing fork: a place to try ideas and
-experiments without putting review work on Freddy. Freddy reviewed the first
-draft of this roadmap on 2026-10-09 and his answers are folded in below.
+(Superstar64) Haskell compiler. It is a research project. It takes Freddy's
+ideas for Haskell and builds one opinionated version of each, for him to look
+at and take from. Freddy reviewed the first draft of this roadmap on
+2026-10-09 and his answers are folded in below.
+
+**Nothing here waits for Freddy** (Chris, 2026-12-26). Where his notes leave a
+question open, Brazy picks an answer, builds it, and writes down what the
+choice was, what it costs and what else it could have been. An item that is
+not done is not done because nobody has built it yet, or because of something
+technical that the item names.
 
 The roadmap draws on two sources:
 
@@ -46,9 +53,9 @@ These apply to all work in this fork.
    - Work is kept as ordinary commits on top of upstream so that any of it
      could later be offered back to Hazy.
 4. **No pull requests to Hazy until Chris says so.** Nothing is sent upstream
-   on the strength of being written. An idea has to be tested here first, and
-   Chris decides when something is ready to offer. When that happens, Freddy
-   has asked that pull requests be small and reviewable.
+   on the strength of being written, and Hazy need never take any of it: what
+   is here is to be read as much as to be merged. If Chris offers something,
+   Freddy has asked that pull requests be small and reviewable.
 
 ## Decisions
 
@@ -869,10 +876,44 @@ The order to take it in:
         two types that cannot be the same. But the checker has no way to
         say anything but an error: it is cells checked when first needed,
         across every module, and a warning would have to be kept with what
-        is checked and gathered where the compiler reports. Types required
-        to be the same in the type of a function, a class or an instance
-        are not read: that is its own feature, and needs a type with a
-        `forall` to carry what is required to be the same
+        is checked and gathered where the compiler reports
+- [x] Equality constraints, `(a ~ b) =>`, in the type of a function, a
+      local binding, a class's method, an instance, an annotation, an
+      argument's scheme and a field's scheme, checked as the GHC paper
+      Freddy pointed to has it (gadt-pldi.pdf; OutsideIn): equalities a
+      signature gives are in scope, and wanted ones are solved by
+      unification. A
+      scheme in Core (`Core.Tree.Forall`) carries its `equations` beside
+      its constraints. They need no evidence, so nothing is passed for
+      them at run time and a function that requires only equalities is a
+      plain value. Where the scheme is used (`Semantic.Unify.Forall
+      .instanciate`), the two sides are made the same, at the fresh
+      unknowns the scheme is used at: wanted equalities are solved by
+      unification. Where something is checked against the scheme
+      (`Semantic.Check.Scheme.augmentGeneral`), each equation is taken
+      apart as a match on a GADT constructor is (`Semantic.Unify.refine`)
+      into what it says of each rigid variable, and that is put among the
+      givens of the context, which unification and class solving already
+      consult. An instance's equalities went the same way: the old form,
+      a parameter on one side only, became a special case of the scheme's
+      equations, so `instance ([a] ~ [Int]) => C (Box a)` works too. Two
+      schemes are the same only if they say the same equations alike
+      (test `equality-constraints`; bad tests `Equality*`)
+  - Decisions. A class's own context may not hold an equality (new error
+    `SuperclassEquality`): a class has one parameter, and nothing but it
+    may be in its context, so an equality there could only fix the class
+    to one type. GHC needs superclass equalities for classes of several
+    parameters and type families, which Brazy has neither of. A given
+    equality that cannot hold, `(Int ~ Bool) =>`, or that holds a type in
+    itself, `(a ~ [a]) =>`, is taken: nothing is learnt from it, and its
+    body could only be used where the equality is wanted, which fails.
+    GHC takes these too and warns that the code cannot be reached. Two
+    schemes with equations are the same only when the equations are
+    written alike, in the same order; GHC would compare what they entail.
+    The alternative to carrying equations in Core was to substitute them
+    away when a signature is read, which works for a function's own
+    variables but not for a class's parameter in a method or a variable
+    from outside
 - [x] The kind of `Core.Tree.Expression`. The check stopped there with
       "cyclical type checking". Types defined by each other across modules
       that import each other are checked without trouble in the small
@@ -920,9 +961,8 @@ The order to take it in:
       instance requires with evidence (`Prerequisites`, in
       `Core.Tree.Constraints`): where the instance is used, what the type
       is given is made that type, and inside the instance the parameter is
-      known to be it. Types required to be the same anywhere else, in the
-      type of a function or of a class, are still not read (test
-      `instance-equality`)
+      known to be it. The equality constraints item above makes this a
+      case of what any scheme does (test `instance-equality`)
 - [ ] Instances the library lacks. `Data.Functor.Identity` and
       `Data.Functor.Compose` have theirs now, and work. `Data.Map`,
       `Data.Set` and `Data.Vector` have instances that are placeholders,
@@ -1399,7 +1439,13 @@ difference is blocks made and given back: in Collatz, the heap and C's
       be put where it is called. A function given evidence that is known is
       put where it is called though it is bigger, and an `Integer` written
       in the program and made an `Int` is the `Int`. `even` on an `Int` is a
-      remainder and a comparison, where it was a dozen blocks
+      remainder and a comparison, where it was a dozen blocks. An instance
+      that is forced and then not used is not forced, but only where what it
+      forces on the way is certain to give a value, as an instance's
+      superclasses are (`Sequent.Inline.settled`). A constructor at the top
+      of a module with strict fields has the same shape, and with
+      `data S = S !Int; s = S undefined`, `case s of !x -> ...` ran on where
+      Haskell 2010 says it fails (test `strict-constant-fields`)
 - [x] A consumer that is only given values where it is made is not made
       (`AxCut.Join`, found by `AxCut.Lower.joined`). This is what a
       `case` whose value is used next is: each way through the `case` goes
@@ -1736,6 +1782,14 @@ and what finds a definition that needs itself (`Graph.Topological`,
 thread only. Everything that writing LLVM could still ask for would have to
 be worked out first, and one thing that was forgotten would now and then be
 reported as a loop that is not there.
+
+ThinLTO was tried too, so that clang could put a function of one module where
+another calls it. It is not used. Eight programs at `-O2` ran as fast without
+it, and six of them ran at most 2% fewer instructions with it, whether it was
+done once for each package or when the program was linked. clang works 37%
+more for the packages when it is done there, and Linux needs `lld` for it.
+What is worth putting in another module's code was put there before any LLVM
+was written (`Sequent.Inline`).
 
 ## Track A: Hazy's own list
 
@@ -2299,44 +2353,96 @@ Steps:
 
 - [ ] Parse and check strategy annotations on schemes (`!τ`, and `() => τ`
       for by name)
-- [ ] Decide the "limits on allowed terms" for by-value bindings; a strict
+- [x] Decide the "limits on allowed terms" for by-value bindings; a strict
       top-level binding, for instance, has to be evaluated at some defined
-      time
+      time. Done as below, following Freddy's notes of Dec 24.
+
+The rules for strict definitions, as built. Freddy's notes of Dec 24 asked
+for these: `x = x` is never legal under a strict strategy, locally as well as
+at the top; locals are forced "in a non recursive topological order"; strict
+constructor fields need values while lazy ones may hold anything; where
+levity is involved the strict rules apply; and a levity-polymorphic
+declaration in a class's default obeys the strict rules.
+
+- At the top of a module a strict definition must be a value form: a
+  lambda, a function written with its arguments, a literal of a built-in
+  type, or a constructor with a value form in each strict field. Positional
+  arguments and record syntax are judged the same way, field by field; a
+  strict field that a record leaves out is bottom and is refused
+  (`Semantic/Check/ValueForm.hs`, error `StrictValueForm`).
+- A strict local definition, in a `let` or a `where`, may use the other
+  definitions of its group, but it may get back to itself only through a
+  lambda or a function written with its arguments. Any strict definition on
+  a cycle of uses that no lambda breaks is refused where Core is made, with
+  error `StrictRecursive` (`Core.Tree.Declarations.local`). A use counts
+  wherever evaluating the definition could get to it at once: in a lazy
+  constructor field or a function's argument too, and through lazy
+  definitions of the same group. So `xs :: ![Int]; xs = 1 : xs` is refused
+  locally, though the same definition is a value form at the top of a
+  module. The choice: counting lazy positions keeps the rule one line long
+  ("only through lambdas") and keeps every strict local evaluable before the
+  body without building a value that holds itself. The alternative,
+  following laziness of fields and arguments, would accept more programs and
+  needs a demand analysis in the checker.
+- Strict locals are evaluated where the `let` is entered, each after the
+  definitions it uses, through lambdas too, so that a function of the group
+  that one of them calls finds what it uses already evaluated; definitions
+  that use each other only through lambdas keep the order they are written
+  in (`Core.Tree.Declarations.forced`, used by `Sequent.FromCore`). Before,
+  they were forced in the order they were written.
+- A local whose levity is a variable, as in a class's default where the
+  class's variable is the levity, counts as strict for these rules, since it
+  may be. Freddy's `class L s` example with `z :: ~!s Int; z = z` is
+  refused. A default that no instance uses is never made into Core, so the
+  rule is not applied to it.
+- In a class's default, a function of type `~!s a -> b` may be given
+  something at the class's levity variable: it is named by a local
+  definition at that levity, which the default's instances evaluate first
+  where the levity is `Strict` and pass as it is where it is `Lazy`
+  (`Semantic.EvaluatedAt`). Before, this was "unsupported feature: strict
+  functions".
+- A field whose scheme requires something, as in
+  `~!s (forall a. Num a => a)`, is held as a function of its evidence,
+  which is always a value; a levity on it would say nothing, so it is
+  refused (error `ConstrainedLevity`). Before, the levity was silently
+  ignored. A `!` on such a field is still accepted and means nothing, as in
+  GHC ("slightly ignored", in Freddy's words).
+- The check for local cycles is where Core is made, not in the checker,
+  because only Core has the uses in a form small enough to walk; so
+  `--check` alone does not report it, as with `InvalidInline`.
 - [ ] Carry strategies through Core into Sequent
 - [ ] Tests that tell by need from by name by counting evaluations, since
       their output is otherwise the same
 - [ ] Multi-argument functions: a function of known arity called with all its
       arguments at once
 
-Points to raise with Freddy when the work starts:
+Questions his specification leaves open, and what Brazy does:
 
-- Functions take one argument, `σ → τ`. Is a multi-argument function a
-  strategy with several parameters, so that no closure is frozen between
-  arguments?
-- How do strategies on schemes relate to the existing `Levity` kind and
-  levity-polymorphic fields (`~!s`)? Can a scheme be polymorphic in its
-  strategy?
-- A function's result is a term type `τ`, so results are always evaluated. Is
-  a lazy result written by returning `[~τ]`?
+- Functions take one argument, `σ → τ`. A multi-argument function is still a
+  chain of these in the types; the native backend takes the arguments of a
+  known function at once, so no closure is made between them.
+- A scheme can be polymorphic in its strategy: `~!s Int -> Int` binds `s` of
+  the kind `Levity`, which the fields of data already had.
+- A function's result is a term type `τ`, so what a function gives is always
+  evaluated. There is no lazy result.
 
 ### Unboxed types and struct
 
 Freddy's view (review of Dec 24): `Int` and `Double` should always be boxed
-as far as the types go, with `Int#` and `Double#` as the unboxed types.
-Unboxing `Int` itself would be representation polymorphism on the arrow,
-which he is less sure of. He would like a C-like `struct`.
+as far as the types go, with `Int#` and `Double#` as the unboxed types. He
+would like a C-like `struct`. On Dec 26 he added the point the rest hangs on:
+the unboxed types have to have kinds of their own, or `share :: a -> (a, a)`
+could be given an `Int#`, and a struct that is always boxed is only `data`.
 
 - [x] K1. `Int#` and `Double#`, in `GHC.Exts` of the runtime package
-      (README, "Unboxed Types"). An `Int#` is the value of an `Int` and a
-      `Double#` the value of a `Double`, held as they are, so `boxInt` and
-      `boxDouble` are nothing at run time and `unboxInt` and `unboxDouble`
-      are a force. A value of one is never a thunk: a name for one is bound
+      (README, "Unboxed Types"). At first an `Int#` was the value of an `Int`
+      and a `Double#` the value of a `Double`, held as they are; K5 changed
+      that. A value of one is never a thunk: a name for one is bound
       strictly (`!Int# -> Int#`, `x :: !Int#`, a bang pattern in a case or
       a function) and a field of one is strict, or `LazyUnboxed` is
-      reported. Both have kind `Type` and may fill a type variable, since
-      they are held as words as everything is; so `[Int#]` is allowed,
-      unlike GHC, and a value there may be in a thunk, which the primitives
-      evaluate as they evaluate any argument. Names may end in `#`
+      reported. Both had kind `Type` at first and could fill a type
+      variable, so that `[Int#]` was allowed; that was wrong, and K4 gave
+      them kinds of their own. Names may end in `#`
       (GHC's `MagicHash`, always on); `3#` and `2.5##` are literals, in
       patterns too, checked as the `Int` or `Double` they are the value of.
       The primitives are GHC's names, written over the ones `Int` and
@@ -2361,33 +2467,88 @@ which he is less sure of. He would like a C-like `struct`.
       fields are `Int#`s and `Double#`s, made strict whether written so or
       not, since a field of a struct is always a value; anything else is
       `InvalidStruct`. It has the brand `Struct` from the parser to Core. A
-      struct is a block of a kind of its own, `STRUCT` (11), whose words
-      are the bits of each `Double#` and the word of each `Int#`, and which
-      holds no references, so the runtime gives it back without looking
-      inside and the checked mode counts nothing in it. `Sequent.FromCore`
-      knows a struct's layout from the declarations at the top of its
-      module (`Generate.Precontext.layout`) and makes one with the
-      primitive `StructNew`, where it would construct data, and reads a
-      field with `StructField`, where it would take data apart or select;
-      so no other pass changed. Natively a `Double#` is stored from and
-      read into a `double` of LLVM, so `plus (Vec a b) (Vec c d)` is four
-      loads, two `fadd`s and two stores into a new block. The AxCut machine
-      holds a struct as a constructed value (tests `struct`,
-      `test/good/StructName.hs`, bad tests `Struct*`). Not done:
-  - A struct is a reference to its block, which may be a thunk: the type
-    is not unboxed itself, as `Int#` is. A struct given in registers is
-    representation on the arrow, K4.
-  - A struct of a local scope is held as data with strict fields is.
-  - A field of a struct is not another struct, and a struct is not taken
-    apart in place when it is matched right where it is made, as data is.
-  - Each field read borrows the struct, so a struct used more than once is
-    shared and given up around each read.
-  - `boxDouble . vy` is refused, as any composition with a function of a
-    strict arrow is: `!a -> b` is not `a -> b`. `\v -> boxDouble (vy v)` is
-    what works
-- [ ] K4. Representation polymorphism, once Freddy's picture of it is
-      complete. Until then a `Double#` given to another function goes in
-      a block, as a `Double` does.
+      struct was a block of a kind of its own at first, and so differed from
+      data only in what its fields were; K6 took the block away (test
+      `struct`, `test/good/StructName.hs`, bad tests `Struct*`).
+- [x] K4. Representation polymorphism in the types (README, "Kinds" and
+      "Representation Polymorphism"). `TYPE r` is the kind of the types whose
+      values are kept as `r`, `r` is a type of the kind `Representation`, and
+      `Type` is `TYPE Boxed`. The other representations are `RawInt`,
+      `RawDouble`, and for a struct `Fields r s` and `NoFields`, so a
+      struct's kind says what its fields are. In Core, `Small` of a kind is
+      given the representation. What follows from it:
+  - A type variable has kind `Type` unless its `forall` says otherwise, so
+    `[Int#]`, `share 1#`, a class instance for `Int#` and a newtype of one
+    are refused (`RepresentationError`, bad tests `Unboxed*`, `StructList`).
+  - `forall (r :: Representation) (a :: TYPE r).` is polymorphic in it.
+    `($)`, `(.)`, `(&)`, `($!)`, `error` and `throw` are (test
+    `representation`).
+  - A representation has to be known wherever a value is bound, given
+    evaluated, or held: `VaryingRepresentation` otherwise. A function may
+    give, and pass on to what called it, something it does not know the
+    representation of, since it never has it in hand.
+  - One that is not written is never inferred to vary. It is worked out, and
+    is `Boxed` where nothing says.
+  - A struct may hold a struct, or anything boxed.
+  - `!a -> b` is still not `a -> b`, so `boxDouble . vy` is refused for the
+    strictness of its arrows, not for its representations.
+- [x] K5. The representation in the generated code. A value of an unboxed type
+      is given to a function, given back, captured and held as its 64 bits, in
+      a register where there is one for it, never in a block of its own, and
+      never counted (tests `unboxed-values`, `unboxed`, `representation`).
+  - Core has a third levity, `Kept r`, beside `Lazy` and `Strict`, which the
+    checker writes in what it gives for a value that is evaluated and kept as
+    `r`. No program can name it.
+  - In the sequent calculus and in AxCut a variable that holds bits has a name
+    that begins with `'`. Every pass keeps a name's beginning, so none of
+    them had to learn of representations, and what makes LLVM never asks a
+    word whether it is a reference. The AxCut machine holds bits as a value
+    of a kind of its own, and stops when a name and a value disagree, so
+    every test program checks this as it runs.
+  - Data, a closure or a thunk that holds bits holds them after what is
+    counted, with a last word that says how many are counted, and a bit of
+    the header says that there is such a word (`runtime/native/src/heap.rs`).
+    So nothing but such a block is a word longer. A block that holds bits is
+    not reused in place (M5) for another.
+  - A definition inside a function that is not boxed is worked out where the
+    definitions are entered, after the ones it needs, whichever order they
+    are written in. One that needs itself stops with `<<loop>>`.
+  - `boxDouble` makes a block only if something wants one, as before, so
+    arithmetic on `Double` in one function makes none for what is between.
+  - Not done: a `Double#` is passed as its bits in an integer register, and
+    moved to a floating-point one where it is used.
+- [x] K6. A struct is its fields side by side: a parameter for each where it is
+      given, a register for each where it is given back, a word for each in
+      what holds it, and no block of its own anywhere (tests `struct-values`,
+      `struct`). A function that gives a struct calls what comes after it with
+      as many arguments as the struct has words, which costs what one does,
+      since a compiled program calls what comes after it as it calls anything.
+      The kind of block that K3 had is gone, and `StructNew` and
+      `StructField` with it.
+
+What K4 to K6 choose, and what else they could have chosen:
+
+- **`Type` is `TYPE Boxed`, with no kind above both.** So a type variable is
+  always boxed unless it is written not to be. The other way is a kind that
+  `Type` and `TYPE RawInt` are both below, which would let some functions take
+  either without being written for it, at the price of subkinding, or of
+  inferring a representation for every function and compiling most of them
+  many times.
+- **A representation is a type of a kind of its own**, as `Levity` is, and
+  not a second argument to every arrow. The arrow does not change: how what it
+  is given is passed is read from the kind of the parameter's type.
+- **An unboxed value is still written `!Int#`.** An arrow `Int# -> Int#` could
+  have been read as passing a value, since there is no other way to pass one.
+  Brazy asks for the `!`, so that one arrow always means one thing, and so that
+  a scheme says how it is evaluated and a kind only how it is kept.
+- **A struct's representation is a list of its fields', nested.** `Fields r
+  (Fields s NoFields)` can be polymorphic in one field. A builtin list,
+  `Fields [r, s]`, reads better, and needs lists of representations in types.
+- **`Int#` is all 64 bits, and `Int` is 63.** The alternative is to keep the
+  tag, so that boxing is nothing. That makes an `Int#` a second name for an
+  evaluated `Int`, and a value that is not counted only because a bit in it
+  says so. With 64 bits, `boxInt` is a shift and an `or`, and drops the top
+  bit of a number that needs it, and `unboxInt` is a shift.
 
 ### Linearity and uniqueness
 
@@ -2487,12 +2648,12 @@ is one that nothing else holds. Reuse wants the second.
   reuse a block for each element, so each would lose a load, a shift, a
   test and a branch for each.
 
-  *Steps, if it is wanted.* The attribute and its kind, with the strict
+  *Steps.* The attribute and its kind, with the strict
   binding it needs, refused wherever it is not handled; the affine check
   on Core; the mark carried to AxCut, with `--checked` testing it; then
-  the LLVM without the test, measured. Freddy has no answer yet for
-  regions and uniqueness under laziness (see the open questions), and the
-  strict schemes of Track B are what this rests on.
+  the LLVM without the test, measured. What laziness does to it is settled
+  above: a unique name is bound strictly, and a thunk that would capture one
+  is refused. The strict schemes of Track B are what this rests on.
 
 ### Other experiments
 
@@ -2509,9 +2670,9 @@ is one that nothing else holds. Reuse wants the second.
   `Semantic.Unify.Region` uses it where a region is written with an
   operator. Not done: linearity, and showing a worked out region more
   simply than as a sum of products where or and and do not do.
-- **Representation through kinds.** Extending `Levity` so a type's kind
-  decides its runtime representation, which lets unboxed values be typed
-  without monomorphization.
+- **Representation through kinds.** A type's kind says how its values are
+  kept, so unboxed values are typed without monomorphization. Built: see K4
+  under "Unboxed types and struct".
 - **First-class inline functions (staging).** An inline level in the kind
   system, erased before runtime. Begun as a declaration (I1, I2, Dec 24):
 
@@ -2571,10 +2732,13 @@ is one that nothing else holds. Reuse wants the second.
   holds no thunk. M5's measurements should show how much FBIP plain Haskell
   2010 code gets, and the strictness experiment how much annotations add.
 - **Regions and uniqueness in the type system.** A thunk can outlive the scope
-  that made it. Aith was strict and did not face this, and Freddy has no
-  answer yet.
-- **How experiments are switched on.** Hazy's backwards-compatible extensions
-  cannot currently be toggled; Freddy may look into it.
+  that made it. Aith was strict and did not face this. Brazy's answer for
+  regions is that what leaves a region is an action's result, whose type may
+  not name the region (A1 to A3); its answer for uniqueness is R2's, that a
+  thunk cannot capture a unique value.
+- **How experiments are switched on.** An extension that changes what a
+  Haskell 2010 program means has a pragma (U1, T1). One that only accepts
+  more programs is always on.
 - **The standard library.** See the note under M6.
 - **Maintainability.** Freddy is unsure how maintainable AI-assisted work is
   over the long term and wants quality kept high. Changes here should stay

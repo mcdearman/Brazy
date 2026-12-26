@@ -8,13 +8,12 @@ module Generate.Context where
 
 import Control.Monad.ST (ST)
 import qualified Core.Index.Table.Term as Term (Table (..), (!))
+import Core.Representation (Representation (Boxed))
 import qualified Data.Map as Map
 import qualified Data.Vector as Vector
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Text (Text)
 import Data.Vector (Vector)
-import qualified Data.Vector.Strict as Strict (Vector)
-import qualified Data.Vector.Strict as Strict.Vector
 import qualified Generate.Binding.Evidence as Evidence (Binding (..))
 import qualified Generate.Binding.Term as Term (Binding (..), binding)
 import qualified Generate.Binding.Term as Term.Binding
@@ -43,17 +42,19 @@ data Context s scope = Context
   }
 
 start :: Precontext -> ST s (Context s Scope.Global)
-start Precontext {terms, types} = do
+start Precontext {terms, kept, types} = do
   unique <- newSTRef Mangle.unique
-  let globalType GlobalType {classInstances, dataInstances, struct} =
+  let globalType GlobalType {classInstances, dataInstances, layout} =
         Type.Binding
           { classInstances = Global <$> classInstances,
             dataInstances = Global <$> dataInstances,
-            struct
+            layout
           }
+      term Boxed name = Term.binding (Global name)
+      term representation global = Term.Constant {representation, global}
   pure
     Context
-      { terms = Term.Global (fmap (Term.binding . Global) <$> terms),
+      { terms = Term.Global (Vector.zipWith (Vector.zipWith term) kept terms),
         evidence = Evidence0.Global,
         types = Type.Global (fmap globalType <$> types),
         unique
@@ -66,66 +67,50 @@ fresh Context {unique} = do
   pure $ head list
 
 localBindings ::
-  Vector Text ->
+  Vector (Term.Binding (Scope.Declaration ':+ scope)) ->
   Vector (LocalType (Scope.Declaration ':+ scope)) ->
   Context s scope ->
   Context s (Scope.Declaration ':+ scope)
 localBindings names instances Context {terms, evidence, types, unique} =
   Context
-    { terms = Term.Declaration (Term.binding . Local <$> names) terms,
+    { terms = Term.Declaration names terms,
       evidence = Evidence0.Declaration evidence,
       types = Type.Declaration (go <$> instances) types,
       unique
     }
   where
-    go LocalType {classInstances, dataInstances} =
+    go LocalType {classInstances, dataInstances, layout} =
       Type.Binding
         { classInstances = Map.map Local classInstances,
           dataInstances = Map.map Local dataInstances,
-          -- A struct of a local scope is held as data is.
-          struct = Nothing
+          layout
         }
 
 singleBinding :: Text -> Context s scope -> Context s (Scope.SimpleDeclaration ':+ scope)
-singleBinding name Context {terms, evidence, types, unique} =
-  Context
-    { terms = Term.SimpleDeclaration Term.Binding {name = Local name, strict = False, delayed = True} terms,
-      evidence = Evidence0.SimpleDeclaration evidence,
-      types = Type.SimpleDeclaration types,
-      unique
-    }
+singleBinding name = single Term.Binding {name = Local name, strict = False, delayed = True}
 
 -- |
--- A name for a value that is evaluated: what a bang pattern names.
-strictBinding :: Text -> Context s scope -> Context s (Scope.SimpleDeclaration ':+ scope)
-strictBinding name Context {terms, evidence, types, unique} =
+-- One more name in scope, for a value kept in any way.
+single :: Term.Binding (Scope.SimpleDeclaration ':+ scope) -> Context s scope -> Context s (Scope.SimpleDeclaration ':+ scope)
+single binding Context {terms, evidence, types, unique} =
   Context
-    { terms = Term.SimpleDeclaration Term.Binding {name = Local name, strict = True, delayed = False} terms,
+    { terms = Term.SimpleDeclaration binding terms,
       evidence = Evidence0.SimpleDeclaration evidence,
       types = Type.SimpleDeclaration types,
       unique
     }
 
 patternBindings ::
-  Strict.Vector Text ->
-  [Bool] ->
+  [Term.Binding (Scope.SimplePattern ':+ scope)] ->
   Context s scope ->
   Context s (Scope.SimplePattern ':+ scope)
-patternBindings names stricts Context {terms, evidence, types, unique} =
+patternBindings patterns Context {terms, evidence, types, unique} =
   Context
-    { terms = Term.SimplePattern patterns terms,
+    { terms = Term.SimplePattern (Vector.fromList patterns) terms,
       evidence = Evidence0.SimplePattern evidence,
       types = Type.SimplePattern types,
       unique
     }
-  where
-    patterns = Vector.fromList $ zipWith bind (Strict.Vector.toList names) stricts
-    bind name strict =
-      Term.Binding
-        { name = Local name,
-          strict,
-          delayed = False
-        }
 
 evidenceBindings ::
   Vector Text ->

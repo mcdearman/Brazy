@@ -22,9 +22,9 @@ import qualified Semantic.Tree.Combinators.Inferred as Inferred (Inferred (..))
 import qualified Semantic.Tree.Definition as Definition (Definition (..))
 import qualified Semantic.Tree.Definition2 as Definition2 (Definition2 (..))
 import qualified Semantic.Tree.Definition3 as Definition3 (Definition3 (..))
-import qualified Semantic.Tree.Expression as Semantic (Expression (..), Explicit (..))
+import qualified Semantic.Tree.Expression as Semantic (Expression (..), Explicit (..), Field (..))
 import qualified Semantic.Tree.Function as Function (Function (..))
-import qualified Semantic.Tree.Info.Constructor as ConstructorInfo (ConstructorInfo (..))
+import qualified Semantic.Tree.Info.Constructor as ConstructorInfo (ConstructorInfo (..), entryCount)
 import qualified Semantic.Tree.RightHandSide as RightHandSide (RightHandSide (..))
 import qualified Core.Tree.TypeLambda as TypeLambda (TypeLambdaOver (..))
 
@@ -63,14 +63,14 @@ expression = \case
     builtin Type2.Num evidence && literal negative
   Semantic.Character {} -> True
   Semantic.String {} -> True
+  -- What a constructor holds evaluated is given to it that way.
+  Semantic.Evaluated {evaluated} -> expression evaluated
   Semantic.Tuple {} -> True
   Semantic.List {} -> True
   Semantic.Annotation {expression = Semantic.Known TypeLambda.TypeLambdaOver {result}} -> expression result
   Semantic.CallHead {callHead = Head.Constructor {constructorInfo = Inferred.Solved info, arguments}} ->
     constructor info (toList arguments)
-  Semantic.Record {constructorInfo = Inferred.Solved info} -> case info of
-    ConstructorInfo.Newtype -> False
-    _ -> all lazy (toList (ConstructorInfo.levities info))
+  Semantic.Record {constructorInfo = Inferred.Solved info, fields} -> record info (toList fields)
   _ -> False
   where
     literal = \case
@@ -90,6 +90,20 @@ constructor info arguments = case info of
       | length arguments < length levities = True
       | otherwise = and (zipWith field levities arguments)
     field levity argument = lazy levity || expression argument
+
+-- |
+-- A constructor with what it is given by field name, as positional
+-- arguments are: a strict field needs a value form, and a lazy one takes
+-- anything. A field that is not given is bottom, which is no value, and a
+-- field given twice is given the last of them, as Core takes it.
+record :: ConstructorInfo.ConstructorInfo scope -> [Semantic.Field layout Check scope] -> Bool
+record info fields = case info of
+  ConstructorInfo.Newtype -> all given [0]
+  _ -> and [lazy levity || given index | (index, levity) <- zip [0 .. ConstructorInfo.entryCount info - 1] (toList (ConstructorInfo.levities info))]
+  where
+    given index = case [field | Semantic.Field {index = index', field} <- fields, index' == index] of
+      [] -> False
+      written -> expression (last written)
 
 -- |
 -- Whether a levity is lazy. One that is a variable counts as strict, as it

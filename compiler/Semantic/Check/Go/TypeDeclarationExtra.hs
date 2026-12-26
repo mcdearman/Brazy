@@ -18,6 +18,7 @@ import Semantic.Check.Scheme (augmentAnonymous)
 import qualified Semantic.Index.Type as Type
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Layout (Group, Normal)
+import Semantic.Shift (shift)
 import Semantic.Stage (Check, Resolve)
 import Semantic.Tree.Combinators.Inferred (Inferred (..))
 import Semantic.Tree.TypeDeclaration (TypeDeclaration (..))
@@ -45,7 +46,7 @@ check context classx declaration
           context <-
             augmentAnonymous
               position
-              (Strict.Vector.singleton parameter)
+              (Strict.Vector.singleton (shift parameter))
               ( Constraints $
                   Strict.Vector.singleton
                     Simple.Constraint
@@ -54,6 +55,7 @@ check context classx declaration
                         arguments = Strict.Vector.empty
                       }
               )
+              Strict.Vector.empty
               Mask.Inline
               context
           methods <- sequence $ Strict.Vector.zipWith (MethodAbstract.check context position) base methods

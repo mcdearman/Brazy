@@ -56,7 +56,9 @@ jobs:
   others:
     name: Test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # Linux also compiles the compiler with itself, twice, and Hazy. That fits
+    # in an hour and a quarter on most of GitHub's machines and not on all.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:

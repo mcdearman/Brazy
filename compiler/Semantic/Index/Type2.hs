@@ -70,6 +70,25 @@ data Index scope
   | Lazy
   | Strict
   | Every
+  | -- | How the values of a type are kept, as its kind says: @TYPE Boxed@,
+    -- which is @Type@, is of the types whose values are pointers that are
+    -- counted, or whole numbers and characters kept in a tagged word.
+    Boxed
+  | -- | A value is a machine word with no tag, as an @Int#@ is.
+    RawInt
+  | -- | A value is the 64 bits of a double, as a @Double#@ is.
+    RawDouble
+  | -- | A value is that of a struct with no fields: nothing.
+    NoFields
+  | -- | @Fields r s@: a value is that of a struct whose first field is kept
+    -- as @r@ and the rest of whose fields as @s@, side by side.
+    Fields
+  | -- | @Kept r@: a levity, of something that is always evaluated because it
+    -- is kept as @r@ and @r@ is not 'Boxed'. Nothing that is checked has it:
+    -- it is what the checker writes for Core in the place of 'Strict', which
+    -- says that something is evaluated and boxed (see
+    -- "Core.Representation").
+    Kept
   | -- | @r \\/ s@: what regions @r@ and @s@ have between them. A region is
     -- a set of places that state is kept in, and the state @s@ of an
     -- @ST s@ action is the region it may touch. A region is a type, as the
@@ -151,6 +170,12 @@ split = \case
   Lazy -> Builtin Lazy
   Strict -> Builtin Strict
   Every -> Builtin Every
+  Boxed -> Builtin Boxed
+  RawInt -> Builtin RawInt
+  RawDouble -> Builtin RawDouble
+  NoFields -> Builtin NoFields
+  Fields -> Builtin Fields
+  Kept -> Builtin Kept
   RegionJoin -> Builtin RegionJoin
   RegionMeet -> Builtin RegionMeet
   RegionXor -> Builtin RegionXor

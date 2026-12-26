@@ -2,13 +2,14 @@
 -- |
 -- The unboxed types, @Int#@ and @Double#@, and what is done with them.
 --
--- An @Int#@ is the value of an @Int@ and a @Double#@ the value of a
--- @Double@, held as they are: an @Int#@ in a machine word, beside its tag,
--- and a @Double#@ as the 64 bits of a double. A value of one is always
--- evaluated, so a name for one is always bound strictly, as @!Int# ->
--- Int#@ binds its parameter, and a field of one is strict. @Int@ and
--- @Double@ stay boxed: 'boxInt' makes an @Int@ of an @Int#@, which is
--- nothing at run time, and 'unboxInt' evaluates an @Int@ to its @Int#@.
+-- An @Int#@ is all 64 bits of a machine word, and a @Double#@ the 64 bits of
+-- a double. A value of one is given to a function, given back and held as
+-- those bits: it is never a reference and never counted, which is what its
+-- kind says. It is always evaluated, so a name for one is always bound
+-- strictly, as @!Int# -> Int#@ binds its parameter, and a field of one is
+-- strict. @Int@ and @Double@ stay boxed. An @Int@ is 63 bits beside a tag,
+-- so 'boxInt' is a shift and an or, and loses the top bit of a number that
+-- needs it, and 'unboxInt' evaluates an @Int@ and shifts it back.
 --
 -- A number written with a @#@ after it, @3#@, is an @Int#@, and one with a
 -- point and @##@ after it, @2.5##@, is a @Double#@. A comparison gives a
@@ -93,4 +94,4 @@ int2Double# x = unboxDouble (primFloatFromInteger 64 (primIntToInteger (boxInt x
 -- |
 -- An @Double#@ without what is after its point, as an @Int#@.
 double2Int# :: !Double# -> Int#
-double2Int# x = unboxInt (primIntegerTruncateToInt (primFloatTruncate x))
+double2Int# x = unboxInt (primIntegerTruncateToInt (primFloatTruncate (boxDouble x)))
