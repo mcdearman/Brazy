@@ -224,6 +224,8 @@ executable hazy
     Semantic.Check.Anonymous
     Semantic.Check.Arrow
     Semantic.Check.ValueForm
+    Semantic.Check.Binding.Linear
+    Semantic.Check.Linear
     Semantic.Check.Binding.Local
     Semantic.Check.Mask
     Semantic.Check.Monomorphic

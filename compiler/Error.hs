@@ -698,33 +698,41 @@ lazyUnboxedField position =
   errorAt LazyUnboxed position $
     fromString "a field of an unboxed type, such as Int# or Double#, holds a value, so it cannot be lazy: write ! before its type"
 
+-- |
+-- What a counted name is said to be: a linear name, or a local definition
+-- that holds what is linear.
+linearly :: Bool -> Builder -> Builder
+linearly defined name
+  | defined = name <> fromString " is defined with what is linear, so it has to be used exactly once,"
+  | otherwise = name <> fromString " is linear, so it has to be used exactly once,"
+
 -- | A linear name that is not used.
-linearUnused :: Position -> Builder -> a
-linearUnused position name =
+linearUnused :: Position -> Bool -> Builder -> a
+linearUnused position defined name =
   errorAt NonLinear position $
-    name <> fromString " is linear, so it has to be used exactly once, but it is never used"
+    linearly defined name <> fromString " but it is never used"
 
 -- | A linear name that is used more than once.
-linearUsedMore :: Position -> Builder -> a
-linearUsedMore position name =
+linearUsedMore :: Position -> Bool -> Builder -> a
+linearUsedMore position defined name =
   errorAt NonLinear position $
-    name <> fromString " is linear, so it has to be used exactly once, but it is used more than once"
+    linearly defined name <> fromString " but it is used more than once"
 
 -- |
 -- A linear name used where it may be used more than once: in what is given
 -- to a function that is not linear in it, or in something that is.
-linearUnder :: Position -> Builder -> a
-linearUnder position name =
+linearUnder :: Position -> Bool -> Builder -> a
+linearUnder position defined name =
   errorAt NonLinear position $
-    name
+    linearly defined name
       <> fromString
-        " is linear, so it has to be used exactly once, but it is used where it may be used more than once: in what is given to a function that is not linear in what it is given (or in a local definition, a guard, a do block or a comprehension, which may be run more than once)"
+        " but it is used where it may be used more than once: in what is given to a function that is not linear in what it is given, or in a local definition, a guard, a do block or a comprehension, which may be run more than once"
 
 -- | A linear name that one branch uses and another does not.
-linearBranches :: Position -> Builder -> a
-linearBranches position name =
+linearBranches :: Position -> Bool -> Builder -> a
+linearBranches position defined name =
   errorAt NonLinear position $
-    name <> fromString " is linear, so each branch has to use it exactly once, but some branches here use it and others do not"
+    linearly defined name <> fromString " in each branch, but some branches here use it and others do not"
 
 -- | A pattern of something linear that does not keep all of it.
 linearPattern :: Position -> a

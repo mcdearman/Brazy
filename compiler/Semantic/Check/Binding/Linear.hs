@@ -31,17 +31,21 @@ data Counted s scope = Counted
     depth :: !Int,
     use :: !(STRef s Use),
     name :: !Variable,
-    position :: !Position
+    position :: !Position,
+    -- | Whether it is a local definition, which is counted if it holds
+    -- what is linear, rather than a name bound by a pattern.
+    defined :: !Bool
   }
 
 instance Shift0.Functor (Counted s) where
-  map category Counted {multiplicity, depth, use, name, position} =
+  map category Counted {multiplicity, depth, use, name, position, defined} =
     Counted
       { multiplicity = Type.Substitute.shiftWith category multiplicity,
         depth,
         use,
         name,
-        position
+        position,
+        defined
       }
 
 -- |

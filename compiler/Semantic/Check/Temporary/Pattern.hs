@@ -46,7 +46,7 @@ import qualified Semantic.Check.Warning as Warning
 import Semantic.Check.Instanciate.Data (DataInstance (DataInstance))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
-import qualified Semantic.Check.Instanciate.Entry as EntryInstance (given, takenWith)
+import qualified Semantic.Check.Instanciate.Entry as EntryInstance (given, multiplicity, takenWith)
 import qualified Semantic.Check.Anonymous as Anonymous
 import Semantic.Unify.Type (instanced)
 import qualified Semantic.Check.Simple.Data as Simple.Data
@@ -139,7 +139,9 @@ data Bindings s scope
         constructorPosition :: !Position,
         constructor :: !(Constructor.Index scope),
         patterns :: !(Strict.Vector (Pattern s scope)),
-        constructorInfo :: !(ConstructorInfo s scope)
+        constructorInfo :: !(ConstructorInfo s scope),
+        -- | The multiplicity of each thing the constructor holds.
+        multiplicities :: !(Strict.Vector (Unify.Type s scope))
       }
   | Record
       { -- | What matching on the constructor tells of the type variables
@@ -157,7 +159,9 @@ data Bindings s scope
         -- | How many things the constructor holds, apart from evidence.
         arity :: !Int,
         fields :: !(Strict.Vector (Field s scope)),
-        constructorInfo :: !(ConstructorInfo s scope)
+        constructorInfo :: !(ConstructorInfo s scope),
+        -- | The multiplicity of each thing the constructor holds.
+        multiplicities :: !(Strict.Vector (Unify.Type s scope))
       }
   | -- | A number. The evidence it is compared with is in the scope of the
     -- whole pattern, where what the constructors before it hold is named.
@@ -288,7 +292,7 @@ inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment
   where
     unchecked =
       Term.Bound
-        { at = TermBinding {TermBinding.typex = pure (error "a name of a pattern looked up before it is checked"), TermBinding.counted = Nothing},
+        { at = TermBinding {typex = pure (error "a name of a pattern looked up before it is checked"), counted = Nothing},
           select = Strict.Vector.empty
         }
 
@@ -428,11 +432,11 @@ augmentPattern lazy patternx = Term.Bound {at, select}
       | otherwise = levityOf patternx
     at =
       TermBinding
-        { TermBinding.typex = pure $ Wobbly $ case patternx of
+        { typex = pure $ Wobbly $ case patternx of
             Polymorphic {scheme} -> Type.Substitute.shift scheme
             Opened {} -> error "opened before"
             _ -> Type.Substitute.shift (Core.mono visible $ typex patternx),
-          TermBinding.counted = case patternx of
+          counted = case patternx of
             Wildcard {counted} -> Shift0.shift <$> counted
             Polymorphic {counted} -> Shift0.shift <$> counted
             _ -> Nothing
@@ -753,7 +757,8 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
                   constructorPosition,
                   constructor,
                   patterns,
-                  constructorInfo
+                  constructorInfo,
+                  multiplicities = EntryInstance.multiplicity <$> entries
                 }
       Semantic.Record
         { constructorPosition,
@@ -789,7 +794,8 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
                 constructorPosition,
                 constructor,
                 fields = fields',
-                constructorInfo
+                constructorInfo,
+                multiplicities = EntryInstance.multiplicity <$> entries
               }
       Semantic.List {items} -> do
         -- The type of the items is known before they are looked at, so

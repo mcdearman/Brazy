@@ -4,7 +4,9 @@
 -- have a @forall@ of its own. Its constraints slot says how it is held: a
 -- value has a levity there, which says whether it is held strictly, and a
 -- name has the constraints it requires, and is held as a function of the
--- evidence for them, which is always a value.
+-- evidence for them, which is always a value. Beside it is its
+-- multiplicity: @One@ for what the constructor is linear in, which is what
+-- a field is unless its declaration says otherwise.
 module Core.Tree.Entry where
 
 import qualified Core.Substitute as Substitute
@@ -13,6 +15,7 @@ import Core.Tree.Forall (ForallOver (..))
 import qualified Core.Tree.Forall as Forall
 import Core.Tree.Type (TypeF)
 import qualified Core.Tree.Type as Type
+import qualified Data.Strict.Maybe as Strict
 import Data.Void (Void)
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
@@ -22,9 +25,10 @@ import Semantic.Tree.StrictnessAnnotation (StrictnessAnnotation (..))
 
 type Entry = EntryF Void
 
-newtype EntryF logical scope = Entry
+data EntryF logical scope = Entry
   { -- | The scheme of what is held.
-    entry :: ForallOver TypeF logical scope
+    entry :: ForallOver TypeF logical scope,
+    multiplicity :: TypeF logical scope
   }
   deriving (Show)
 
@@ -47,26 +51,31 @@ instance Shift0.Functor (EntryF logical) where
   map = Shift.mapDefault
 
 instance Shift.Functor (EntryF logical) where
-  map category Entry {entry} =
+  map category Entry {entry, multiplicity} =
     Entry
-      { entry = Shift.map category entry
+      { entry = Shift.map category entry,
+        multiplicity = Shift.map category multiplicity
       }
 
 instance (logical ~ Void) => Substitute.Functor (EntryF logical) where
-  map category Entry {entry} =
+  map category Entry {entry, multiplicity} =
     Entry
-      { entry = Substitute.map category entry
+      { entry = Substitute.map category entry,
+        multiplicity = Substitute.map category multiplicity
       }
 
 simplify :: Solved.Entry position Check scope -> Entry scope
-simplify Solved.Entry {entry, strict} =
+simplify Solved.Entry {entry, strict, multiplicity} =
   Entry
     { entry = case Forall.simplify entry of
         -- A value is held as its annotation says.
         scheme@ForallOver {constraints = Value {}} -> scheme {constraints = Value {levity}}
         -- A name is a function of its evidence, which is a value whatever
         -- is written, as in GHC.
-        scheme -> scheme
+        scheme -> scheme,
+      multiplicity = case multiplicity of
+        Strict.Nothing -> Type.one
+        Strict.Just multiplicity -> Type.simplify multiplicity
     }
   where
     levity = case strict of

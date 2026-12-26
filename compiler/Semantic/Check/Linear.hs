@@ -51,7 +51,7 @@ module Semantic.Check.Linear
   )
 where
 
-import Control.Monad (zipWithM_)
+import Control.Monad (foldM, zipWithM_)
 import Control.Monad.ST (ST)
 import qualified Core.Tree.Type as Core
 import Data.Foldable (traverse_)
@@ -62,6 +62,7 @@ import Data.Traversable (for)
 import Error (linearBranches, linearPattern, linearUnder, linearUnused, linearUsedMore)
 import Data.Vector (Vector)
 import qualified Data.Vector as Vector
+import qualified Data.Vector.Strict as Vector.Strict
 import qualified Core.Type.Substitute as Type.Substitute
 import Semantic.Check.Binding.Linear (Counted (..), Linearity (..), Use (..))
 import Semantic.Check.Context (Context (..))
@@ -73,7 +74,7 @@ import Semantic.Tree.Definition4 (Definition4 (..))
 import Semantic.Check.Temporary.Pattern (Bindings (..), Field (..), Pattern (..), counters)
 import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Unify as Unify
-import Semantic.Unify.Region (atMost)
+import Semantic.Unify.Region (atMost, times)
 import Syntax.Position (Position)
 import qualified Syntax.Variable as Variable
 
@@ -101,17 +102,17 @@ scaledMany = scaled Core.many
 -- |
 -- Count a use of a name.
 used :: Context s scope -> Position -> Counted s scope -> ST s ()
-used context@Context {linearity = Linearity {scaling}} position Counted {multiplicity, depth, use, name} = do
+used context@Context {linearity = Linearity {scaling}} position Counted {multiplicity, depth, use, name, defined} = do
   modifySTRef' use more
   case take (length scaling - depth) scaling of
     [] -> pure ()
-    factor : factors ->
-      atMost context position (linearUnder position (Variable.printLiteral' name)) (foldl times factor factors) multiplicity
+    factor : factors -> do
+      product <- foldM times factor factors
+      atMost context position (linearUnder position defined (Variable.printLiteral' name)) product multiplicity
   where
     more = \case
       Use count -> Use (count + 1)
       Uneven -> Uneven
-    times left right = Core.Constructor Type2.MultiplicityJoin `Core.Call` left `Core.Call` right
 
 -- |
 -- Count the names a pattern binds at a multiplicity. A name is counted if
@@ -126,50 +127,62 @@ bind context@Context {linearity = Linearity {counting, scaling}} multiplicity pa
   | otherwise =
       Unify.identical multiplicity Core.many >>= \case
         True -> pure patternx
-        False -> go patternx
+        False -> bindAt multiplicity patternx
   where
     depth = length scaling
-    whole position = atMost context position (linearPattern position) Core.many multiplicity
-    counter name position = do
-      use <- newSTRef (Use 0)
-      pure (Just Counted {multiplicity, depth, use, name, position})
-    go = \case
-      patternx@Wildcard {startPosition, names} -> case Map.toList names of
-        [] -> patternx <$ whole startPosition
-        [(name, position)] -> do
-          counted <- counter name position
-          pure patternx {counted}
-        _ -> patternx <$ whole startPosition
-      patternx@Polymorphic {position = startPosition, names} -> case Map.toList names of
-        [] -> patternx <$ whole startPosition
-        [(name, position)] -> do
-          counted <- counter name position
-          pure patternx {counted}
-        _ -> patternx <$ whole startPosition
-      patternx@Opened {inner} -> do
-        inner <- go inner
-        pure patternx {inner}
-      patternx@Match {startPosition, names, irrefutable, match} -> do
-        if not (Map.null names) || irrefutable
-          then whole startPosition
-          else pure ()
-        match <- case match of
-          match@Constructor {patterns} -> do
-            patterns <- traverse go patterns
-            pure match {patterns}
-          match@Record {fields, arity} -> do
-            if length fields < arity
+    -- What a constructor holds is bound at the product of what the
+    -- constructor is bound at and the multiplicity of its field: a field
+    -- that is not linear is bound at @Many@ whatever the constructor is.
+    held multiplicity field patternx =
+      Unify.settle field >>= \case
+        Core.Constructor Type2.MultiplicityOne -> bindAt multiplicity patternx
+        Core.Constructor Type2.MultiplicityMany -> pure patternx
+        field -> do
+          product <- times multiplicity field
+          bindAt product patternx
+    bindAt multiplicity = go
+      where
+        whole position = atMost context position (linearPattern position) Core.many multiplicity
+        counter name position = do
+          use <- newSTRef (Use 0)
+          pure (Just Counted {multiplicity, depth, use, name, position, defined = False})
+        go = \case
+          patternx@Wildcard {startPosition, names} -> case Map.toList names of
+            [] -> patternx <$ whole startPosition
+            [(name, position)] -> do
+              counted <- counter name position
+              pure patternx {counted}
+            _ -> patternx <$ whole startPosition
+          patternx@Polymorphic {position = startPosition, names} -> case Map.toList names of
+            [] -> patternx <$ whole startPosition
+            [(name, position)] -> do
+              counted <- counter name position
+              pure patternx {counted}
+            _ -> patternx <$ whole startPosition
+          patternx@Opened {inner} -> do
+            inner <- go inner
+            pure patternx {inner}
+          patternx@Match {startPosition, names, irrefutable, match} -> do
+            if not (Map.null names) || irrefutable
               then whole startPosition
               else pure ()
-            fields <- for fields $ \field@Field {field = inner} -> do
-              inner <- go inner
-              pure field {field = inner}
-            pure match {fields}
-          match@List {items} -> do
-            items <- traverse go items
-            pure match {items}
-          match -> pure match
-        pure patternx {match}
+            match <- case match of
+              match@Constructor {patterns, multiplicities} -> do
+                patterns <- sequence (Vector.Strict.zipWith (held multiplicity) multiplicities patterns)
+                pure match {patterns}
+              match@Record {fields, arity, multiplicities} -> do
+                if length fields < arity
+                  then whole startPosition
+                  else pure ()
+                fields <- for fields $ \field@Field {index, field = inner} -> do
+                  inner <- held multiplicity (multiplicities Vector.Strict.! index) inner
+                  pure field {field = inner}
+                pure match {fields}
+              match@List {items} -> do
+                items <- traverse go items
+                pure match {items}
+              match -> pure match
+            pure patternx {match}
 
 -- |
 -- How a local definition is bound: not counted, where names are not; at
@@ -195,7 +208,7 @@ local Context {linearity = Linearity {counting, scaling}} terms
         | otherwise -> do
             multiplicity <- Unify.fresh Core.multiplicity
             use <- newSTRef (Use 0)
-            pure (Bound Counted {multiplicity, depth = length scaling, use, name, position})
+            pure (Bound Counted {multiplicity, depth = length scaling, use, name, position, defined = True})
   where
     leaders = [leader | Declaration {definition = Link (Term.Link.Declaration leader) _} <- Vector.toList terms]
 
@@ -219,12 +232,12 @@ defining = \case
 -- Where the scope of a counted name ends: it has to have been used once,
 -- or be bound at @Many@.
 closeCounted :: Context s scope -> Counted s scope -> ST s ()
-closeCounted context Counted {multiplicity, use, name, position} =
+closeCounted context Counted {multiplicity, use, name, position, defined} =
   readSTRef use >>= \case
     Use 1 -> pure ()
-    Use 0 -> many (linearUnused position printed)
-    Uneven -> many (linearBranches position printed)
-    Use _ -> many (linearUsedMore position printed)
+    Use 0 -> many (linearUnused position defined printed)
+    Uneven -> many (linearBranches position defined printed)
+    Use _ -> many (linearUsedMore position defined printed)
   where
     printed = Variable.printLiteral' name
     many failure = atMost context position failure Core.many multiplicity
@@ -267,7 +280,9 @@ branches Context {linearity = Linearity {counting, active}} actions
 -- is made one that is at least that. Where names are counted it is a new
 -- one, the product of the two, or the new one alone where the arrow's is
 -- @One@; elsewhere nothing is counted and it is @Many@. An arrow that is
--- @Many@ is kept as it is.
+-- @Many@ is kept as it is, and so is one that is still to be worked out,
+-- in part or whole, as it is in a function's type each time it is taken
+-- at new types: it may be worked out to be more as it is.
 weakened :: Context s scope -> Unify.Type s scope -> ST s (Unify.Type s scope)
 weakened context@Context {linearity = Linearity {counting}} typex =
   Unify.settle typex >>= \case
@@ -289,6 +304,17 @@ weakened context@Context {linearity = Linearity {counting}} typex =
           | otherwise -> pure Core.many
         settled
           | counting -> do
-              more <- Unify.fresh Core.multiplicity
-              pure (Core.Constructor Type2.MultiplicityJoin `Core.Call` settled `Core.Call` more)
+              -- One that is still to be worked out may be worked out to
+              -- be more as it is.
+              open <- unknowns settled
+              if open
+                then pure settled
+                else do
+                  more <- Unify.fresh Core.multiplicity
+                  times settled more
           | otherwise -> pure Core.many
+    unknowns typex =
+      Unify.settle typex >>= \case
+        Core.Logical _ -> Unify.unknown typex
+        Core.Call function argument -> (||) <$> unknowns function <*> unknowns argument
+        _ -> pure False

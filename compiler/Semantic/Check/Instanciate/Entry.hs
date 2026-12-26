@@ -8,8 +8,8 @@ module Semantic.Check.Instanciate.Entry where
 
 import Control.Monad.ST (ST)
 import Core.Tree.Constraints (ConstraintsF (..))
-import Core.Tree.Entry (Entry, EntryF (..))
-import qualified Core.Tree.Entry as Entry (levity)
+import Core.Tree.Entry (Entry, EntryF (Entry, entry))
+import qualified Core.Tree.Entry as Entry (levity, multiplicity)
 import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Instanciation (StrategyF (..))
 import qualified Core.Tree.Instanciation as Instanciation (strategy)
@@ -36,7 +36,9 @@ data EntryInstance s scope = EntryInstance
     scheme :: !(Unify.Forall s scope),
     -- | Whether it has one.
     quantified :: !Bool,
-    levity :: !(Unify.Type s scope)
+    levity :: !(Unify.Type s scope),
+    -- | Its multiplicity: @One@ for what a constructor is linear in.
+    multiplicity :: !(Unify.Type s scope)
   }
 
 instanciate :: Position -> Strict.Vector (Unify.Type s scope) -> Entry (Local ':+ scope) -> EntryInstance s scope
@@ -49,7 +51,8 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
           entry,
           scheme = Forall.mono (Type.Substitute.substitute types levity) entry,
           quantified = False,
-          levity = Type.Substitute.substitute types levity
+          levity = Type.Substitute.substitute types levity,
+          multiplicity = Type.Substitute.substitute types (Entry.multiplicity held)
         }
   | otherwise =
       EntryInstance
@@ -61,7 +64,8 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
           -- That function is what is held, and not something that is yet to
           -- be worked out to be it, so that it can be given the evidence
           -- wherever it is taken out.
-          levity = Type.Substitute.substitute types levity
+          levity = Type.Substitute.substitute types levity,
+          multiplicity = Type.Substitute.substitute types (Entry.multiplicity held)
         }
   where
     types = fresh
@@ -77,7 +81,7 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
 -- linear in what it holds, as in GHC: its arrows are @One@, and a use of it
 -- may take them to be more (see "Semantic.Check.Linear").
 holding :: EntryInstance s scope -> Unify.Type s scope -> Unify.Type s scope
-holding = holdingAt Type.one
+holding instancex = holdingAt (multiplicity instancex) instancex
 
 -- |
 -- The same, with arrows of a multiplicity given: a constructor made a type,
@@ -89,7 +93,8 @@ holdingAt multiplicity EntryInstance {entry, scheme, quantified} result
 
 -- |
 -- What a function is given, as the scheme of its parameter says: it is
--- checked, and bound by the function, as what a constructor holds is. A
+-- checked, and bound by the function, as what a constructor holds is. Its
+-- multiplicity is the function's arrow's, which is kept beside it. A
 -- scheme with no variables of its own that requires nothing is a type at a
 -- levity.
 given :: Position -> Unify.Forall s scope -> EntryInstance s scope
@@ -101,7 +106,8 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
             entry = Type.Substitute.map unbound result,
             scheme,
             quantified = False,
-            levity
+            levity,
+            multiplicity = Type.one
           }
     | otherwise ->
         EntryInstance
@@ -109,7 +115,8 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
             entry = Quantified scheme,
             scheme,
             quantified = True,
-            levity
+            levity,
+            multiplicity = Type.one
           }
   -- What requires something is given as a function of the evidence for it,
   -- which is a value.
@@ -119,7 +126,8 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
         entry = Quantified scheme,
         scheme,
         quantified = True,
-        levity = Type.strict
+        levity = Type.strict,
+        multiplicity = Type.one
       }
   where
     unbound =

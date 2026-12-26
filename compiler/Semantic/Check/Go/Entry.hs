@@ -27,7 +27,7 @@ check ::
   Context s scope ->
   Entry Position Resolve scope ->
   ST s (Unify.Solve s (Entry Position Check scope))
-check context Entry {startPosition, entry = scheme, strict} = do
+check context Entry {startPosition, entry = scheme, strict, multiplicity} = do
   -- The type of what is held: a type, or a type with a @forall@ of its own.
   entry <- case scheme of
     Semantic.Scheme {parameters, constraints = Semantic.Lazy, result}
@@ -39,14 +39,17 @@ check context Entry {startPosition, entry = scheme, strict} = do
       scheme <- Scheme.check context scheme
       pure $ Scheme.solve context scheme
   strict <- StrictnessAnnotation.check context strict
+  multiplicity <- traverse (Type.check context Core.multiplicity) multiplicity
   pure $ do
     entry <- entry
     strict <- StrictnessAnnotation.solve context strict
+    multiplicity <- sequence multiplicity
     pure
       Solved.Entry
         { startPosition,
           entry,
-          strict
+          strict,
+          multiplicity
         }
 
 -- |

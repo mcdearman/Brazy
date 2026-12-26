@@ -36,7 +36,7 @@
 -- another, as what a linear name is used under has to be at most what it
 -- is bound at (see "Semantic.Check.Linear"), is that the second is the same
 -- as the product of the two: 'atMost'.
-module Semantic.Unify.Region (regional, unifyRegion, atMost) where
+module Semantic.Unify.Region (regional, unifyRegion, atMost, times) where
 
 import Control.Monad.ST (ST)
 import Core.Tree.Type (TypeF (..))
@@ -144,7 +144,7 @@ unifyRegion context position left right =
 -- may be used where the second says. That is that the second is the same as
 -- the product of the two, @MultMul first second@, which is so if the first
 -- is @One@ or the second is @Many@. If it cannot be, the action given fails.
-atMost :: Context s scope -> Position -> ST s () -> Type s scope -> Type s scope -> ST s ()
+atMost :: forall s scope. Context s scope -> Position -> ST s () -> Type s scope -> Type s scope -> ST s ()
 atMost context position failure lesser greater = do
   low <- constant lesser
   high <- constant greater
@@ -152,8 +152,66 @@ atMost context position failure lesser greater = do
     -- Most are plainly so, and need no working out.
     (Just Type2.MultiplicityOne, _) -> pure ()
     (_, Just Type2.MultiplicityMany) -> pure ()
-    _ -> booleanly context position failure [greater, Constructor Type2.MultiplicityJoin `Call` lesser `Call` greater]
+    _ -> outward greater >>= \case
+      -- One not worked out yet of a scope further out is worked out there,
+      -- if the lesser one can be said there.
+      Just made -> made
+      Nothing ->
+        open greater >>= \case
+        -- A multiplicity not worked out yet is at least another if it is
+        -- the product of that one and any: that is the most general
+        -- answer, and the plainest to read.
+          Just reference -> do
+            mentioned <- mentions reference lesser
+            if mentioned
+              then plainly
+              else
+                readSTRef reference >>= \case
+                  Unsolved {erasure} -> do
+                    slack <- fresh Multiplicity
+                    answer <- times lesser slack
+                    occurs context position erasure reference answer
+                    writeSTRef reference $! Solved answer
+                  _ -> plainly
+          Nothing -> plainly
   where
+    outward :: Type s scope -> ST s (Maybe (ST s ()))
+    outward = \case
+      Logical logical ->
+        solution logical >>= \case
+          Just typex -> outward typex
+          Nothing -> case logical of
+            Shift logical' -> do
+              lowered <- lower lesser
+              pure $ case lowered of
+                Just lesser' -> Just (atMost (Shift0.unshift context) position failure lesser' (Logical logical'))
+                Nothing -> Nothing
+            Box _ -> pure Nothing
+      _ -> pure Nothing
+    -- Otherwise it is worked out by Boolean unification. What is in the
+    -- greater one is numbered last, so that it is what is worked out first.
+    plainly = booleanly context position failure [Constructor Type2.MultiplicityJoin `Call` lesser `Call` greater, greater]
+    open :: Type s scope -> ST s (Maybe (STRef s (Box s scope)))
+    open = \case
+      Logical logical@(Box reference) ->
+        solution logical >>= \case
+          Just typex -> open typex
+          Nothing ->
+            readSTRef reference >>= \case
+              Unsolved {} -> pure (Just reference)
+              _ -> pure Nothing
+      _ -> pure Nothing
+    mentions :: STRef s (Box s scope) -> Type s scope -> ST s Bool
+    mentions reference = \case
+      Logical logical@(Box reference')
+        | reference == reference' -> pure True
+        | otherwise ->
+            solution logical >>= \case
+              Just typex -> mentions reference typex
+              Nothing -> pure False
+      Logical (Shift _) -> pure False
+      Call function argument -> (||) <$> mentions reference function <*> mentions reference argument
+      _ -> pure False
     constant :: Type s scope -> ST s (Maybe (Type2.Index scope))
     constant = \case
       Logical logical ->
@@ -352,3 +410,45 @@ term Operators {false, true, joining, meeting, exclusive, negating} table polyno
         Boolean.Meet left right -> operator meeting (written left) (written right)
         Boolean.Xor left right -> operator exclusive (written left) (written right)
   pure (written (Boolean.shape polynomial))
+
+-- |
+-- A multiplicity said in the scope further out, if it can be: if what is
+-- not worked out in it is of a scope further out, and its type variables
+-- are too.
+lower :: Type s (scope' ':+ scopes) -> ST s (Maybe (Type s scopes))
+lower = \case
+  Logical (Shift logical) -> pure (Just (Logical logical))
+  Logical logical@(Box _) ->
+    solution logical >>= \case
+      Just typex -> lower typex
+      Nothing -> pure Nothing
+  Constructor index -> pure (Constructor <$> Type2.partialUnshift Nothing index)
+  Variable index -> pure (Variable <$> Local.partialUnshift Nothing index)
+  Call function argument -> do
+    function <- lower function
+    argument <- lower argument
+    pure (Call <$> function <*> argument)
+  _ -> pure Nothing
+
+-- |
+-- The product of two multiplicities, @MultMul@, written as plainly as it
+-- can be where either is known: @One@ times any is that one, and @Many@
+-- times any is @Many@.
+times :: Type s scope -> Type s scope -> ST s (Type s scope)
+times left right = do
+  left' <- known left
+  right' <- known right
+  pure $ case (left', right') of
+    (Constructor Type2.MultiplicityOne, _) -> right
+    (_, Constructor Type2.MultiplicityOne) -> left
+    (Constructor Type2.MultiplicityMany, _) -> Constructor Type2.MultiplicityMany
+    (_, Constructor Type2.MultiplicityMany) -> Constructor Type2.MultiplicityMany
+    _ -> Constructor Type2.MultiplicityJoin `Call` left `Call` right
+  where
+    known :: Type s scope -> ST s (Type s scope)
+    known = \case
+      Logical logical ->
+        solution logical >>= \case
+          Just typex -> known typex
+          Nothing -> pure (Logical logical)
+      typex -> pure typex

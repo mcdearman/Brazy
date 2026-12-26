@@ -6,6 +6,7 @@
 -- of a levity it names.
 module Semantic.Resolve.Go.Entry where
 
+import qualified Data.Strict.Maybe as Strict
 import Semantic.Resolve.Context (Context)
 import qualified Semantic.Resolve.Go.Scheme as Scheme
 import qualified Semantic.Resolve.Go.Type as Type
@@ -40,7 +41,8 @@ resolve context = \case
     Entry
       { startPosition,
         entry = Scheme.resolve context entry,
-        strict = Lazy
+        strict = Lazy,
+        multiplicity = Strict.Nothing
       }
   Syntax.Lazy {startPosition, entry} ->
     let resolved = Scheme.resolve context entry
@@ -49,13 +51,15 @@ resolve context = \case
             -- A value of an unboxed type is always evaluated, so a field of
             -- one is strict, and says so.
             entry = if unboxed resolved then lazyUnboxedField startPosition else resolved,
-            strict = Lazy
+            strict = Lazy,
+            multiplicity = Strict.Nothing
           }
   Syntax.Strict {startPosition, entry} ->
     Entry
       { startPosition,
         entry = Scheme.resolve context entry,
-        strict = Strict
+        strict = Strict,
+        multiplicity = Strict.Nothing
       }
   Syntax.Polymorphic {startPosition, levity, entry} ->
     Entry
@@ -64,7 +68,8 @@ resolve context = \case
         strict =
           Polymorphic
             { levity = Type.resolve context levity
-            }
+            },
+        multiplicity = Strict.Nothing
       }
 
 -- |

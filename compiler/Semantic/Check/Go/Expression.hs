@@ -34,7 +34,7 @@ import Semantic.Check.Context (Context (..))
 import Semantic.Check.Instanciate.Data (DataInstance (DataInstance))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
-import qualified Semantic.Check.Instanciate.Entry as EntryInstance (holding, levity)
+import qualified Semantic.Check.Instanciate.Entry as EntryInstance (holding, levity, multiplicity)
 import qualified Semantic.Check.Go.Alternative as Alternative
 import qualified Semantic.Check.Go.CallHead as CallHead
 import qualified Semantic.Check.Go.Comprehension as Comprehension
@@ -92,6 +92,12 @@ import qualified Core.Type.Substitute as Type.Substitute
 -- What an expression is, once what is worked out of it while it is checked
 -- is known.
 type Solve s scope = Unify.Solve s (Solved.Expression Group Check scope)
+
+-- |
+-- Check an expression that is to be something a constructor holds, which
+-- the constructor uses as often as its field's multiplicity says.
+inField :: Context s scope -> EntryInstance s scope -> Semantic.Expression Group Resolve scope -> ST s (Solve s scope)
+inField context instancex = fill (Linear.scaled (EntryInstance.multiplicity instancex) context) instancex
 
 -- |
 -- Check an expression that is to be something a constructor holds.
@@ -170,7 +176,7 @@ holding
     applies <- case through of
       Nothing -> pure Prelude.True
       Just (_, variable) -> do
-        let TermBinding.TermBinding {TermBinding.typex = binding} = termEnvironment Term.! variable
+        let TermBinding.TermBinding {typex = binding} = termEnvironment Term.! variable
         applying <$> binding
     if any Core.Tree.Entry.quantified held && applies
       then do
@@ -184,7 +190,7 @@ holding
         ConstructorInstance.mark context instancex
         made <- Linear.weakened context (foldr EntryInstance.holding base rest)
         Unify.unify context constructorPosition resultType made
-        arguments <- zipWithM (fill context) filled arguments
+        arguments <- zipWithM (inField context) filled arguments
         constructorInfo <- ConstructorInstance.built context instancex
         let made given = do
               callHead <- CallHead.constructor context constructorPosition constructor constructorInfo
@@ -410,7 +416,7 @@ rho context@Context {termEnvironment} typex call@Semantic.CallHead {callHead} = 
     -- such a function could evaluate first is the action, and running it
     -- evaluates that.
     (Head.Variable {variable}, [Semantic.RunSTAlone {startPosition}, imperative]) -> do
-      let TermBinding.TermBinding {TermBinding.typex = binding} = termEnvironment Term.! variable
+      let TermBinding.TermBinding {typex = binding} = termEnvironment Term.! variable
       applies <- applying <$> binding
       if applies
         then Just <$> check context typex Semantic.RunST {startPosition, imperative}
@@ -459,7 +465,7 @@ rho
       let instancex = constructors Strict.Vector.! constructorIndex
           base = DataInstance.constructed instancex typeIndex
           entries = ConstructorInstance.entries instancex
-          lookup index = fill context (entries Strict.Vector.! index)
+          lookup index = inField context (entries Strict.Vector.! index)
       ConstructorInstance.mark context instancex
       Unify.unify context constructorPosition typex base
       constructorInfo <- ConstructorInstance.built context instancex
@@ -508,7 +514,7 @@ rho context resultType call@Semantic.Call {function, argument} = do
           [] -> function
           _ -> error "one argument"
 rho context typex Semantic.Let {declarations, letBody} = do
-  Declarations.Checked {Declarations.inner, Declarations.checked = declarations, Declarations.closing} <- Declarations.check context declarations
+  Declarations.Checked {inner, checked = declarations, closing} <- Declarations.check context declarations
   letBody <- check inner (Type.Substitute.shift typex) letBody
   closing
   pure $ do
@@ -587,7 +593,7 @@ rho
           -- every constructor that holds it.
           Simple.Data.agree context updatePosition datax instancex index
           Unify.unify context updatePosition typex (DataInstance.selected instancex updateType index)
-          field <- fill context (DataInstance.selectorEntry instancex index) field
+          field <- inField context (DataInstance.selectorEntry instancex index) field
           pure $ do
             field <- field
             pure Solved.Field {index, field}
@@ -734,7 +740,8 @@ rho context typex Semantic.RunST {startPosition, imperative} = do
             equations = Strict.Vector.empty,
             result = Core.Constructor Type2.ST # state # Shift0.map Shift0.Shift typex
           }
-  imperative <- generalize context startPosition scheme imperative
+  -- It is given to runST, which is not linear in what it is given.
+  imperative <- generalize (Linear.scaledMany context) startPosition scheme imperative
   pure $ do
     imperative <- imperative
     pure Solved.RunST {startPosition, imperative}
@@ -744,7 +751,8 @@ rho _ _ Semantic.Evaluated {} = error "an expression the resolver does not make"
 rho _ _ Semantic.EvaluatedAt {} = error "an expression the resolver does not make"
 rho context typex Semantic.Negate {startPosition, negative} = do
   evidence <- Unify.constrain context startPosition Type2.Num typex
-  negative <- check context typex negative
+  -- It is given to negate, which is not linear in what it is given.
+  negative <- check (Linear.scaledMany context) typex negative
   pure $ do
     evidence <- Unify.solveEvidence context startPosition evidence
     negative <- negative
