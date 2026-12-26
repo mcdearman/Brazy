@@ -63,7 +63,7 @@ import qualified Semantic.Stage as Stage
 import qualified Semantic.Tree.Module as Module (connect, seperate)
 import qualified Semantic.Tree.Module as Semantic (Module, name)
 import Syntax.Literate (unlit)
-import qualified Sequent.FromCore as Sequent (Unit (..), Unshared (..), complete, reached, start, unit)
+import qualified Sequent.FromCore as Sequent (Unit (..), Unshared (..), complete, reached, start, unit, units)
 import qualified Sequent.Printer as Sequent (print)
 import qualified Sequent.Tree as Sequent (Program (..))
 import qualified AxCut.Tree as AxCut (Program (..))
@@ -83,7 +83,7 @@ import qualified Syntax.Tree.Module as Module (parse)
 import qualified Syntax.Tree.Module as Syntax (Module, assumeName, name)
 import qualified Syntax.Variable as Variable
 import System.Console.GetOpt (ArgDescr (..), ArgOrder (..), OptDescr (..), getOpt, usageInfo)
-import System.Directory (createDirectoryIfMissing, doesFileExist, listDirectory)
+import System.Directory (createDirectoryIfMissing, doesFileExist, getFileSize, listDirectory, removeFile)
 import System.Environment (getArgs, getExecutablePath)
 import System.Exit (exitFailure)
 import System.FilePath
@@ -121,6 +121,7 @@ import System.IO.Unsafe (unsafeInterleaveIO, unsafePerformIO)
 import Status (Status)
 import qualified Status (finished, progress, start, status, warning)
 import Verbose (runVerbose)
+import qualified Workers (sideBySide)
 import Prelude hiding (Show (show))
 import qualified Prelude
 
@@ -385,7 +386,7 @@ options =
     Option [] ["check-cycles"] (NoArg checkCycles) "Check that nothing the modules make can hold itself, and say where it could",
     Option [] ["debug-llvm"] (NoArg llvm) "Show the program in LLVM IR",
     Option [] ["native"] (ReqArg native "PATH") "Compile the program to a native executable",
-    Option [] ["native-object"] (ReqArg object "PATH") "Compile the modules to a native object, for a package",
+    Option [] ["native-object"] (ReqArg object "PATH") "Compile the modules to native objects in a directory, for a package",
     Option [] ["whole"] (NoArg whole') "Compile packages again with the program, instead of linking them",
     Option [] ["no-reuse"] (NoArg noReuse) "Never build a value in the place of one just taken apart",
     Option [] ["no-lend"] (NoArg noLend) "Never lend a function what it only reads",
@@ -600,7 +601,7 @@ main'' args = case getOpt order options args of
                         shared = shared',
                         start = Just (AxCut.entry (AxCut.lower (startProgram)))
                       }
-                let objects = [directory </> "native.o" | Package {root = directory} <- packages]
+                objects <- concat <$> traverse packageObjects packages
                 Status.status progress "Linking" target
                 finishWith (Status.finished progress (packageName target)) "clang" $
                   [clangLevel, "-Wno-override-module"]
@@ -610,27 +611,49 @@ main'' args = case getOpt order options args of
                     ++ [runtime]
                     ++ strip
                     ++ ["-o", executable target]
+          -- Each module is compiled by itself, to an object of its own. The
+          -- modules are checked together, and by the time LLVM is written
+          -- what one uses of another is only a name, so it makes no
+          -- difference that some import each other.
+          --
+          -- What the compiler does itself is all done on this thread, one
+          -- module after another, and clang is run for the modules side by
+          -- side: it takes nearly all of the time. Checking could not be
+          -- shared out as it is. A definition is checked when it is first
+          -- asked for, and is marked while that is done, so that one that
+          -- needs itself is found. A second thread that asked for it
+          -- meanwhile would be told of a loop that is not there.
           Object target -> do
-            createDirectoryIfMissing True (dropFileName target)
+            createDirectoryIfMissing True target
             let label = packageName (takeDirectory target) ++ " to native code"
+                listed = target </> objectsName
             Status.status progress "Compiling" label
-            Sequent.Unit {own, shared, lends, arities, unshared} <- unit all
-            warn unshared
+            -- What is listed is there and belongs together, so nothing is
+            -- listed until all of it is made.
+            stale <- doesFileExist listed
+            if stale then removeFile listed else pure ()
+            all <- stage1 debug all
+            all <- stage2 debug all
+            all <- checkWarned all
+            all <- stage4 debug all
+            let indexes = [length system .. length all - 1]
+                units = Sequent.units indexes all
+                names = [moduleName (Core.name (all Vector.! index)) | index <- indexes]
+                lowered = [(AxCut.lowerUnit arities own, AxCut.lowerUnit arities shared) | Sequent.Unit {own, shared, arities} <- units]
+            for_ units $ \Sequent.Unit {unshared} -> warn unshared
             warnChecked
-            let source = dropExtension target ++ ".ll"
-                defined = AxCut.lowerUnit arities own
-                shared' = AxCut.lowerUnit arities shared
-            checkCycles (Map.union defined shared')
-            emit source $
-              LLVM.generateUnit
-                (machine lends)
-                LLVM.Unit
-                  { defined,
-                    shared = shared',
-                    start = Nothing
-                  }
-            finishWith (Status.finished progress label) "clang" $
-              [clangLevel, "-Wno-override-module"] ++ sections ++ ["-c", source, "-o", target]
+            checkCycles (Map.unions (concat [[own, shared] | (own, shared) <- lowered]))
+            Workers.sideBySide $ \start ->
+              for_ (zip3 names units lowered) $ \(name, Sequent.Unit {lends}, (defined, shared)) -> do
+                let source = target </> name ++ ".ll"
+                emit source $
+                  LLVM.generateUnit (machine lends) LLVM.Unit {defined, shared, start = Nothing}
+                size <- getFileSize source
+                start size $
+                  callProcess "clang" $
+                    [clangLevel, "-Wno-override-module"] ++ sections ++ ["-c", source, "-o", target </> name ++ ".o"]
+            writeFile listed (unlines names)
+            Status.finished progress label
           -- A package is the source of its modules, each where its name says,
           -- and what says which they are and how they are read. It is
           -- checked first: what is wrong with it is said here, and not to
@@ -766,6 +789,20 @@ main'' args = case getOpt order options args of
                   withArray0 nullPtr pointers $ \array -> do
                     _ <- execvp name array
                     ioError (userError ("could not run " ++ program))
+        -- The objects of a package, one for each of its modules.
+        packageObjects Package {root = directory} = do
+          let native = directory </> "native"
+              listed = native </> objectsName
+          compiled <- doesFileExist listed
+          if compiled
+            then pure ()
+            else do
+              hPutStrLn stderr $ directory ++ " was not compiled to native code, which --native-object does"
+              exitFailure
+          names <- lines <$> readFile listed
+          pure [native </> name ++ ".o" | name <- names]
+        -- The file that says which objects a package has, beside them.
+        objectsName = "objects"
         -- Where a program starts, lowered by itself.
         startProgram =
           Sequent.Program {definitions = Map.empty, entry = Sequent.start Runtime.main}

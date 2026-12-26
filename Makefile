@@ -15,7 +15,7 @@ HAZY := $(DIST)/bin/hazy
 # Written when a build finishes, so that a build that failed is tried again.
 BUILT := $(DIST)/.built
 
-SOURCES := $(shell find compiler diagnostics viewer runtime library -type f) \
+SOURCES := $(shell find compiler diagnostics viewer workers runtime library -type f) \
 	hazy.cabal cabal.project tools/build.sh
 
 # What `make run` gives the compiler when it is told nothing else.

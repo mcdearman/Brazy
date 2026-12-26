@@ -8,7 +8,7 @@
 --
 -- The whole program is translated at once, and only the definitions that
 -- the one it starts at can reach are kept.
-module Sequent.FromCore (generate, complete, definitionOf, Unit (..), Unshared (..), unit, reached, start) where
+module Sequent.FromCore (generate, complete, definitionOf, Unit (..), Unshared (..), unit, units, reached, start) where
 
 import Control.Monad (guard, replicateM)
 import Control.Monad.ST (ST, runST)
@@ -105,7 +105,7 @@ generate entry modules = fst (complete entry modules)
 complete :: Global.Global -> Vector Core.Module -> (Program, Global.Global -> Maybe Lending)
 complete entry modules =
   ( Program
-      { definitions = reach Map.empty (globals (start entry) <> Set.fromList (kept <> exportsOf modules [0 .. Vector.length modules - 1])),
+      { definitions = reach Map.empty (globals (start entry) <> Set.fromList (kept <> exportsOf (precontext modules) modules [0 .. Vector.length modules - 1])),
         entry = start entry
       },
     lends
@@ -131,9 +131,8 @@ kept = [Runtime.helperGlobal "patternMatchFail"]
 -- |
 -- The definitions of some of the modules that C calls by a name, as foreign
 -- exports say. Nothing in the program may use them, and they are kept.
-exportsOf :: Vector Core.Module -> [Int] -> [Global.Global]
-exportsOf modules indexes = do
-  let Precontext {terms = termNames} = precontext modules
+exportsOf :: Precontext -> Vector Core.Module -> [Int] -> [Global.Global]
+exportsOf Precontext {terms = termNames} modules indexes = do
   index <- indexes
   let Core.Module {name, declarations = Declarations {terms}} = modules Vector.! index
   -- The module of primitives has only what they are said to be.
@@ -375,18 +374,31 @@ reached entry unit@Unit {own, shared, exports} =
 -- The modules at some places among all of the modules, as a unit. What they
 -- use of other modules is left as names.
 unit :: [Int] -> Vector Core.Module -> Unit
-unit indexes modules =
+unit indexes modules = unitIn (precontext modules) (tables modules) modules indexes
+
+-- |
+-- Each of the modules at some places among all of the modules, as a unit of
+-- its own. What is worked out of the modules is worked out once for them
+-- all.
+units :: [Int] -> Vector Core.Module -> [Unit]
+units indexes modules = [unitIn pre table modules [index] | index <- indexes]
+  where
+    pre = precontext modules
+    table = tables modules
+
+-- |
+-- Some of the modules as a unit, given what is worked out of them all.
+unitIn :: Precontext -> Tables -> Vector Core.Module -> [Int] -> Unit
+unitIn pre Tables {members = family, borrowed = lends, lost, taken = arities} modules indexes =
   Unit
     { own,
       shared = reach Map.empty (globals (Map.elems own)),
       unshared = concatMap lost names,
       lends,
       arities,
-      exports = exportsOf modules indexes
+      exports = exportsOf pre modules indexes
     }
   where
-    pre = precontext modules
-    Tables {members = family, borrowed = lends, lost, taken = arities} = tables modules
     -- The names of every definition at the top of the unit's modules.
     names = do
       index <- indexes

@@ -1781,6 +1781,58 @@ of the time in all but `integer` and `set`. A `Double` is a block of its
 own, where GHC keeps one in a register or in the constructor that holds it
 strictly; that is most of what is left in `nbody` and `spectral`
 
+### Building the library faster
+
+A build spent nearly all of its time in clang. On one machine (x86-64, with
+one core at work) `hazy-internal` took it 600 seconds and `base` 490, for
+123 MB and 90 MB of LLVM made from about 500 KB of source.
+
+- [x] Write each function once. More than half of what was written was the
+      same functions over again: the last body of a function of several
+      arguments was written for each way into it, a small function put where
+      it is called made the same objects there each time, and derived
+      instances are made of the same steps. Each function counts its names
+      from the start, so two that do the same are written the same, and the
+      second is not written: what is made with it is told the first one's
+      name, and what is seen from outside under its own name is an alias
+      (`once` in `LLVM.FromAxCut`). `tools/test.sh` checks that no function
+      comes twice. The packages' LLVM went from 6.6 million lines to 2.6
+      million, and clang takes 220 seconds for `hazy-internal` and 145 for
+      `base`
+
+- [x] Compile each module by itself, each in a green thread. All modules of
+      a package are checked together as before, and by the time LLVM is
+      written what one uses of another is only a name. So modules that import
+      each other need nothing special, and `--native-object` makes a
+      directory with an object for each. As many run at once as the machine
+      has processors, the biggest first (`workers/Workers.hs`; a compiler
+      that Hazy made has them done in turn, `library/base/source/Workers.hs`).
+      With no such limit clang took 92 seconds for `hazy-internal` on four
+      processors where it takes 54. All of it, with what the compiler does
+      itself, takes 79 seconds for `hazy-internal` and 56 for `base` there,
+      and `Hazy.Helper` alone is 54 of them
+
+- [x] Give a block back in fewer steps. `hazy_open` gives up a reference to a
+      block whose contents were read out, whatever the block is, and was put
+      in place 45,000 times in `hazy-internal`: a third of what clang worked
+      on. Nearly everywhere the code had just seen that the reference was the
+      only one, and what the block is and how big was known when it was
+      written. There it is now put on its list of free blocks at once
+      (`hazy_push`). A constructor with no fields and a definition at the
+      top, which are never given back, are left alone, and the long way is a
+      function that is called. clang takes about 23% less for the packages,
+      and programs do less: five of them run 5 to 14% fewer instructions.
+      The two changes above leave that number as it was
+
+What the threads do not share is the compiler's own work, about 11 seconds a
+package. Half of that is writing the LLVM, and doing that in the threads too
+took three seconds off on four processors. It is not done. Checking is lazy,
+and what finds a definition that needs itself (`Graph.Topological`,
+`Graph.StronglyConnected`) marks definitions as it goes and is right on one
+thread only. Everything that writing LLVM could still ask for would have to
+be worked out first, and one thing that was forgotten would now and then be
+reported as a loop that is not there.
+
 ## Track A: Hazy's own list
 
 Fixed as the milestones above run into them. Anything still open after M6 is
