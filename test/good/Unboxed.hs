@@ -17,15 +17,17 @@ triangle :: !Int# -> Int#
 triangle 0# = 0#
 triangle n = n +# triangle (n -# 1#)
 
--- An unboxed value may fill a type variable: it is a value like any other.
+-- A type variable is given only types whose values are boxed, so an unboxed
+-- value is boxed to go in a list or a tuple.
 pairs :: [(Int, Double)]
 pairs = [(boxInt (triangle 4#), boxDouble 1.5##)]
 
 origin :: !Int#
 origin = 0#
 
--- A struct's fields are held unboxed, and need no !.
+-- A struct is a value, and is always evaluated, as its fields are. They need
+-- no !.
 struct Segment = Segment {start :: Double#, end :: Double#}
 
-span' :: Segment -> Double
+span' :: !Segment -> Double
 span' Segment {start, end} = boxDouble (end -## start)

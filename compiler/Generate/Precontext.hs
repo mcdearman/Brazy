@@ -12,8 +12,7 @@ import qualified Core.Tree.TypeDeclaration as Type (TypeDeclaration (..))
 import qualified Core.Tree.Constructor as Constructor (ConstructorF (..))
 import qualified Core.Tree.Data as Data (Data (..), DefinitionF (..))
 import qualified Core.Tree.Entry as Entry (EntryF (..))
-import Core.Tree.Forall (ForallOver (..))
-import qualified Core.Tree.Type as Core (TypeF (..))
+import Core.Representation (Representation (RawDouble, RawInt))
 import Core.Tree.TypeDefinition (TypeDefinition)
 import qualified Core.Tree.TypeDefinition as TypeDefinition (TypeDefinition (..))
 import Data.Foldable (toList)
@@ -84,7 +83,8 @@ precontext modules =
 
 -- |
 -- How a struct is laid out: whether each field is a @Double#@, held as its
--- bits, or else an @Int#@, held as its word.
+-- bits, or else an @Int#@, held as its word. One that holds anything else is
+-- laid out as data is.
 layout :: TypeDefinition scope -> Maybe [Bool]
 layout = \case
   TypeDefinition.Data
@@ -96,9 +96,10 @@ layout = \case
             }
       }
       | [Constructor.Constructor {entries}] <- toList constructors ->
-          Just [double entry | Entry.Entry {entry} <- toList entries]
+          traverse (\Entry.Entry {representation} -> raw representation) (toList entries)
   _ -> Nothing
   where
-    double ForallOver {result} = case result of
-      Core.Constructor Type2.UnboxedDouble -> True
-      _ -> False
+    raw = \case
+      RawDouble -> Just True
+      RawInt -> Just False
+      _ -> Nothing

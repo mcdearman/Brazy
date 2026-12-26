@@ -7,7 +7,6 @@
 module Semantic.Check.Instanciate.Constructor where
 
 import Control.Monad.ST (ST)
-import Core.Tree.Type ((-#>))
 import Core.Tree.Type (TypeF (Constructor))
 import Data.Foldable (for_, traverse_)
 import Data.Traversable (for)
@@ -94,7 +93,7 @@ levities :: ConstructorInstance s scope -> Strict.Vector (Unify.Type s scope)
 levities ConstructorInstance {entries} = EntryInstance.levity <$> entries
 
 function :: ConstructorInstance s scope -> Unify.Type s scope -> Unify.Type s scope
-function ConstructorInstance {entries} base = foldr ((-#>) . entry) base entries
+function ConstructorInstance {entries} base = foldr EntryInstance.arrowTo base entries
 
 mark :: Context s scope -> ConstructorInstance s scope -> ST s ()
 mark context ConstructorInstance {entries} =

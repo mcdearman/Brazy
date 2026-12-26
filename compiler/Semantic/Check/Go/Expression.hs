@@ -34,7 +34,7 @@ import Semantic.Check.Context (Context (..))
 import Semantic.Check.Instanciate.Data (DataInstance (DataInstance))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
-import qualified Semantic.Check.Instanciate.Entry as EntryInstance (entry, levity)
+import qualified Semantic.Check.Instanciate.Entry as EntryInstance (arrowTo, levity)
 import qualified Semantic.Check.Go.Alternative as Alternative
 import qualified Semantic.Check.Go.CallHead as CallHead
 import qualified Semantic.Check.Go.Comprehension as Comprehension
@@ -61,6 +61,8 @@ import qualified Semantic.Index.Term as Term.Index (Index)
 import qualified Semantic.Index.Type2 as Type2
 import Semantic.Layout (Group)
 import Semantic.Stage (Check, Resolve)
+import qualified Core.Representation as Representation (Representation (Boxed))
+import qualified Semantic.Check.Representation as Representation (known, raw)
 import Semantic.Shift (shift)
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
@@ -99,7 +101,7 @@ generalize ::
   Semantic.Expression Group Resolve scope ->
   ST s (Solve s scope)
 generalize context position ForallOver {parameters, constraints, result} expression = do
-  parameters <- Unify.runSolve $ traverse (Unify.solve context position) parameters
+  parameters <- Unify.runSolve $ traverse (Unify.solveWith context Shift0.Shift position) parameters
   constraints <- Unify.runSolve $ Unify.solve context position constraints
   inner <- Rigid.augmentAnonymous position parameters constraints Mask.Runtime context
   -- What is not worked out yet is worked out outside, and is seen from
@@ -167,7 +169,7 @@ holding
             (filled, rest) = splitAt (length arguments) entries
         when (length arguments > length entries) $ mismatchedConstructorArguments constructorPosition
         ConstructorInstance.mark context instancex
-        Unify.unify context constructorPosition resultType (foldr ((-#>) . EntryInstance.entry) base rest)
+        Unify.unify context constructorPosition resultType (foldr EntryInstance.arrowTo base rest)
         arguments <- zipWithM (fill context) filled arguments
         constructorInfo <- ConstructorInstance.built context instancex
         let made given = do
@@ -228,13 +230,19 @@ given context function = \case
     let position = expressionPosition argument
     (parameter, result) <- Arrow.parameter context position function
     Unify.mark context position Mask.Known (EntryInstance.levity parameter)
+    -- What is given evaluated is only given where it is known how it is kept.
+    kept <- case parameter of
+      EntryInstance {quantified = Prelude.False, entry} -> Representation.known context position entry
+      _ -> pure (pure Representation.Boxed)
     argument <- fill context parameter argument
     let marked = do
           argument <- argument
           levity <- Unify.solve context position (EntryInstance.levity parameter)
-          pure $ case levity of
-            Core.Constructor Type2.Strict -> Solved.Evaluated {evaluated = argument}
-            Core.Constructor Type2.Lazy -> argument
+          case levity of
+            Core.Constructor Type2.Strict -> do
+              _ <- kept
+              pure Solved.Evaluated {evaluated = argument}
+            Core.Constructor Type2.Lazy -> pure argument
             _ -> unsupportedFeatureStrictFunctions position
     (remaining, rest) <- given context result rest
     pure (remaining, marked : rest)
@@ -270,7 +278,7 @@ applying = \case
           Core.Function
             (Core.Function (Core.Variable from) (Core.Variable to))
             (Core.Function (Core.Variable from') (Core.Variable to'))
-      } -> length parameters == 2 && from == from' && to == to' && from /= to
+      } -> length parameters >= 2 && from == from' && to == to' && from /= to
   _ -> Prelude.False
 
 check :: Context s scope -> Unify.Type s scope -> Semantic.Expression Group Resolve scope -> ST s (Solve s scope)
@@ -302,7 +310,7 @@ check context@Context {termEnvironment} typex call@Semantic.CallHead {callHead} 
       -- What is called is looked at first, so that a function that is
       -- given its argument evaluated is known to be one before what it is
       -- given is checked.
-      function <- Unify.fresh Core.typex
+      function <- Arrow.freshResult
       checked <- CallHead.check context function callHead
       (remaining, arguments) <- given context function (toList arguments)
       Unify.unify context (headPosition callHead) typex remaining
@@ -364,7 +372,7 @@ check context resultType call@Semantic.Call {function, argument} = do
   case special of
     Just expression -> pure expression
     Nothing -> do
-      functionType <- Unify.fresh Core.typex
+      functionType <- Arrow.freshResult
       function <- check context functionType function
       (remaining, arguments) <- given context functionType [argument]
       Unify.unify context (expressionPosition call) resultType remaining
@@ -471,13 +479,18 @@ check
             permissive
           }
 check context typex Semantic.Case {startPosition, scrutinee, cases} = do
-  binder <- Unify.fresh Core.typex
+  binder <- Arrow.freshResult
+  let position = expressionPosition scrutinee
   scrutinee <- check context binder scrutinee
+  raw <- Representation.raw context position binder
   cases <- traverse (Alternative.check context typex binder) cases
   pure $ do
     scrutinee <- scrutinee
     cases <- sequence cases
-    pure Solved.Case {startPosition, scrutinee, cases}
+    -- What is not boxed is always evaluated, so it is evaluated before it is
+    -- matched against anything.
+    raw <- raw
+    pure Solved.Case {startPosition, scrutinee = if raw then Solved.Evaluated {evaluated = scrutinee} else scrutinee, cases}
 check context typex Semantic.Do {startPosition, dox} = do
   dox <- Do.check context typex dox
   pure $ do
@@ -496,7 +509,7 @@ check context typex Semantic.Lambda {startPosition, parameter, body} = do
     pure Solved.Lambda {startPosition, parameter, body}
 check context typex Semantic.LambdaCase {startPosition, cases} = do
   parameterType <- Unify.fresh Core.typex
-  resultType <- Unify.fresh Core.typex
+  resultType <- Arrow.freshResult
   Unify.unify context startPosition typex (parameterType -#> resultType)
   cases <- traverse (Alternative.check context resultType parameterType) cases
   pure $ do
@@ -505,7 +518,7 @@ check context typex Semantic.LambdaCase {startPosition, cases} = do
 check context typex Semantic.RightSection {left, operatorPosition, right} = do
   argumentType1 <- Unify.fresh Core.typex
   argumentType2 <- Unify.fresh Core.typex
-  result <- Unify.fresh Core.typex
+  result <- Arrow.freshResult
   let target = argumentType1 -#> argumentType2 -#> result
   left <- CallHead.check context target left
   right <- check context argumentType2 right
@@ -517,7 +530,7 @@ check context typex Semantic.RightSection {left, operatorPosition, right} = do
 check context typex Semantic.LeftSection {operator, operatorPosition, operand} = do
   argumentType1 <- Unify.fresh Core.typex
   argumentType2 <- Unify.fresh Core.typex
-  result <- Unify.fresh Core.typex
+  result <- Arrow.freshResult
   let target = argumentType1 -#> argumentType2 -#> result
   operator <- CallHead.check context target operator
   operand <- check context argumentType1 operand
@@ -529,7 +542,12 @@ check context typex Semantic.LeftSection {operator, operatorPosition, operand} =
 check context typex Semantic.Annotation {expression = Explicit expression, operatorPosition, annotation} = do
   annotation <- Annotation.checkAnnotation context annotation
   let annotation' = Forall.simplify annotation
-  expression <- Definition4.checkAnnotation context operatorPosition annotation $
+      -- One with no variables that requires nothing is only the expression.
+      -- Any other is given a name, to be used at some types.
+      bound = case annotation' of
+        ForallOver {parameters, constraints = Value {}} -> not (null parameters)
+        _ -> Prelude.True
+  expression <- Definition4.checkAnnotation bound context operatorPosition annotation $
     \context typex -> check context typex expression
   (typex', instanciation) <- instanciate context operatorPosition annotation'
   Unify.unify context operatorPosition typex typex'

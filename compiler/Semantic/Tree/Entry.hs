@@ -9,7 +9,9 @@ module Semantic.Tree.Entry where
 import Semantic.FreeVariables (FreeTypeVariables (..))
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
-
+import qualified Core.Tree.Type as Simple (Type)
+import Semantic.Stage (IsResolve)
+import Semantic.Tree.Combinators.Inferred (Inferred)
 import Semantic.Tree.Scheme (Scheme)
 import qualified Semantic.Tree.Scheme as Scheme
 import Semantic.Tree.StrictnessAnnotation (StrictnessAnnotation (..))
@@ -19,19 +21,28 @@ data Entry position stage scope = Entry
   { startPosition :: !position,
     -- | The scheme of what is held. It may have a @forall@ of its own.
     entry :: !(Scheme position stage scope),
-    strict :: !(StrictnessAnnotation position stage scope)
+    strict :: !(StrictnessAnnotation position stage scope),
+    -- | How it is kept, once checked: a representation with no variable in
+    -- it, as the type that says it.
+    representation :: !(Inferred Simple.Type stage scope)
   }
-  deriving (Show, Eq)
+  deriving (Show)
+
+-- How it is kept goes by its type.
+instance (Eq position, IsResolve stage) => Eq (Entry position stage scope) where
+  Entry {startPosition, entry, strict} == Entry {startPosition = startPosition', entry = entry', strict = strict'} =
+    startPosition == startPosition' && entry == entry' && strict == strict'
 
 instance Shift0.Functor (Entry position stage) where
   map = Shift.mapDefault
 
 instance Shift.Functor (Entry position stage) where
-  map category Entry {startPosition, entry, strict} =
+  map category Entry {startPosition, entry, strict, representation} =
     Entry
       { startPosition,
         entry = Shift.map category entry,
-        strict = Shift.map category strict
+        strict = Shift.map category strict,
+        representation = Shift.map category representation
       }
 
 instance FreeTypeVariables (Entry position) where
@@ -42,9 +53,10 @@ instance FreeTypeVariables (Entry position) where
       ]
 
 anonymize :: Entry position stage scope -> Entry () stage scope
-anonymize Entry {entry, strict} =
+anonymize Entry {entry, strict, representation} =
   Entry
     { startPosition = (),
       entry = Scheme.anonymize entry,
-      strict = StrictnessAnnotation.anonymize strict
+      strict = StrictnessAnnotation.anonymize strict,
+      representation
     }

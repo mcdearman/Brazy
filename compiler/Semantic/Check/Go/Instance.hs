@@ -18,6 +18,7 @@ import Semantic.Check.Go.InstanceDefinition2 (Key (..))
 import qualified Semantic.Check.Go.InstanceDefinition2 as InstanceDefinition2
 import qualified Semantic.Index.Local as Local
 import Semantic.Layout (Group)
+import Semantic.Shift (shift)
 import Semantic.Stage (Check, Resolve)
 import Semantic.Tree.Combinators.Inferred (Inferred (Solved))
 import qualified Semantic.Tree.Combinators.Inferred as Inferred (get)
@@ -57,7 +58,7 @@ check key solve reflection information Instance {startPosition, clause, definiti
                   pure $
                     Solved
                       Core.ForallOver
-                        { parameters = TypePattern.typex' <$> parameters,
+                        { parameters = shift . TypePattern.typex' <$> parameters,
                           constraints = Inferred.get needed,
                           result =
                             Core.Instance

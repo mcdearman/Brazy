@@ -87,7 +87,7 @@ resolve context entry = case entry of
       parameters,
       typeDefinition
     }
-      | parameters <- TypePattern.resolve <$> parameters ->
+      | parameters <- TypePattern.resolve context <$> parameters ->
           let item =
                 Synonym
                   { position = startPosition,
@@ -109,7 +109,7 @@ resolve context entry = case entry of
       parameters,
       dataDefinition
     }
-      | parameters <- TypePattern.resolve <$> parameters,
+      | parameters <- TypePattern.resolve context <$> parameters,
         -- A newtype's field is held as it is. One written to be held in a
         -- thunk, or with a levity of its own, makes the newtype a type of
         -- its own around what it holds: a data type of one constructor
@@ -268,7 +268,7 @@ resolve context entry = case entry of
       superClasses,
       classDefinition
     }
-      | parameter <- TypePattern.resolve parameter ->
+      | parameter <- TypePattern.resolve context parameter ->
           let Syntax.ClassDeclarations {declarations} = classDefinition
               item =
                 Class

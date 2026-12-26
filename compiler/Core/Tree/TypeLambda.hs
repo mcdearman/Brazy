@@ -26,7 +26,9 @@ import qualified Semantic.Shift0 as Shift0
 type TypeLambda = TypeLambdaOver Expression
 
 data TypeLambdaOver term scope = TypeLambdaOver
-  { parameters :: !(Strict.Vector (Type scope)),
+  { -- | The kinds of the variables, in the scope of the variables: see
+    -- 'ForallOver'.
+    parameters :: !(Strict.Vector (Type (Local ':+ scope))),
     constraints :: !(Constraints scope),
     result :: !(term (Local ':+ scope))
   }
@@ -37,7 +39,7 @@ instance (Shift.Functor term) => Shift0.Functor (TypeLambdaOver term) where
 instance (Shift.Functor term) => Shift.Functor (TypeLambdaOver term) where
   map category TypeLambdaOver {parameters, constraints, result} =
     TypeLambdaOver
-      { parameters = Shift.map category <$> parameters,
+      { parameters = Shift.map (Shift.Over category) <$> parameters,
         constraints = Shift.map category constraints,
         result = Shift.map (Shift.Over category) result
       }
@@ -45,7 +47,7 @@ instance (Shift.Functor term) => Shift.Functor (TypeLambdaOver term) where
 instance (Substitute.Functor term) => Substitute.Functor (TypeLambdaOver term) where
   map category TypeLambdaOver {parameters, constraints, result} =
     TypeLambdaOver
-      { parameters = Substitute.map category <$> parameters,
+      { parameters = Substitute.map (Substitute.over category) <$> parameters,
         constraints = Substitute.map category constraints,
         result = Substitute.map (Substitute.over category) result
       }

@@ -93,4 +93,4 @@ int2Double# x = unboxDouble (primFloatFromInteger 64 (primIntToInteger (boxInt x
 -- |
 -- An @Double#@ without what is after its point, as an @Int#@.
 double2Int# :: !Double# -> Int#
-double2Int# x = unboxInt (primIntegerTruncateToInt (primFloatTruncate x))
+double2Int# x = unboxInt (primIntegerTruncateToInt (primFloatTruncate (boxDouble x)))

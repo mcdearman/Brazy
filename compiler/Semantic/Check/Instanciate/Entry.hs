@@ -18,7 +18,10 @@ import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector (empty)
 import qualified Core.Substitute as Substitute
-import qualified Core.Tree.Type as Type (strict)
+import Core.Representation (Representation (Boxed))
+import Core.Tree.Type ((#), (-#>))
+import qualified Core.Tree.Type as Type (constructor, strict)
+import qualified Semantic.Index.Type2 as Type2
 import Error (unsupportedFeaturePolymorphicComponents)
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import qualified Semantic.Check.Mask as Mask
@@ -37,11 +40,23 @@ data EntryInstance s scope = EntryInstance
     scheme :: !(Unify.Forall s scope),
     -- | Whether it has one.
     quantified :: !Bool,
-    levity :: !(Unify.Type s scope)
+    levity :: !(Unify.Type s scope),
+    -- | How it is kept. A constructor says so of everything it holds. What a
+    -- function is given is only said to be boxed here, and is asked of its
+    -- type where that matters.
+    representation :: !Representation
   }
 
+-- |
+-- The type of a function that is given what a constructor holds. What is
+-- not boxed is always evaluated, so it is given that way.
+arrowTo :: EntryInstance s scope -> Unify.Type s scope -> Unify.Type s scope
+arrowTo EntryInstance {entry, representation} result = case representation of
+  Boxed -> entry -#> result
+  _ -> Type.constructor Type2.StrictArrow # entry # result
+
 instanciate :: Position -> Strict.Vector (Unify.Type s scope) -> Entry (Local ':+ scope) -> EntryInstance s scope
-instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, constraints, result}}
+instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, constraints, result}, representation}
   | null parameters,
     Value {} <- constraints,
     entry <- Type.Substitute.substitute types (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result) =
@@ -50,7 +65,8 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
           entry,
           scheme = Forall.mono (Type.Substitute.substitute types levity) entry,
           quantified = False,
-          levity = Type.Substitute.substitute types levity
+          levity = Type.Substitute.substitute types levity,
+          representation
         }
   | otherwise =
       EntryInstance
@@ -62,7 +78,8 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
           -- That function is what is held, and not something that is yet to
           -- be worked out to be it, so that it can be given the evidence
           -- wherever it is taken out.
-          levity = Type.Substitute.substitute types levity
+          levity = Type.Substitute.substitute types levity,
+          representation
         }
   where
     types = fresh
@@ -82,7 +99,8 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
             entry = Type.Substitute.map unbound result,
             scheme,
             quantified = False,
-            levity
+            levity,
+            representation = Boxed
           }
     | otherwise ->
         EntryInstance
@@ -90,7 +108,8 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
             entry = unsupportedFeaturePolymorphicComponents position,
             scheme,
             quantified = True,
-            levity
+            levity,
+            representation = Boxed
           }
   -- What requires something is given as a function of the evidence for it,
   -- which is a value.
@@ -100,7 +119,8 @@ given position scheme@ForallOver {parameters, constraints, result} = case constr
         entry = unsupportedFeaturePolymorphicComponents position,
         scheme,
         quantified = True,
-        levity = Type.strict
+        levity = Type.strict,
+        representation = Boxed
       }
   where
     unbound =

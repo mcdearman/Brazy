@@ -114,6 +114,7 @@ executable hazy
     Core.Evidence.Substitute
     Core.Index.Table.Term
     Core.Instanciate
+    Core.Representation
     Core.Substitute
     Core.Temporary.Definition
     Core.Temporary.Function
@@ -237,7 +238,7 @@ executable hazy
     Semantic.Check.Temporary.UpdateInfo
     Semantic.Check.Binding.Term
     Semantic.Check.TypeAnnotation
-    Semantic.Check.Unboxed
+    Semantic.Check.Representation
     Semantic.Check.Binding.Type
     Semantic.Connect
     Semantic.FreeVariables

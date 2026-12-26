@@ -69,10 +69,11 @@ instance Zonk TypeF where
       pure $ Type.SchemeFunction scheme result
     Type.Type universe -> Type.Type <$> zonk zonker category universe
     Type.Constraint -> pure Type.Constraint
-    Type.Small -> pure Type.Small
+    Type.Small representation -> Type.Small <$> zonk zonker category representation
     Type.Large -> pure Type.Large
     Type.Universe -> pure Type.Universe
     Type.Levity -> pure Type.Levity
+    Type.Representation -> pure Type.Representation
 
 instance Zonk ConstraintF where
   zonk zonker category Constraint.Constraint {classx, head, arguments} = do
@@ -90,7 +91,7 @@ instance Zonk ConstraintsF where
 
 instance (Zonk typef) => Zonk (ForallOver typef) where
   zonk zonker category Forall.ForallOver {parameters, constraints, result} = do
-    parameters <- traverse (zonk zonker category) parameters
+    parameters <- traverse (zonk zonker (Shift0.Shift Shift0.:. category)) parameters
     constraints <- zonk zonker category constraints
     result <- zonk zonker (Shift0.Shift Shift0.:. category) result
     pure Forall.ForallOver {parameters, constraints, result}

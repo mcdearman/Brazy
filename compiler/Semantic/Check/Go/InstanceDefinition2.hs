@@ -45,6 +45,7 @@ import Data.STRef (modifySTRef, newSTRef, readSTRef)
 import Data.Functor.Identity (Identity (..))
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict
+import qualified Data.Strict.Maybe as Strict.Maybe (Maybe (..))
 import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
 import Error (cannotDerive, cyclicalTypeChecking, strictDeclaration, unsupportedFeatureEqualityConstraints)
@@ -351,6 +352,7 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
               pure
                 Unsolved.TypePattern
                   { name,
+                    kind = Strict.Maybe.Nothing,
                     typex,
                     position
                   }
@@ -616,7 +618,7 @@ checkBody position key Solve {solve} reflection information lookup members =
                         { variable = Evidence.Index (Evidence0.Assumed i),
                           instanciation = Core.Instanciation.monoStrict
                         }
-        context <- Scheme.augmentNominalNeeding position parameters prerequisites Mask.Runtime context
+        context <- Scheme.augmentNominalNeeding position (shift <$> parameters) prerequisites Mask.Runtime context
         -- Inside the instance, a parameter that is required to be a type
         -- is known to be it.
         context <- pure $ case context of
@@ -652,7 +654,7 @@ checkBody position key Solve {solve} reflection information lookup members =
                     Core.Constraints.Constraints $
                       Strict.Vector.singleton
                         Core.Constraint {classx = shift classx, head = 0, arguments = Strict.Vector.empty}
-                  kind = Core.Type.Type Core.Type.Small
+                  kind = Core.Type.typex
               inner <- Core.Scheme.augmentAnonymous position (Strict.Vector.singleton kind) given Mask.Runtime context
               let parameter = foldl (#) (shift base) (shift <$> reverse before) # Core.Type.Variable (Local.Local 0)
               evidence <- Unify.constrain inner position (shift (shift classx)) (Substitute.Type.logical parameter)

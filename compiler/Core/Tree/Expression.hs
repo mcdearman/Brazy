@@ -26,6 +26,7 @@ import qualified Core.Tree.Class as Class
 import {-# SOURCE #-} qualified Core.Tree.Declaration as Declaration
 import {-# SOURCE #-} Core.Tree.Declarations (Declarations)
 import {-# SOURCE #-} qualified Core.Tree.Declarations as Declarations
+import Core.Tree.Constraints (ConstraintsF (Value))
 import Core.Tree.Evidence (Evidence)
 import qualified Core.Tree.Evidence as Evidence
 import Core.Tree.Instanciation (Instanciation, StrategyF (..))
@@ -1013,12 +1014,11 @@ instance Simplify Semantic.Expression where
             { statements = Statements.letBind Statements.true (TypeLambda.monoStrict $ simplify scrutinee) Statements.Bottom
             }
       | otherwise ->
-          Call
-            { function =
-                Definition.desugar $
-                  foldr1 (<>) (Definition . Function.simplify <$> toList cases),
-              argument = simplify scrutinee
-            }
+          apply
+            ( Definition.desugar $
+                foldr1 (<>) (Definition . Function.simplify <$> toList cases)
+            )
+            scrutinee
     Semantic.LambdaCase {cases}
       | null cases ->
           Lambda
@@ -1057,6 +1057,10 @@ instance Simplify Semantic.Expression where
                 result = simplify result
               }
         }
+    -- An annotation with no variables of its own that requires nothing only
+    -- says what type the expression has.
+    Semantic.Annotation {expression = Known TypeLambdaOver {parameters, constraints = Value {}, result}}
+      | null parameters -> Shift.map (Shift.Unshift $ error "a type variable that nothing binds") (simplify result)
     Semantic.Annotation {expression = Known expression, annotation, instanciation = Solved instanciation} ->
       Let
         { declarations = Declarations.single $ shift $ Declaration.annotation expression annotation,

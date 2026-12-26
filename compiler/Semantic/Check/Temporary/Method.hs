@@ -24,6 +24,7 @@ data Method s scope = Method
 check :: Context s scope -> Semantic.Method Resolve scope -> ST s (Method s scope)
 check context Semantic.Method {position, name, annotation} = do
   annotation <- Scheme.check context annotation
+  Scheme.boxed context annotation
   pure Method {position, name, annotation}
 
 solve :: Context s scope -> Method s scope -> Unify.Solve s (Solved.Method Check scope)

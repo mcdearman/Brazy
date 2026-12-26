@@ -5,6 +5,7 @@ module Hazy where
 
 import {-# BUILTIN #-} Hazy.Builtin
 import Data.Char (GeneralCategory)
+import Data.Kind (Representation, TYPE)
 import Data.Text (Text)
 
 errorText :: Text -> a
@@ -160,5 +161,5 @@ primOS :: Text
 
 -- A value thrown past everything that is waiting for a result, to whichever
 -- catch was begun last and is not over.
-primThrow :: a -> b
+primThrow :: forall (r :: Representation) a (b :: TYPE r). a -> b
 primCatch :: ST s a -> (e -> ST s a) -> ST s a

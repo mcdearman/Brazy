@@ -70,6 +70,8 @@ module Error
     orderDependentUsage,
     cyclicalImports,
     unificationError,
+    representationError,
+    varyingRepresentation,
     nonUniqueConstraints,
     constraintError,
     escapingType,
@@ -298,6 +300,8 @@ data Type
   | OrderDependentUsage
   | CyclicalImports
   | UnificationError
+  | RepresentationError
+  | VaryingRepresentation
   | NonUniqueConstraints
   | ConstraintError
   | EscapingType
@@ -483,6 +487,28 @@ unificationError position left right =
         fromString "`"
       ]
 
+-- |
+-- Two kinds of types whose values are kept in different ways.
+representationError :: Position -> Builder -> Builder -> a
+representationError position left right =
+  errorAt RepresentationError position $ mconcat builders
+  where
+    builders =
+      [ fromString "kind error: couldn't match `",
+        left,
+        fromString "` with `",
+        right,
+        fromString "`: the values of these types are kept in different ways. An ordinary type variable, a list, a tuple or a class is only given types of kind Type, whose values are boxed, and not Int#, Double# or a struct. Box the value first, as boxInt and boxDouble do, or hold it in a strict field of a data type"
+      ]
+
+-- |
+-- A value whose type does not say how it is kept, where that has to be
+-- known.
+varyingRepresentation :: Position -> a
+varyingRepresentation position =
+  errorAt VaryingRepresentation position $
+    fromString "how a value of this type is kept varies with a type variable, so the value cannot be bound, held or given to a function that takes it evaluated: it can only be what a function gives"
+
 nonUniqueConstraints :: Position -> a
 nonUniqueConstraints position =
   errorAt NonUniqueConstraints position $
@@ -600,7 +626,7 @@ mismatchedConstructorArguments position =
 invalidStruct :: Position -> a
 invalidStruct position =
   errorAt InvalidStruct position $
-    fromString "a struct has one constructor, written as data's is, and each of its fields is an Int# or a Double#"
+    fromString "a struct has one constructor, written as data's is"
 
 invalidNewtype :: Position -> a
 invalidNewtype position = errorAt InvalidNewtype position $ fromString "Invalid newtype definition"

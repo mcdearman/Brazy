@@ -50,7 +50,7 @@ import Core.Tree.ClassExtra (ClassExtra (..))
 import Core.Tree.Data (Data)
 import qualified Core.Tree.Data as Data
 import Core.Tree.Type (Type, (-#>))
-import qualified Core.Tree.Type as Type (TypeF (..), typex)
+import qualified Core.Tree.Type as Type (TypeF (..), constructor, represented, typex)
 import qualified Semantic.Index.Constructor as Constructor
 import qualified Semantic.Index.Type as Type (Index)
 import qualified Semantic.Index.Type2 as Type2
@@ -93,8 +93,8 @@ kind pure typex constructor = \case
     Type2.Int -> Type.typex
     Type2.Float -> Type.typex
     Type2.Double -> Type.typex
-    Type2.UnboxedInt -> Type.typex
-    Type2.UnboxedDouble -> Type.typex
+    Type2.UnboxedInt -> Type.represented (Type.constructor Type2.RawInt)
+    Type2.UnboxedDouble -> Type.represented (Type.constructor Type2.RawDouble)
     Type2.Num -> classKind
     Type2.Enum -> classKind
     Type2.Bounded -> classKind
@@ -119,7 +119,12 @@ kind pure typex constructor = \case
     Type2.Read -> classKind
     Type2.Lazy -> Type.Levity
     Type2.Strict -> Type.Levity
-    Type2.Every -> Type.Type Type.Small
+    Type2.Every -> Type.typex
+    Type2.Boxed -> Type.Representation
+    Type2.RawInt -> Type.Representation
+    Type2.RawDouble -> Type.Representation
+    Type2.NoFields -> Type.Representation
+    Type2.Fields -> Type.Representation -#> Type.Representation -#> Type.Representation
     -- A region is a type: the state of an action is one, as it is in GHC.
     Type2.RegionJoin -> Type.typex -#> Type.typex -#> Type.typex
     Type2.RegionMeet -> Type.typex -#> Type.typex -#> Type.typex

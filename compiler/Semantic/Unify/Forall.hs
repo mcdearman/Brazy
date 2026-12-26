@@ -46,14 +46,13 @@ import qualified Semantic.Unify.Evidence as Evidence (unify)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Semantic.Unify.Generalizable (Collected (..), Collector (..), Generalizable (..))
 import Semantic.Unify.Instanciation (Instanciation)
-import Semantic.Unify.Solve (Solve (..), solve)
+import Semantic.Unify.Solve (Solve (..), solve, solveWith)
 import Semantic.Unify.Type
   ( Box (..),
     Delay (..),
     Logical (..),
-    Type (..),
-    fresh,
     mark,
+    telescope,
     unshift,
   )
 import Semantic.Unify.Type1 (constrainWith)
@@ -82,7 +81,7 @@ instanciate ::
   ForallOver typef (Logical s scope) scope ->
   ST s (typef (Logical s scope) scope, Instanciation s scope)
 instanciate context position ForallOver {parameters, constraints, result} = do
-  fresh <- traverse fresh parameters
+  fresh <- telescope (\kind -> Unsolved {kind, constraints = Map.empty, erasure = Mask.Erased}) parameters
   strategy <- case constraints of
     Constraints constraints -> do
       evidence <- for constraints $ \Constraint {classx, head, arguments} -> do
@@ -177,7 +176,7 @@ generalizeBody position context requiring varying (Generalize run) = do
         result
       }
       ::: do
-        parameters <- traverse (solve context position) parameters
+        parameters <- traverse (solveWith context Shift0.Shift position) parameters
         constraints <- solve context position constraints
         result <- term
         pure
@@ -237,10 +236,12 @@ generalizeBody position context requiring varying (Generalize run) = do
           Solved {} -> pure Nothing
           Skolem {} -> pure Nothing
       Reach {} -> pure Nothing
-    parameter :: STRef s (Box s (scope' ':+ scope)) -> ST s (Type s scope)
+    -- The kind of a variable made here is of the types outside, and names
+    -- none of the variables made with it.
+    parameter :: STRef s (Box s (scope' ':+ scope)) -> ST s (TypeF (Logical s scope) (Scope.Local ':+ scope))
     parameter reference =
       readSTRef reference >>= \case
-        Unsolved {kind} -> unshift fail fail kind
+        Unsolved {kind} -> Shift.shift <$> unshift fail fail kind
           where
             fail :: a
             fail = error "parameter can't fail"

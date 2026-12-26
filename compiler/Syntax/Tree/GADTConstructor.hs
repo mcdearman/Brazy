@@ -75,7 +75,7 @@ parse =
               (Right <$> Type.parse3)
         )
   where
-    forallx = token "forall" *> (Strict.Vector.fromList <$> many TypePattern.parse) <* token "."
+    forallx = token "forall" *> (Strict.Vector.fromList <$> many TypePattern.parseKinded) <* token "."
     record =
       (,)
         <$> betweenBraces (sepByComma Field.parse)

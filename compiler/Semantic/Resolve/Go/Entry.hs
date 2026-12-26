@@ -11,11 +11,9 @@ import qualified Semantic.Resolve.Go.Scheme as Scheme
 import qualified Semantic.Resolve.Go.Type as Type
 import Semantic.Stage (Resolve)
 import Semantic.Tree.Entry (Entry (..))
-import qualified Semantic.Index.Type2 as Type2
-import qualified Semantic.Tree.Scheme as Resolved (Scheme (..))
-import qualified Semantic.Tree.Type as Resolved (Type (..))
+import Semantic.Tree.Combinators.Inferred (Inferred (Inferred))
 import Semantic.Tree.StrictnessAnnotation (StrictnessAnnotation (..))
-import Error (lazyUnboxedField, nestedStrictness)
+import Error (nestedStrictness)
 import Syntax.Position (Position)
 import qualified Syntax.Tree.Constraints as Constraints (Constraints (..))
 import qualified Syntax.Tree.Scheme as Written (Scheme (..))
@@ -36,22 +34,22 @@ resolve context = \case
     Entry
       { startPosition,
         entry = Scheme.resolve context entry,
-        strict = Lazy
+        strict = Lazy,
+        representation = Inferred
       }
   Syntax.Lazy {startPosition, entry} ->
-    let resolved = Scheme.resolve context entry
-     in Entry
-          { startPosition,
-            -- A value of an unboxed type is always evaluated, so a field of
-            -- one is strict, and says so.
-            entry = if unboxed resolved then lazyUnboxedField startPosition else resolved,
-            strict = Lazy
-          }
+    Entry
+      { startPosition,
+        entry = Scheme.resolve context entry,
+        strict = Lazy,
+        representation = Inferred
+      }
   Syntax.Strict {startPosition, entry} ->
     Entry
       { startPosition,
         entry = Scheme.resolve context entry,
-        strict = Strict
+        strict = Strict,
+        representation = Inferred
       }
   Syntax.Polymorphic {startPosition, levity, entry} ->
     Entry
@@ -60,7 +58,8 @@ resolve context = \case
         strict =
           Polymorphic
             { levity = Type.resolve context levity
-            }
+            },
+        representation = Inferred
       }
 
 -- |
@@ -69,12 +68,4 @@ strictness :: Written.Scheme position -> Bool
 strictness scheme = case Written.constraints scheme of
   Constraints.Strict -> True
   Constraints.Value {} -> True
-  _ -> False
-
--- |
--- Whether a field is written to be of an unboxed type, @Int#@ or @Double#@.
-unboxed :: Resolved.Scheme position Resolve scope -> Bool
-unboxed Resolved.Scheme {result} = case result of
-  Resolved.Constructor {constructor = Type2.UnboxedInt} -> True
-  Resolved.Constructor {constructor = Type2.UnboxedDouble} -> True
   _ -> False

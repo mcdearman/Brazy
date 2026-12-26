@@ -10,6 +10,8 @@ module Data.Function
   )
 where
 
+import Data.Kind (Representation, TYPE)
+
 id :: a -> a
 id x = x
 
@@ -18,7 +20,8 @@ const x _ = x
 
 infixr 9 .
 
-(.) :: (b -> c) -> (a -> b) -> a -> c
+-- What the last function gives may be kept in any way: it is only passed on.
+(.) :: forall (r :: Representation) a b (c :: TYPE r). (b -> c) -> (a -> b) -> a -> c
 f . g = \x -> f (g x)
 
 flip :: (a -> b -> c) -> b -> a -> c
@@ -26,12 +29,12 @@ flip f x y = f y x
 
 infixr 0 $
 
-($) :: (a -> b) -> a -> b
+($) :: forall (r :: Representation) a (b :: TYPE r). (a -> b) -> a -> b
 ($) = id
 
 infixl 1 &
 
-(&) :: a -> (a -> b) -> b
+(&) :: forall (r :: Representation) a (b :: TYPE r). a -> (a -> b) -> b
 a & f = f a
 
 fix :: (a -> a) -> a

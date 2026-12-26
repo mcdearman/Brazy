@@ -54,7 +54,7 @@ instanciate context position = Unify.instanciate context position . Type.Substit
 augmentGeneral ::
   (Int -> VariableIdentifier) ->
   Position ->
-  Strict.Vector (Type scope) ->
+  Strict.Vector (Type (Local ':+ scope)) ->
   Constraints scope ->
   Mask ->
   Context s scope ->
@@ -90,7 +90,7 @@ augmentGeneral name _ parameters constraints mask Context {termEnvironment, loca
           rigid index typex constraints =
             LocalBinding.Rigid
               { label = Label.LocalBinding {name = name index},
-                rigid = shift typex,
+                rigid = typex,
                 constraints,
                 mask
               }
@@ -108,7 +108,7 @@ augmentGeneral name _ parameters constraints mask Context {termEnvironment, loca
 
 augmentAnonymous ::
   Position ->
-  Strict.Vector (Type scope) ->
+  Strict.Vector (Type (Local ':+ scope)) ->
   Constraints scope ->
   Mask ->
   Context s scope ->
@@ -128,7 +128,7 @@ augmentAnonymous' position ForallOver {parameters, constraints} =
 
 augmentNominal ::
   Position ->
-  Strict.Vector (TypePattern Position Check scope) ->
+  Strict.Vector (TypePattern Position Check (Local ':+ scope)) ->
   Semantic.Constraints Position Check scope ->
   Mask ->
   Context s scope ->
@@ -148,7 +148,7 @@ augmentNominal position parameters constraints =
 -- was written.
 augmentNominalNeeding ::
   Position ->
-  Strict.Vector (TypePattern Position Check scope) ->
+  Strict.Vector (TypePattern Position Check (Local ':+ scope)) ->
   Constraints scope ->
   Mask ->
   Context s scope ->

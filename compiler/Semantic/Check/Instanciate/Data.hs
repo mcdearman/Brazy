@@ -59,7 +59,17 @@ constructed ConstructorInstance {result} typeIndex = foldl (#) (Core.constructor
 
 selectorFunction :: DataInstance s scope -> Selector.Index scope -> Unify.Type s scope
 selectorFunction instancex Selector.Index {typeIndex, selectorIndex} =
-  selected instancex typeIndex selectorIndex -#> selectorType instancex selectorIndex
+  selecting instancex typeIndex selectorIndex (selectorType instancex selectorIndex)
+
+-- |
+-- The type of a selector that gives something of a type. A struct is always
+-- evaluated, so its selectors are given it that way.
+selecting :: DataInstance s scope -> Type2.Index scope -> Int -> Unify.Type s scope -> Unify.Type s scope
+selecting instancex@DataInstance {constructors} typeIndex selectorIndex result = case brand of
+  Brand.Struct -> Core.constructor Type2.StrictArrow # selected instancex typeIndex selectorIndex # result
+  _ -> selected instancex typeIndex selectorIndex -#> result
+  where
+    ConstructorInstance {brand} = Strict.Vector.head constructors
 
 -- |
 -- The type of what a selector selects from. It is what the first

@@ -55,7 +55,7 @@ resolve
   memberMethods
   visible
   declarations
-    | parameters <- TypePattern.resolve <$> parameters,
+    | parameters <- TypePattern.resolve context <$> parameters,
       prerequisites <- Constraints.resolve context (Scheme.augmentWith parameters context) prerequisites =
         let members declarations = orderListInt' combine (length memberMethods) members
               where

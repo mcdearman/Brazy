@@ -1,5 +1,12 @@
 module Data.Kind
   ( Type,
+    TYPE,
+    Representation,
+    Boxed,
+    RawInt,
+    RawDouble,
+    Fields,
+    NoFields,
     Constraint,
     Strict,
     Lazy,
