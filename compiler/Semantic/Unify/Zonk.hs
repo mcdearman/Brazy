@@ -67,6 +67,7 @@ instance Zonk TypeF where
       scheme <- zonk zonker category scheme
       result <- zonk zonker category result
       pure $ Type.SchemeFunction scheme result
+    Type.Quantified scheme -> Type.Quantified <$> zonk zonker category scheme
     Type.Type universe -> Type.Type <$> zonk zonker category universe
     Type.Constraint -> pure Type.Constraint
     Type.Small -> pure Type.Small

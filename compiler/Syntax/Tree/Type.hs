@@ -141,6 +141,16 @@ data Type position
         result :: !(Type position)
       }
   | -- |
+    -- > forall a. t
+    -- > (forall a. C a => t)
+    --
+    -- A type with a @forall@ of its own, where a type goes: after an arrow,
+    -- or in brackets as what a type is given, as in @[forall a. a -> a]@.
+    Quantified
+      { startPosition :: !position,
+        scheme :: !(Scheme position)
+      }
+  | -- |
     -- > 'C
     Lifted
       { startPosition :: !position,
@@ -211,6 +221,7 @@ instance FreeTypeVariables Type where
     RegionFunction {parameter, region, result} ->
       freeTypeVariables parameter ++ freeTypeVariables region ++ freeTypeVariables result
     SchemeFunction {parameterScheme, result} -> Scheme.free parameterScheme ++ freeTypeVariables result
+    Quantified {scheme} -> Scheme.free scheme
     Lifted {} -> mempty
     LiftedCons {} -> mempty
     LiftedList {items} -> foldMap freeTypeVariables items
@@ -224,13 +235,15 @@ instance FreeTypeVariables Type where
 parse :: Parser (Type Position)
 parse =
   asum
-    [ position <**> try (strictFunction <$ bang <*> parse3 <*> position <* token "->") <*> parse,
+    [ quantified <$> position <*> Scheme.parseForall,
+      position <**> try (strictFunction <$ bang <*> parse3 <*> position <* token "->") <*> parse,
       position
         <**> try (schemeFunction <$> (betweenParens Scheme.parseQuantified <|> Scheme.parseLevity) <*> position <* token "->")
         <*> parse,
       arrow <$> parse1 <*> position <*> optional (asum [plainArrow <$> (token "->" *> parse), linearArrow <$> (token' Lexer.LinearArrow *> parse), Right <$> regionArrow])
     ]
   where
+    quantified startPosition scheme = Quantified {startPosition, scheme}
     strictFunction parameter operatorPosition startPosition result =
       StrictFunction {startPosition, parameter, operatorPosition, result}
     schemeFunction parameterScheme operatorPosition startPosition result =
@@ -260,6 +273,7 @@ print :: Type unit -> Printed
 print = \case
   StrictFunction {parameter, result} -> mconcat [Printer.token "!", print3 parameter, Printer.token "->", print result]
   SchemeFunction {parameterScheme, result} -> mconcat [Scheme.printParameter parameterScheme, Printer.token "->", print result]
+  Quantified {scheme} -> Scheme.printParameter scheme
   RegionFunction {parameter, region, result} ->
     mconcat [print1 parameter, Printer.token' Lexer.OpenRegionArrow, print region, Printer.token' Lexer.CloseRegionArrow, print result]
   Function {parameter, result, linear}
@@ -300,6 +314,9 @@ parse3 =
       -- A type operator written alone, in brackets.
       constructor <$> try (betweenParens ((:@) <$> position <*> Variable.parseTypeOperator)),
       unit <$> position <* try (betweenParens (pure ())),
+      -- A scheme with a context and no forall, in brackets. One with a
+      -- forall is a type 'parse' takes, in brackets as any type may be.
+      quantified <$> position <*> try (betweenParens Scheme.parseConstrained),
       arrow <$> position <* try (betweenParens (token "->")),
       tuple <$> position <*> betweenParens (Left <$> some (token ",") <|> Right <$> sepByComma parse),
       listing <$> position <* try (betweenBrackets (pure ())),
@@ -328,6 +345,7 @@ parse3 =
     tuple _ (Right [e]) = e
     tuple startPosition (Right (e : e1 : es)) = Tuple {startPosition, elements = Strict.fromList'' e e1 es}
     star startPosition = Star {startPosition}
+    quantified startPosition scheme = Quantified {startPosition, scheme}
 
 print3 :: Type unit -> Printed
 print3 = \case

@@ -73,36 +73,37 @@ boxing = \case
   _ -> False
 
 parse :: Parser (Scheme Position) -> Parser Entry
-parse scheme =
+parse written =
   asum
     [ strict
         <$> (position <* bang)
         <*> asum
           [ -- A tuple is in brackets as well, and is a type.
-            try $ betweenParens Scheme.parse,
-            Scheme.mono <$> Type.parse3
+            try $ betweenParens (Scheme.held <$> Scheme.parse),
+            Scheme.held . Scheme.mono <$> Type.parse3
           ],
       polymorphic
         <$> (position <* token "~!")
         <*> Type.parse3
         <*> asum
           [ -- A tuple is in brackets as well, and is a type.
-            try $ betweenParens Scheme.parse,
-            Scheme.mono <$> Type.parse3
+            try $ betweenParens (Scheme.held <$> Scheme.parse),
+            Scheme.held . Scheme.mono <$> Type.parse3
           ],
       thunked,
       try $ betweenParens thunked,
       try $ lazy <$> scheme,
-      lazy <$> betweenParens Scheme.parse
+      lazy <$> betweenParens (Scheme.held <$> Scheme.parse)
     ]
   where
+    scheme = Scheme.held <$> written
     thunked =
       thunk
         <$> (position <* token "~")
         <*> asum
           [ -- A tuple is in brackets as well, and is a type.
-            try $ betweenParens Scheme.parse,
-            Scheme.mono <$> Type.parse3
+            try $ betweenParens (Scheme.held <$> Scheme.parse),
+            Scheme.held . Scheme.mono <$> Type.parse3
           ]
     thunk startPosition entry =
       Thunked

@@ -2567,6 +2567,57 @@ newtypes and even more with PTIAT".
       strict function cannot be passed to `map`. Lists, pairs and other
       type constructors are not looked into: `[strictF]` is not a
       `[Int -> Int]`.
+- [x] P3. Types with a `forall` of their own wherever a type goes, and
+      Quick Look. Core has a type `Quantified` for a scheme where a type
+      goes: after an arrow, `Int -> forall a. a -> a`, and as what a type
+      is given, `[forall a. a -> a]`, `Maybe (forall a. a -> a)`,
+      `(forall a. a -> a, Int)`. It is written as a signature writes a
+      scheme, after an arrow or in brackets (a scheme with a context and
+      no `forall`, `(Num a => a)`, in brackets too). A value of one is held
+      as a polymorphic field is, lazily, as a function of its evidence if
+      it has a context. A plain function whose parameter is one is the
+      same as a function whose parameter has that scheme, and a field
+      written `T (forall a. a -> a)` is still a polymorphic field.
+
+      - An expression wanted at such a type is checked whatever its
+        variables are (the scheme is skolemised), as what a polymorphic
+        field holds is. A function type that gives one after some
+        arguments is skolemised deeply: a call or a variable checked
+        against `Int -> forall a. a -> a` is checked as `\x -> e x`, so
+        `back = front` works with `front :: forall a. Int -> a -> a`.
+      - A call whose function gives one after some of its arguments is
+        taken at types there and given the rest: `choose 1 'c'` with
+        `choose :: Int -> forall a. a -> a`, and `head ids 3`.
+      - What is found at such a type and wanted at a type known to be
+        something else is taken at types that fit (subsumption); wanted at
+        a type not worked out yet, it stays polymorphic, so
+        `let g = choose 0 in (g 'x', g False)` works.
+      - Quick Look ("A quick look at impredicativity", Serrano, Hage,
+        Peyton Jones and Vytiniotis), in `Semantic.Check.QuickLook`:
+        before a call's arguments are checked one at a time, each argument
+        that is a variable, given arguments or not, is looked at for its
+        type, and so is the type the call is wanted at; where the
+        function's parameter or result has a type not worked out yet in a
+        place where the argument or the wanted type has a `forall`, that
+        type is made the polymorphic one. So `id : ids`, `ids ++ [id]`,
+        `Just id :: Maybe (forall a. a -> a)`, `pair $ id`, `map pair []`
+        and `map pair [id, \x -> x]` work, and `strictF $ 3` works by
+        subsumption.
+
+      Choices made here. Brazy's unifier lets a type not worked out yet
+      become a polymorphic one even outside Quick Look (it already let one
+      become a function whose parameter has a scheme), so Quick Look here
+      only decides the order things are found in, never what is allowed;
+      it is sound because a polymorphic value is held the same way as any
+      value of a type variable. Quick Look looks only at variables (given
+      arguments or not), not at constructors or lambdas, and learns only
+      where the other side has a `forall`, never fails, and the
+      arguments are then checked from the left as before. Unlike GHC, no
+      `ImpredicativeTypes` pragma is needed: no Haskell 2010 program has a
+      `forall` in a type. A tuple's type is now made what is wanted before
+      its elements are checked, so that an element can be wanted at a
+      polymorphic type. `!(forall x. !x)` is refused with its own error,
+      `NestedStrictness`, where it was a parse error.
 
 ## Open questions
 

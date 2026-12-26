@@ -218,6 +218,11 @@ label context = \case
         operatorPosition = (),
         result = label context result
       }
+  Quantified {scheme} ->
+    Syntax.Quantified
+      { startPosition = (),
+        scheme = labelScheme context scheme
+      }
   LiftedList {items} ->
     Syntax.LiftedList
       { startPosition = (),

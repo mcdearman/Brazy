@@ -39,6 +39,9 @@ lowerEquality :: Equality s (scope' ':+ scope) -> Maybe (Equality s scope)
 alike :: Type s scope -> Type s scope -> ST s Bool
 identical :: Type s scope -> Type s scope -> ST s Bool
 function :: Type s scope -> ST s (Maybe (ForallOver TypeF (Logical s scope) scope, Type s scope))
+quantified :: Type s scope -> ST s (Maybe (ForallOver TypeF (Logical s scope) scope))
+unknown :: Type s scope -> ST s Bool
+settle :: Type s scope -> ST s (Type s scope)
 moved :: Type s (scope ':+ scopes) -> ST s (Maybe (Type s scopes))
 unshift ::
   forall s scope scopes.

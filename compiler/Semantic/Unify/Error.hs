@@ -227,39 +227,19 @@ abort position = \case
                   operatorPosition = (),
                   result
                 }
-      SchemeFunction ForallOver {parameters, constraints, result = held} result -> do
-        let under = fabricateUnder category names (Shift.Over indexes) (Shift.Shift Shift.:. placed)
-            bound index _ =
-              TypePattern
-                { position = (),
-                  name = Lexer.variableIdentifier (Text.pack $ "__bound_" ++ show index),
-                  typex = Inferred
-                }
-        constraints <- case constraints of
-          Value {levity = Constructor Type2.Lazy} -> pure Semantic.Lazy
-          Value {levity = Constructor Type2.Strict} -> pure Semantic.Strict
-          Value {levity} -> do
-            levity <- go levity
-            pure Semantic.Value {levity}
-          Constraints required -> fmap Semantic.Constraints $ for required $ \Required.Constraint {classx, head, arguments} -> do
-            arguments <- traverse under arguments
-            pure Semantic.Constraint.Constraint {startPosition = (), classx = Shift.map indexes classx, head, arguments}
-        held <- under held
+      SchemeFunction scheme result -> do
+        parameterScheme <- fabricateScheme scheme
         result <- go result
         pure $
           Semantic.SchemeFunction
             { startPosition = (),
-              parameterScheme =
-                Semantic.Scheme
-                  { startPosition = (),
-                    implicit = False,
-                    parameters = Strict.Vector.imap bound parameters,
-                    constraints,
-                    result = held
-                  },
+              parameterScheme,
               operatorPosition = (),
               result
             }
+      Quantified scheme -> do
+        scheme <- fabricateScheme scheme
+        pure $ Semantic.Quantified {startPosition = (), scheme}
       Type universe -> do
         universe <- go universe
         pure $
@@ -275,3 +255,29 @@ abort position = \case
       Levity -> pure $ Semantic.Levity {startPosition = ()}
       where
         go = fabricateUnder category names indexes placed
+        fabricateScheme ForallOver {parameters, constraints, result = held} = do
+          let under = fabricateUnder category names (Shift.Over indexes) (Shift.Shift Shift.:. placed)
+              bound index _ =
+                TypePattern
+                  { position = (),
+                    name = Lexer.variableIdentifier (Text.pack $ "__bound_" ++ show index),
+                    typex = Inferred
+                  }
+          constraints <- case constraints of
+            Value {levity = Constructor Type2.Lazy} -> pure Semantic.Lazy
+            Value {levity = Constructor Type2.Strict} -> pure Semantic.Strict
+            Value {levity} -> do
+              levity <- go levity
+              pure Semantic.Value {levity}
+            Constraints required -> fmap Semantic.Constraints $ for required $ \Required.Constraint {classx, head, arguments} -> do
+              arguments <- traverse under arguments
+              pure Semantic.Constraint.Constraint {startPosition = (), classx = Shift.map indexes classx, head, arguments}
+          held <- under held
+          pure
+            Semantic.Scheme
+              { startPosition = (),
+                implicit = False,
+                parameters = Strict.Vector.imap bound parameters,
+                constraints,
+                result = held
+              }

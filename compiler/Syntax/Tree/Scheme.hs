@@ -10,7 +10,7 @@ import Data.List (intersperse)
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
 import Syntax.FreeVariables (FreeTypeVariables (..))
-import Syntax.Parser (Parser, asum, bang, betweenParens, many, optional, position, sepByComma, token, try, (<**>))
+import Syntax.Parser (Parser, asum, bang, betweenParens, many, optional, position, sepByComma, token, try, (<**>), (<|>))
 import Syntax.Position (Position)
 import Syntax.Printer (Printed)
 import qualified Syntax.Printer as Printer
@@ -51,6 +51,14 @@ mono result =
       result
     }
 
+-- |
+-- What a constructor holds, as it is written: a type with a forall of its
+-- own, in brackets, is held as that scheme, as in @T (forall a. a -> a)@.
+held :: Scheme position -> Scheme position
+held = \case
+  Implicit {constraints = Lazy, result = Type.Quantified {scheme}} -> held scheme
+  scheme -> scheme
+
 parse :: Parser (Scheme Position)
 parse =
   parseWith scheme (optional forallx) Nothing Type.parse Type.parse3
@@ -59,10 +67,23 @@ parse =
 -- A scheme that is more than a type, as the parameter of a function may
 -- have in brackets: one with a @forall@, or with a context.
 parseQuantified :: Parser (Scheme Position)
-parseQuantified =
+parseQuantified = parseForall <|> parseConstrained
+
+-- |
+-- A scheme with a @forall@, as a type may be where it is not the whole of
+-- a signature: @forall a. a -> a@.
+parseForall :: Parser (Scheme Position)
+parseForall = do
+  startPosition <- position
+  parameters <- forallx
+  parseWith (const (scheme startPosition)) (pure (Just parameters)) (Just parameters) Type.parse Type.parse3
+
+-- |
+-- A scheme with a context and no @forall@: @Num a => a@.
+parseConstrained :: Parser (Scheme Position)
+parseConstrained =
   asum
-    [ parseWith scheme (Just <$> forallx) Nothing Type.parse Type.parse3,
-      let constraints = Constraints <$> betweenParens elements <* token "=>"
+    [ let constraints = Constraints <$> betweenParens elements <* token "=>"
             where
               elements = Strict.Vector.fromList <$> sepByComma Constraint.parse
        in try (scheme <$> position <*> pure Nothing <*> constraints) <*> Type.parse,

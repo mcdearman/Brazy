@@ -37,6 +37,8 @@ equal :: (Eq logical) => ForallOver TypeF logical scope -> ForallOver TypeF logi
 
 function :: ForallOver TypeF Void scope -> TypeF Void scope -> TypeF Void scope
 
+quantified :: ForallOver TypeF Void scope -> TypeF Void scope
+
 strictFunction :: TypeF logical scope -> TypeF logical scope -> TypeF logical scope
 
 simplify :: Solved.Scheme position Check scope -> Forall scope

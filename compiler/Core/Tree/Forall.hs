@@ -119,6 +119,21 @@ function scheme@ForallOver {parameters, constraints, result} given
   | otherwise = Type.SchemeFunction scheme given
 
 -- |
+-- A scheme as a type where a type goes. One with no variables of its own
+-- that requires nothing is that type.
+quantified :: ForallOver TypeF Void scope -> TypeF Void scope
+quantified ForallOver {parameters, constraints, result}
+  | null parameters,
+    Value {} <- constraints =
+      Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result
+quantified scheme = Type.Quantified scheme {constraints = lazily (constraints scheme)}
+  where
+    -- What is held where a type goes is held lazily, as a field is.
+    lazily = \case
+      Value {} -> Value {levity = Type.lazy}
+      required -> required
+
+-- |
 -- The type of a function given its argument evaluated, @!a -> b@: one whose
 -- parameter's scheme is @a@ at the strict levity.
 strictFunction :: TypeF logical scope -> TypeF logical scope -> TypeF logical scope

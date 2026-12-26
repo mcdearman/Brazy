@@ -33,6 +33,7 @@ module Semantic.Check.Subsume
     Made,
     subsume,
     coerce,
+    instantiated,
   )
 where
 
@@ -140,6 +141,23 @@ type Made s scope = Maybe (Unify.Solve s (Coercion scope))
 -- wanted, the wanted type first, as 'Unify.unify' takes them.
 subsume :: Context s scope -> Position -> Unify.Type s scope -> Unify.Type s scope -> ST s (Made s scope)
 subsume context position expected actual = do
+  expectedScheme <- Unify.quantified expected
+  actualScheme <- Unify.quantified actual
+  open <- Unify.unknown expected
+  case (expectedScheme, actualScheme) of
+    -- A type with a forall of its own is wanted, as what a function gives:
+    -- what is found has to be that type whatever its variables are.
+    (Just wanted, _) -> generalizing context position wanted actual
+    -- What is found has a forall of its own, and what is wanted is a type
+    -- known to be something else: it is taken at types that fit. What is
+    -- wanted at a type not worked out yet is the type found, with its
+    -- forall, as a polymorphic value is given where Quick Look lets a type
+    -- variable be one.
+    (Nothing, Just found) | not open -> taken context position found expected
+    _ -> functions context position expected actual
+
+functions :: Context s scope -> Position -> Unify.Type s scope -> Unify.Type s scope -> ST s (Made s scope)
+functions context position expected actual = do
   expectedArrow <- Unify.function expected
   actualArrow <- Unify.function actual
   case (expectedArrow, actualArrow) of
@@ -162,18 +180,15 @@ subsume context position expected actual = do
 -- 'Just' with no steps says that the function has to be made a new one all
 -- the same, so that it can evaluate what it is given.
 given :: Context s scope -> Position -> Unify.Forall s scope -> Unify.Forall s scope -> ST s (Made s scope)
-given context position offered wanted@ForallOver {parameters, constraints, result}
+given context position offered wanted
   | quantified wanted = do
-      parameters <- Unify.runSolve $ traverse (Unify.solve context position) parameters
-      constraints <- Unify.runSolve $ Unify.solve context position constraints
-      inner <- Rigid.augmentAnonymous position parameters constraints Mask.Runtime context
-      -- What is not worked out yet is worked out outside, and is seen from
-      -- inside as it is.
-      let inside = Type.Substitute.Category {mapType = shift, category = Substitute.Lift Shift.Id}
-      made <- taken inner position (Type.Substitute.shift offered) (Type.Substitute.map inside result)
-      pure $ Just $ do
-        inner <- solved made
-        pure $ Coercion [Generalize {kinds = parameters, required = constraints, inner}]
+      open <- opened offered
+      if open
+        then -- What is offered is of a type not worked out yet, and a
+        -- function that wants something with a forall of its own is
+        -- wanted of it: the type is that, as Quick Look would find.
+          Nothing <$ Unify.unify context position (plain offered) (Core.Quantified wanted {constraints = lazily (constraints wanted)})
+        else generalizing context position wanted (asType offered)
   | otherwise = case (offered, wanted) of
       (ForallOver {constraints = Value {levity = offeredLevity}}, ForallOver {constraints = Value {levity = wantedLevity}}) -> do
         Unify.mark context position Mask.Known wantedLevity
@@ -184,6 +199,16 @@ given context position offered wanted@ForallOver {parameters, constraints, resul
           _ -> made
       _ -> taken context position offered (plain wanted)
   where
+    opened = \case
+      scheme@ForallOver {parameters, constraints = Value {levity}}
+        | null parameters -> do
+            lazy <- Unify.identical levity Core.lazy
+            open <- Unify.unknown (plain scheme)
+            pure (lazy && open)
+      _ -> pure False
+    lazily = \case
+      Value {} -> Value {levity = Core.lazy}
+      required -> required
     -- A value offered lazily to a function that wants it evaluated is
     -- evaluated first. Any other levity that is known will do as it is,
     -- and one that is not is made the same.
@@ -200,6 +225,23 @@ given context position offered wanted@ForallOver {parameters, constraints, resul
           | otherwise = False <$ Unify.unify context position wantedLevity offeredLevity
 
 -- |
+-- What makes a value of a type into one of a scheme: the scheme is taken
+-- with type variables of its own, which stand for themselves alone, and
+-- the value made what it is with those, which is done whatever they are.
+generalizing :: Context s scope -> Position -> Unify.Forall s scope -> Unify.Type s scope -> ST s (Made s scope)
+generalizing context position ForallOver {parameters, constraints, result} found = do
+  parameters <- Unify.runSolve $ traverse (Unify.solve context position) parameters
+  constraints <- Unify.runSolve $ Unify.solve context position constraints
+  inner <- Rigid.augmentAnonymous position parameters constraints Mask.Runtime context
+  -- What is not worked out yet is worked out outside, and is seen from
+  -- inside as it is.
+  let inside = Type.Substitute.Category {mapType = shift, category = Substitute.Lift Shift.Id}
+  made <- subsume inner position (Type.Substitute.map inside result) (Type.Substitute.shift found)
+  pure $ Just $ do
+    inner <- solved made
+    pure $ Coercion [Generalize {kinds = parameters, required = constraints, inner}]
+
+-- |
 -- What makes a value of a scheme into one of a type.
 taken :: Context s scope -> Position -> Unify.Forall s scope -> Unify.Type s scope -> ST s (Made s scope)
 taken context position offered target
@@ -214,11 +256,24 @@ taken context position offered target
   | otherwise = subsume context position target (plain offered)
 
 -- |
+-- A value of a scheme, taken at types, as a function given something
+-- after it has given a value of a type with a forall of its own is.
+instantiated :: Position -> Forall scope -> Simple.Instanciation scope -> Solved.Expression Group Check scope -> Solved.Expression Group Check scope
+instantiated position scheme instanciation = step position Instantiate {scheme, instanciation}
+
+-- |
 -- Whether a scheme has a @forall@ of its own, or requires something.
 quantified :: Unify.Forall s scope -> Bool
 quantified ForallOver {parameters, constraints} = case constraints of
   Value {} -> not (null parameters)
   Constraints {} -> True
+
+-- |
+-- A scheme as a type: a type with a forall of its own if it has one.
+asType :: Unify.Forall s scope -> Unify.Type s scope
+asType scheme
+  | quantified scheme = Core.Quantified scheme
+  | otherwise = plain scheme
 
 -- |
 -- The type of a scheme with no variables of its own.

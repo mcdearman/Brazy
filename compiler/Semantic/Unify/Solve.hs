@@ -100,11 +100,15 @@ instance SolveType TypeF where
     Type.Function argument result -> do
       argument <- solveWith context category position argument
       result <- solveWith context category position result
-      pure $ Type.Function argument result
+      pure $ case argument of
+        -- A parameter found to have a forall of its own has that scheme.
+        Type.Quantified scheme -> Type.SchemeFunction scheme result
+        _ -> Type.Function argument result
     Type.SchemeFunction scheme result -> do
       scheme <- solveWith context category position scheme
       result <- solveWith context category position result
       pure $ Type.SchemeFunction scheme result
+    Type.Quantified scheme -> Type.Quantified <$> solveWith context category position scheme
     Type.Type universe -> do
       universe <- solveWith context category position universe
       pure $ Type.Type universe

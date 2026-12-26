@@ -21,6 +21,9 @@ module Semantic.Unify
     alike,
     identical,
     function,
+    quantified,
+    unknown,
+    settle,
     constrain,
     Zonk (..),
     Zonker,
@@ -84,6 +87,9 @@ import {-# SOURCE #-} Semantic.Unify.Type
     alike,
     identical,
     function,
+    quantified,
+    unknown,
+    settle,
   )
 import {-# SOURCE #-} Semantic.Unify.Type1
   ( constrain,

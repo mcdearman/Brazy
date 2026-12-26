@@ -188,6 +188,12 @@ check context@Context {localEnvironment} kind = \case
       parameterScheme <- Scheme.solve context parameterScheme
       result <- result
       pure Solved.SchemeFunction {startPosition, operatorPosition, parameterScheme, result}
+  Quantified {startPosition, scheme} -> do
+    scheme <- Scheme.check context scheme
+    Unify.unify context startPosition Core.typex kind
+    pure $ do
+      scheme <- Scheme.solve context scheme
+      pure Solved.Quantified {startPosition, scheme}
   LiftedList {startPosition, items} -> do
     inner <- Unify.fresh Core.typex
     Unify.unify context startPosition kind (Core.list inner)

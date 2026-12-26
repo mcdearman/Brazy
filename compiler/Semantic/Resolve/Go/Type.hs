@@ -134,6 +134,11 @@ resolve context = \case
         operatorPosition,
         result = resolve context result
       }
+  Syntax.Quantified {startPosition, scheme} ->
+    Quantified
+      { startPosition,
+        scheme = Scheme.resolve context scheme
+      }
   Syntax.Lifted {startPosition = constructorPosition@startPosition, lifted} ->
     Constructor
       { startPosition,

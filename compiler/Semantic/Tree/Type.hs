@@ -70,6 +70,12 @@ data Type position stage scope
         operatorPosition :: !position,
         result :: !(Type position stage scope)
       }
+  | -- | A type with a @forall@ of its own, where a type goes, as in
+    -- @Int -> forall a. a -> a@ or @[forall a. a -> a]@.
+    Quantified
+      { startPosition :: !position,
+        scheme :: !(Scheme position stage scope)
+      }
   | LiftedList
       { startPosition :: !position,
         items :: !(Strict.Vector1 (Type position stage scope))
@@ -154,6 +160,11 @@ instance Shift.Functor (Type stage position) where
           operatorPosition,
           result = Shift.map category result
         }
+    Quantified {startPosition, scheme} ->
+      Quantified
+        { startPosition,
+          scheme = Shift.map category scheme
+        }
     LiftedList {startPosition, items} ->
       LiftedList
         { startPosition,
@@ -198,6 +209,7 @@ instance FreeTypeVariables (Type position) where
         [ freeTypeVariables target parameterScheme,
           freeTypeVariables target result
         ]
+    Quantified {scheme} -> freeTypeVariables target scheme
     LiftedList {items} -> foldMap (freeTypeVariables target) items
     Type {universe} -> freeTypeVariables target universe
     SmallType {} -> []
@@ -286,6 +298,11 @@ anonymize = \case
         parameterScheme = Scheme.anonymize parameterScheme,
         operatorPosition = (),
         result = anonymize result
+      }
+  Quantified {scheme} ->
+    Quantified
+      { startPosition = (),
+        scheme = Scheme.anonymize scheme
       }
   LiftedList {items} ->
     LiftedList

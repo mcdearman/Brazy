@@ -14,6 +14,10 @@ parseQuantified :: Parser (Scheme Position)
 
 parseLevity :: Parser (Scheme Position)
 
+parseForall :: Parser (Scheme Position)
+
+parseConstrained :: Parser (Scheme Position)
+
 free :: Scheme position -> [Marked VariableIdentifier position]
 
 printParameter :: Scheme unit -> Printed
