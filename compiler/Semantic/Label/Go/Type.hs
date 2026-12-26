@@ -115,7 +115,6 @@ label context = \case
           count = count - 1
         }
     Type2.NonEmpty -> builtin "NonEmpty"
-    Type2.StrictArrow -> builtin "StrictArrow"
     Type2.Bool -> builtin "Bool"
     Type2.Char -> builtin "Char"
     Type2.ST -> builtin "ST"

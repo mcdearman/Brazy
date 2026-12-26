@@ -88,7 +88,6 @@ kind pure typex constructor = \case
     Type2.Char -> Type.typex
     Type2.ST -> Type.typex -#> Type.typex -#> Type.typex
     Type2.Arrow -> Type.typex -#> Type.typex -#> Type.typex
-    Type2.StrictArrow -> Type.typex -#> Type.typex -#> Type.typex
     Type2.Integer -> Type.typex
     Type2.Int -> Type.typex
     Type2.Float -> Type.typex

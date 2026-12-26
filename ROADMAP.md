@@ -2102,11 +2102,13 @@ Missing:
       nothing; one on a lazy pattern is only the lazy pattern, where GHC
       evaluates first, and one inside a lazy pattern does nothing (test
       `bang-patterns`, which agrees with GHC)
-- [ ] Strict functions. In Hazy's README this is the type `!a -> b`, a
-      function that is given its argument evaluated: it is parsed, and
-      refused where it is checked. A strict field in a GADT constructor's
-      type, `C :: !Int -> T`, works already. What a strict function type
-      means is Freddy's strictness in types (Track B)
+- [x] Strict functions. In Hazy's README this is the type `!a -> b`, a
+      function that is given its argument evaluated. It is one case of a
+      parameter with a scheme of its own: the parameter's scheme is `!a`
+      (see "First-class polymorphism and subsumption" in Track B), and
+      subsumption lets a strict function be used where a lazy one is
+      wanted and the other way round (tests `strict-functions`,
+      `subsumption`)
 - [x] Remaining builtin instances. Programs that use the standard classes
       on the standard types (tuples to twelve, functions, `Maybe`,
       `Either`, `Ordering`, `()`, the numbers, words and `Int`s of each
@@ -2508,7 +2510,63 @@ is one that nothing else holds. Reuse wants the second.
   back whole where `region` ends, so a pointer is reference counted as an
   `STRef` is; arrays in a region; and Aith's direct ST arrows, which run
   their effects when applied rather than giving an action.
-- **First-class polymorphism** beyond polymorphic components.
+- **First-class polymorphism** beyond polymorphic components: see the
+  next section.
+
+### First-class polymorphism and subsumption
+
+Freddy (review of Dec 24): "Strict functions come out of allowing function
+arguments to have type schemes. You could implement GHC's PTIAT or related
+and strict functions just pop out! See the fragment from Quick Look", and
+"First class polymorphism is sorta already here with polymorphic component
+newtypes and even more with PTIAT".
+
+- [x] P1. A strict function is a function whose parameter has a scheme.
+      Core's type of a function whose parameter has a scheme of its own,
+      `SchemeFunction`, holds `!a` as the scheme `a` at the strict levity,
+      the same way it holds `forall a. a -> a`, `forall a. Num a => a` and
+      `~!s a`. The builtin type constructor `StrictArrow` that Core had for
+      `!a -> b` is gone, and errors still write such a type `!a -> b`.
+      Only a scheme that is a plain lazy type is a plain `Function`.
+- [x] P2. Subsumption as "Practical type inference for arbitrary-rank
+      types" (PTIAT) has it, deep and with eta-expansion, in
+      `Semantic.Check.Subsume`. Where a call, a variable or an annotated
+      expression is found at one type and wanted at another, functions are
+      compared deeply: what they give the same way round, what they are
+      given the other way round, as each parameter's scheme says. What
+      makes the expression the type wanted is a coercion that is put
+      around it once types are worked out:
+
+      - a strict function where a lazy one is wanted becomes
+        `\x -> f x`, where the call evaluates `x` first as any call of a
+        strict function does, so `map strictF xs`, `strictF . g`,
+        `zipWith add` and `foldr add 0` work, and an element is evaluated
+        only when the function is applied to it;
+      - a lazy function where a strict one is wanted is used as it is,
+        since a value that is already evaluated is a value that may not
+        have been;
+      - a parameter with a `forall` wanted at another scheme: the scheme
+        the function wants is taken with type variables of its own (deep
+        skolemisation) and the argument instantiated to fit, so
+        `(forall a. [a] -> [a]) -> Int` is used where
+        `(forall a. a -> a) -> Int` is wanted, `(Int -> Int) -> Int` where
+        `(forall a. a -> a) -> Int` is, and
+        `(forall a. (Show a, Eq a) => a -> String) -> String` where
+        `(forall a. Show a => a -> String) -> String` is, with the evidence
+        passed on.
+
+      Choices made here. A type not known yet to be a function is unified
+      with what is found, with nothing put around it, so subsumption never
+      guesses a shape and inference is what it was wherever no function
+      type is known. A levity that is not known is unified, as before;
+      only a known lazy levity offered where a known strict one is wanted
+      makes a new function. Eta-expansion is GHC's old deep subsumption,
+      which GHC 9 gave up for simple subsumption because it can change
+      when `seq` sees bottom: `seq (strictF :: Int -> Int) ()` is `()` even
+      if `strictF` is bottom. Brazy takes that cost, since without it a
+      strict function cannot be passed to `map`. Lists, pairs and other
+      type constructors are not looked into: `[strictF]` is not a
+      `[Int -> Int]`.
 
 ## Open questions
 

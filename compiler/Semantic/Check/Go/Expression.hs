@@ -45,6 +45,7 @@ import qualified Semantic.Check.Go.Lambda as Lambda
 import qualified Semantic.Check.Go.Body as Body
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.Simple.Data as Simple.Data
+import qualified Semantic.Check.Subsume as Subsume
 import Semantic.Check.Scheme (instanciate)
 import qualified Semantic.Check.Scheme as Rigid (augmentAnonymous)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
@@ -305,11 +306,12 @@ check context@Context {termEnvironment} typex call@Semantic.CallHead {callHead} 
       function <- Unify.fresh Core.typex
       checked <- CallHead.check context function callHead
       (remaining, arguments) <- given context function (toList arguments)
-      Unify.unify context (headPosition callHead) typex remaining
+      let position = headPosition callHead
+      made <- Subsume.subsume context position typex remaining
       pure $ do
         callHead <- checked
         arguments <- sequence arguments
-        pure Solved.CallHead {callHead = callHead (Strict.Vector.fromList arguments)}
+        Subsume.coerce position made Solved.CallHead {callHead = callHead (Strict.Vector.fromList arguments)}
 check
   context@Context {typeEnvironment}
   typex
@@ -367,11 +369,11 @@ check context resultType call@Semantic.Call {function, argument} = do
       functionType <- Unify.fresh Core.typex
       function <- check context functionType function
       (remaining, arguments) <- given context functionType [argument]
-      Unify.unify context (expressionPosition call) resultType remaining
+      made <- Subsume.subsume context (expressionPosition call) resultType remaining
       pure $ do
         function <- function
         arguments <- sequence arguments
-        pure $ case arguments of
+        Subsume.coerce (expressionPosition call) made $ case arguments of
           [argument] -> Solved.Call {function, argument}
           _ -> error "one argument"
 check context typex Semantic.Let {declarations, letBody} = do
@@ -532,11 +534,11 @@ check context typex Semantic.Annotation {expression = Explicit expression, opera
   expression <- Definition4.checkAnnotation context operatorPosition annotation $
     \context typex -> check context typex expression
   (typex', instanciation) <- instanciate context operatorPosition annotation'
-  Unify.unify context operatorPosition typex typex'
+  made <- Subsume.subsume context operatorPosition typex typex'
   pure $ do
     expression <- expression
     instanciation <- Unify.solveEvidence context operatorPosition instanciation
-    pure
+    Subsume.coerce operatorPosition made $
       Solved.Annotation
         { operatorPosition,
           expression = Known expression,

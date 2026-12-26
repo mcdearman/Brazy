@@ -17,7 +17,7 @@ import Core.Tree.Forall (ForallOver (..))
 import qualified Core.Tree.Forall as Forall (logicals, mono)
 import Core.Tree.Type (TypeF (..))
 import qualified Core.Tree.Type as Simple (Type)
-import qualified Core.Tree.Type as Levity (lazy, strict)
+import qualified Core.Tree.Type as Levity (lazy)
 import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (for_, toList, traverse_)
 import Data.Map (Map)
@@ -276,8 +276,10 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
           schemes scheme scheme'
           unify result result'
         -- A scheme that is only a type at a levity is the same as a plain
-        -- function's parameter if the levity is lazy, and the same as that of
-        -- one given its argument evaluated if it is strict.
+        -- function's parameter if the levity is lazy. A strict function,
+        -- @!a -> b@, is a function whose parameter's scheme is @!a@, and is
+        -- the same as no plain function: "Semantic.Check.Subsume" says
+        -- where one can be used for the other.
         plain (SchemeFunction scheme result) (Function parameter' result')
           | Just (levity, parameter) <- valued scheme = do
               unify levity Levity.lazy
@@ -286,16 +288,6 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
         plain (Function parameter result) (SchemeFunction scheme' result')
           | Just (levity', parameter') <- valued scheme' = do
               unify Levity.lazy levity'
-              unify parameter parameter'
-              unify result result'
-        plain (SchemeFunction scheme result) (Call (Call (Constructor Type2.StrictArrow) parameter') result')
-          | Just (levity, parameter) <- valued scheme = do
-              unify levity Levity.strict
-              unify parameter parameter'
-              unify result result'
-        plain (Call (Call (Constructor Type2.StrictArrow) parameter) result) (SchemeFunction scheme' result')
-          | Just (levity', parameter') <- valued scheme' = do
-              unify Levity.strict levity'
               unify parameter parameter'
               unify result result'
         plain (Type universe) (Type universe') = do
@@ -602,7 +594,6 @@ function typex =
       known head >>= \case
         Call head parameter ->
           known head >>= \case
-            Constructor Type2.StrictArrow -> pure (Just (Forall.mono Levity.strict parameter, result))
             Constructor Type2.Arrow -> pure (Just (Forall.mono Levity.lazy parameter, result))
             _ -> pure Nothing
         _ -> pure Nothing

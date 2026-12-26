@@ -92,7 +92,6 @@ mangleInstance run brand name target = Text.Lazy.toStrict $ Builder.toLazyText b
       Type2.Word64 -> fromString "Hazy.Word64"
       Type2.RealWorld -> fromString "Hazy.RealWorld"
       Type2.Arrow -> fromString "(->)"
-      Type2.StrictArrow -> fromString "(!->)"
       Type2.List -> fromString "[]"
       Type2.NonEmpty -> fromString "NonEmpty"
       Type2.Tuple n -> mconcat [fromString "(", mconcat $ replicate n $ fromString ",", fromString ")"]

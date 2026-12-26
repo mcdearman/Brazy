@@ -195,16 +195,6 @@ abort position = \case
                 constructor,
                 synonym = NoSynonym
               }
-      Call (Call (Constructor Type2.StrictArrow) parameter) result -> do
-        parameter <- go parameter
-        result <- go result
-        pure $
-          Semantic.StrictFunction
-            { startPosition = (),
-              parameter,
-              operatorPosition = (),
-              result
-            }
       Call function argument -> do
         function <- go function
         argument <- go argument
@@ -224,6 +214,19 @@ abort position = \case
               operatorPosition = (),
               result
             }
+      -- A function whose parameter's scheme is a type at the strict levity
+      -- is written as it is written in a signature, @!a -> b@.
+      SchemeFunction ForallOver {parameters, constraints = Value {levity = Constructor Type2.Strict}, result = held} result
+        | null parameters -> do
+            parameter <- go (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") held)
+            result <- go result
+            pure $
+              Semantic.StrictFunction
+                { startPosition = (),
+                  parameter,
+                  operatorPosition = (),
+                  result
+                }
       SchemeFunction ForallOver {parameters, constraints, result = held} result -> do
         let under = fabricateUnder category names (Shift.Over indexes) (Shift.Shift Shift.:. placed)
             bound index _ =

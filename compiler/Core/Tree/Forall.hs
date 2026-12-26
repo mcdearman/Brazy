@@ -106,18 +106,23 @@ equal scheme1 scheme2 =
 
 -- |
 -- The type of a function whose parameter has a scheme. One whose scheme is
--- no more than a type at a levity that is known is a plain function, or
--- one that is given its argument evaluated, @!a -> b@.
+-- no more than a lazy type is a plain function. Every other is a
+-- 'Type.SchemeFunction', a strict function @!a -> b@ among them: its
+-- parameter's scheme is @!a@, a type at the strict levity, so strictness
+-- is one of the things a parameter's scheme can say and not a type
+-- constructor of its own.
 function :: ForallOver TypeF Void scope -> TypeF Void scope -> TypeF Void scope
 function scheme@ForallOver {parameters, constraints, result} given
   | null parameters,
-    Value {levity} <- constraints =
-      let plain = Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result
-       in case levity of
-            Type.Constructor Type2.Lazy -> Type.Function plain given
-            Type.Constructor Type2.Strict -> Type.Constructor Type2.StrictArrow `Type.Call` plain `Type.Call` given
-            _ -> Type.SchemeFunction scheme given
+    Value {levity = Type.Constructor Type2.Lazy} <- constraints =
+      Type.Function (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result) given
   | otherwise = Type.SchemeFunction scheme given
+
+-- |
+-- The type of a function given its argument evaluated, @!a -> b@: one whose
+-- parameter's scheme is @a@ at the strict levity.
+strictFunction :: TypeF logical scope -> TypeF logical scope -> TypeF logical scope
+strictFunction parameter given = Type.SchemeFunction (mono Type.strict parameter) given
 
 -- |
 -- The logical variables of a scheme, wherever they are in it.

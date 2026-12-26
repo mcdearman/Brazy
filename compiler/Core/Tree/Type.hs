@@ -254,7 +254,7 @@ simplifyWith typex [] = case typex of
   Solved.Function {parameter, result} ->
     Function (simplify parameter) (simplify result)
   Solved.StrictFunction {parameter, result} ->
-    Constructor Type2.StrictArrow `Call` simplify parameter `Call` simplify result
+    Forall.strictFunction (simplify parameter) (simplify result)
   Solved.SchemeFunction {parameterScheme, result} ->
     Forall.function (Forall.simplify parameterScheme) (simplify result)
   Solved.List {element} -> Constructor Type2.List `Call` simplify element
