@@ -1,9 +1,16 @@
 # Brazy Roadmap
 
 Brazy is a fork of [Hazy](https://github.com/Superstar64/Hazy), Freddy Cubas's
-(Superstar64) Haskell compiler. It is a testing fork: a place to try ideas and
-experiments without putting review work on Freddy. Freddy reviewed the first
-draft of this roadmap on 2026-10-09 and his answers are folded in below.
+(Superstar64) Haskell compiler. It is a research project. It takes Freddy's
+ideas for Haskell and builds one opinionated version of each, for him to look
+at and take from. Freddy reviewed the first draft of this roadmap on
+2026-10-09 and his answers are folded in below.
+
+**Nothing here waits for Freddy** (Chris, 2026-12-26). Where his notes leave a
+question open, Brazy picks an answer, builds it, and writes down what the
+choice was, what it costs and what else it could have been. An item that is
+not done is not done because nobody has built it yet, or because of something
+technical that the item names.
 
 The roadmap draws on two sources:
 
@@ -46,9 +53,9 @@ These apply to all work in this fork.
    - Work is kept as ordinary commits on top of upstream so that any of it
      could later be offered back to Hazy.
 4. **No pull requests to Hazy until Chris says so.** Nothing is sent upstream
-   on the strength of being written. An idea has to be tested here first, and
-   Chris decides when something is ready to offer. When that happens, Freddy
-   has asked that pull requests be small and reviewable.
+   on the strength of being written, and Hazy need never take any of it: what
+   is here is to be read as much as to be merged. If Chris offers something,
+   Freddy has asked that pull requests be small and reviewable.
 
 ## Decisions
 
@@ -2256,16 +2263,15 @@ Steps:
 - [ ] Multi-argument functions: a function of known arity called with all its
       arguments at once
 
-Points to raise with Freddy when the work starts:
+Questions his specification leaves open, and what Brazy does:
 
-- Functions take one argument, `σ → τ`. Is a multi-argument function a
-  strategy with several parameters, so that no closure is frozen between
-  arguments?
-- How do strategies on schemes relate to the existing `Levity` kind and
-  levity-polymorphic fields (`~!s`)? Can a scheme be polymorphic in its
-  strategy?
-- A function's result is a term type `τ`, so results are always evaluated. Is
-  a lazy result written by returning `[~τ]`?
+- Functions take one argument, `σ → τ`. A multi-argument function is still a
+  chain of these in the types; the native backend takes the arguments of a
+  known function at once, so no closure is made between them.
+- A scheme can be polymorphic in its strategy: `~!s Int -> Int` binds `s` of
+  the kind `Levity`, which the fields of data already had.
+- A function's result is a term type `τ`, so what a function gives is always
+  evaluated. There is no lazy result.
 
 ### Unboxed types and struct
 
@@ -2435,12 +2441,12 @@ is one that nothing else holds. Reuse wants the second.
   reuse a block for each element, so each would lose a load, a shift, a
   test and a branch for each.
 
-  *Steps, if it is wanted.* The attribute and its kind, with the strict
+  *Steps.* The attribute and its kind, with the strict
   binding it needs, refused wherever it is not handled; the affine check
   on Core; the mark carried to AxCut, with `--checked` testing it; then
-  the LLVM without the test, measured. Freddy has no answer yet for
-  regions and uniqueness under laziness (see the open questions), and the
-  strict schemes of Track B are what this rests on.
+  the LLVM without the test, measured. What laziness does to it is settled
+  above: a unique name is bound strictly, and a thunk that would capture one
+  is refused. The strict schemes of Track B are what this rests on.
 
 ### Other experiments
 
@@ -2457,9 +2463,9 @@ is one that nothing else holds. Reuse wants the second.
   `Semantic.Unify.Region` uses it where a region is written with an
   operator. Not done: linearity, and showing a worked out region more
   simply than as a sum of products where or and and do not do.
-- **Representation through kinds.** Extending `Levity` so a type's kind
-  decides its runtime representation, which lets unboxed values be typed
-  without monomorphization.
+- **Representation through kinds.** A type's kind says how its values are
+  kept, so unboxed values are typed without monomorphization. Built: see K4
+  under "Unboxed types and struct".
 - **First-class inline functions (staging).** An inline level in the kind
   system, erased before runtime. Begun as a declaration (I1, I2, Dec 24):
 
@@ -2519,10 +2525,13 @@ is one that nothing else holds. Reuse wants the second.
   holds no thunk. M5's measurements should show how much FBIP plain Haskell
   2010 code gets, and the strictness experiment how much annotations add.
 - **Regions and uniqueness in the type system.** A thunk can outlive the scope
-  that made it. Aith was strict and did not face this, and Freddy has no
-  answer yet.
-- **How experiments are switched on.** Hazy's backwards-compatible extensions
-  cannot currently be toggled; Freddy may look into it.
+  that made it. Aith was strict and did not face this. Brazy's answer for
+  regions is that what leaves a region is an action's result, whose type may
+  not name the region (A1 to A3); its answer for uniqueness is R3's, that a
+  thunk cannot capture a unique value.
+- **How experiments are switched on.** An extension that changes what a
+  Haskell 2010 program means has a pragma (U1, T1). One that only accepts
+  more programs is always on.
 - **The standard library.** See the note under M6.
 - **Maintainability.** Freddy is unsure how maintainable AI-assisted work is
   over the long term and wants quality kept high. Changes here should stay

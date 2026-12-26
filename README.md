@@ -1,13 +1,17 @@
 # Brazy
 
-> **This is a fork.** Brazy is Chris McDearman's testing fork of
-> [Hazy](https://github.com/Superstar64/Hazy), the Haskell compiler by
-> Freddy (Superstar64). It is a place to try ideas and experiments before any
-> of them are offered to Hazy. The fork has Freddy's blessing, but none of the
-> work here is necessarily his. It keeps Hazy's git history and Hazy's
-> licenses. The plan for the fork is in [ROADMAP.md](ROADMAP.md). The rest of
-> this file is Hazy's README, with additions for what the fork has added;
-> where it says "I", that is Hazy's author.
+> **This is a fork, and a research project.** Brazy is Chris McDearman's fork
+> of [Hazy](https://github.com/Superstar64/Hazy), the Haskell compiler by
+> Freddy (Superstar64). It takes Freddy's ideas for Haskell and builds one
+> opinionated version of each, all the way to native code, so that there is
+> something running to look at, argue with and take from. Nothing here waits
+> for a design from Freddy: where his notes leave a question open, Brazy picks
+> an answer and writes down what else it could have been. None of it is what
+> Hazy will do, and the work here is not necessarily his. The fork has
+> Freddy's blessing. It keeps Hazy's git history and Hazy's licenses. What it
+> has built and what is left is in [ROADMAP.md](ROADMAP.md). The rest of this
+> file is Hazy's README, with additions for what the fork has added; where it
+> says "I", that is Hazy's author.
 >
 > **AI use.** Most of the work that is in this fork and not in Hazy was written
 > by an AI coding assistant (Anthropic's Claude, through Claude Code) under
@@ -336,104 +340,149 @@ newtype Result s a = Result ~!s a
 ```
 In a data type, `~` is what a field with nothing written already is.
 
-### Arguments With Schemes
+### Rank-N Arguments
 * Toggleable: False, since Haskell 2010 has no `!`, `~!s` or `forall` before
   a parameter's type
 
-A function's parameter may have a scheme of its own, as a constructor's
-field may, and each parameter is given as its scheme says. A signature says
-where a scheme is; there is no inference of one. What a function is given
-there is checked against the scheme, as GHC's practical type inference for
-arbitrary-rank types checks it, and inside the function the parameter has
-the whole scheme, so it can be used at more than one type:
+These are GHC's `RankNTypes`: a function can take an argument that is itself
+polymorphic, and use it at more than one type.
 ```haskell
 pair :: (forall a. a -> a) -> (Int, Bool)
 pair g = (g 1, g True)
+
+pair id           -- (1, True)
+pair (\x -> x)    -- (1, True)
+pair not          -- refused: not only works on Bool
 ```
-A scheme with a context is given by name: what the function is given is a
-function of the evidence for the context, and it is run each time the
-parameter is used, where a plain argument is given by need and evaluated at
-most once:
+The argument's `forall` has to be written in a signature. It is not inferred.
+
+An argument can need a class instead. This `n` is a number of any type:
 ```haskell
 twice :: (forall a. Num a => a) -> (Int, Double)
 twice n = (n + n, n)
+
+twice 3           -- (6, 3.0)
 ```
-A parameter written `!t` is given evaluated, and one written `~!s t` is given
-at the levity `s`, which has to be known where the function is called, as a
-levity polymorphic field's has to be where its constructor is called. Inside
-the function such a parameter may have been evaluated or not:
+Here `n` is worked out again at each use, because it is a different number at
+each type.
+
+An argument can also say how it is evaluated. `!` is evaluated before the
+call, nothing is lazy, and `~!s` is whichever of the two the caller's `s` is:
 ```haskell
-constant :: ~!s Int -> Int
-constant _ = 1
+strictly :: !Int -> Int
+lazily   :: Int -> Int
+either'  :: ~!s Int -> Int
 ```
-Only a function's parameter has a scheme. A type variable is never one, so a
-function such as `pair` cannot be put in a list or given to `map`, and
-`pair $ id` is refused: only a constructor that holds something with a scheme
-may be given it through `$`, as before.
+
+A type variable never stands for a polymorphic type, so `pair` itself cannot
+go in a list or be given to `map`, and `pair $ id` is refused. Write `pair id`.
 
 ### Unboxed Types
-* Module: `GHC.Exts`
+* Module: `GHC.Exts`, and `Data.Kind` for `TYPE` and `Representation`
 * Pragma: `MagicHash`, for names and numbers that end in `#`, and
   `StructDeclarations`, for `struct`
 * Toggleable: True, both off unless turned on
 
-`Int#` and `Double#` are the unboxed types. An `Int#` is the value of an
-`Int`, and a `Double#` the value of a `Double`, held as they are: always
-evaluated, never a thunk. `Int` and `Double` stay boxed as far as the types
-go: `boxInt` makes an `Int` of an `Int#`, which costs nothing, and `unboxInt`
-evaluates an `Int` to its `Int#`; `boxDouble` and `unboxDouble` do the same
-for `Double`.
-
-A number written with `#` after it, `3#`, is an `Int#`, and one with a point
-and `##` after it, `2.5##`, is a `Double#`, in a pattern too. As with GHC's
-`MagicHash`, a name may end in `#`s. Both need `{-# LANGUAGE MagicHash #-}`,
-since without it `x#y` and `3#4` are the operator `#`, as the report has it;
-an operator such as `+#` is an operator either way. The operators are
-GHC's: `+#`, `-#`, `*#`, `==#`, `<#` and so on, and `+##`, `*##`, `/##`,
-`<##` and so on, with functions such as `sqrtDouble#`, `int2Double#` and
-`double2Int#`. A comparison gives a `Bool`.
-
-Since a value of an unboxed type is always evaluated, a name for one is bound
-strictly. A function is given one with a strict arrow, `!Int# -> Int#`; a
-definition of one has a `!` in its type, `x :: !Int#`; a case binds one with
-a bang pattern, `case e of !x -> ...`; and a field of one is strict,
-`data Point = Point !Double# !Double#`. A lazy binding of one is refused:
-
+An `Int#` is a 64-bit number and nothing else, and a `Double#` is a double. They
+are never thunks and never pointers. `boxInt` and `unboxInt` go between `Int#`
+and `Int`, and `boxDouble` and `unboxDouble` between `Double#` and `Double`:
 ```haskell
+{-# LANGUAGE MagicHash #-}
 import GHC.Exts
 
 triangle :: !Int# -> Int#
 triangle 0# = 0#
 triangle n = n +# triangle (n -# 1#)
 
-bad :: Int# -> Int#  -- refused: x would be bound lazily
+main = print (boxInt (triangle 4#))   -- 10
+```
+`3#` is an `Int#` and `2.5##` is a `Double#`. The operators are GHC's: `+#`,
+`*#`, `<#`, and `+##`, `*##`, `<##`. A comparison gives a `Bool`.
+
+#### Kinds
+
+A type's kind says how its values are kept. `TYPE r` is the kind of the types
+whose values are kept as `r`, and `Type` is `TYPE Boxed`:
+
+| Type | Kind | A value is |
+| - | - | - |
+| `Int`, `[a]`, `a -> b` | `Type`, which is `TYPE Boxed` | a pointer, or a tagged word |
+| `Int#` | `TYPE RawInt` | 64 bits, a number |
+| `Double#` | `TYPE RawDouble` | 64 bits, a double |
+| `struct Vec`, below | `TYPE (Fields RawDouble (Fields RawDouble NoFields))` | two doubles |
+
+An ordinary type variable has kind `Type`, so it is never an `Int#`:
+```haskell
+share :: a -> (a, a)
+share x = (x, x)
+
+share 1#          -- refused: a is a Type, and Int# is a TYPE RawInt
+numbers :: [Int#] -- refused, for the same reason
+```
+The kind is also what decides whether a value is reference counted. Only a
+boxed one is.
+
+#### Representation Polymorphism
+
+A `forall` can bind a representation. `$` is an example. It never looks at the
+`b`, so it works however a `b` is kept:
+```haskell
+import Data.Kind (Representation, TYPE)
+
+($) :: forall (r :: Representation) a (b :: TYPE r). (a -> b) -> a -> b
+f $ x = f x
+
+boxInt (unboxInt $ 3)   -- b is an Int#
+```
+`error`, `throw`, `.` and `&` are the same. The representation has to be known
+wherever a value is in hand: where it is bound to a name, given to a function
+that takes it evaluated, or held in a field. A function that takes a value of
+an unknown representation is refused:
+```haskell
+ignore :: forall (r :: Representation) (a :: TYPE r). !a -> Int
+ignore x = 0      -- refused: how is x passed?
+```
+A representation is never inferred. One that nothing says is `Boxed`.
+
+#### Strictness
+
+An unboxed value is always evaluated, so it is always bound strictly. A
+function takes one with `!`, a definition has `!` in its type, a `case` binds
+one with a bang pattern, and a field of one is strict:
+```haskell
+half :: !Double# -> Double#
+half x = x /## 2.0##
+
+limit :: !Int#
+limit = 100#
+
+data Point = Point !Double# !Double#
+
+bad :: Int# -> Int#    -- refused: x would be lazy
 bad x = x
 ```
+What a function gives needs no `!`.
 
-Unlike GHC, an unboxed type may fill a type variable, as in `[Int#]`: it is
-held as a word, as any value is, and there is no representation polymorphism
-to ask for. Such a value may be held in a thunk, as anything in a lazy place
-is, and is evaluated where it is used.
+#### Structs
 
-A `struct` is a type of one constructor whose fields are `Int#`s and
-`Double#`s, held unboxed as the fields of a C struct are: a block of its own
-that holds the 64 bits of each `Double#` and the word of each `Int#`, and
-nothing that is counted. Its fields are always values, so they are written
-without `!`. It is written as data is, with a constructor or a record:
-
+A `struct` is its fields side by side, and nothing else. It has no block on the
+heap. That is what makes it different from a `data` with the same fields:
 ```haskell
+{-# LANGUAGE MagicHash, StructDeclarations #-}
+import GHC.Exts
+
 struct Vec = Vec {vx :: Double#, vy :: Double#}
 
-plus :: Vec -> Vec -> Vec
+plus :: !Vec -> !Vec -> Vec
 plus (Vec a b) (Vec c d) = Vec (a +## c) (b +## d)
 ```
+`plus` takes four doubles and gives back two. A struct has one constructor. Its
+fields are always evaluated, so they need no `!`, and each can be an unboxed
+type, another struct, or an ordinary type.
 
-A struct itself is a boxed type, as `Double` is: a reference to its block,
-which may be a thunk, fill a type variable and be bound lazily. A struct is
-declared where `{-# LANGUAGE StructDeclarations #-}` is on, since without it
-`struct Vec = Vec ...` defines a function named `struct`, as the report has
-it. Even there, `struct` is a keyword only before the name of a type, so a
-program may still name something `struct`.
+A struct is unboxed, so everything above holds of it: it is bound with `!`, and
+`[Vec]` is refused. To put one in a list, hold it in a data type, as
+`data Boxed = Boxed !Vec` does.
 
 ### Regions
 * Module: `Control.Monad.ST.Region`
