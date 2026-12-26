@@ -48,7 +48,8 @@ current() {
     esac
 }
 
-for workflow in ci.yml mac.yml; do
+# The Mac builds of releases go first, since the machines take jobs in turn.
+for workflow in mac.yml ci.yml; do
     # The newest run for each branch, pull request or release, if it is over
     # and did not pass. An older one has been replaced.
     runs=$(gh api "$API/actions/workflows/$workflow/runs?per_page=100" | jq -c '

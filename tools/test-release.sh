@@ -188,6 +188,16 @@ same target abc123 "$(cat "$R/target")"
 has "$R/notes" "is not here yet"
 has "$GH_STATE/log" "run mac.yml tag=v0.2.0.0"
 
+start "A release says what CHANGES.md has for its version, and nothing of another"
+archives linux-x86_64
+printf '# Changes\n\n## 0.3.0.0\n\n- later\n\n## 0.2.0.0\n\n- this one\n\n### Known gaps\n\n- a gap\n\n## 0.1.0.0\n\n- earlier\n' > CHANGES.md
+"$TOOLS/release.sh" publish v0.2.0.0 abc123 out > /dev/null
+has "$R/notes" "- this one"
+has "$R/notes" "### Known gaps"
+has "$R/notes" "- a gap"
+lacks "$R/notes" "- later"
+lacks "$R/notes" "- earlier"
+
 start "Publishing again leaves the release alone and asks for the Mac build again"
 archives linux-x86_64
 "$TOOLS/release.sh" publish v0.2.0.0 abc123 out > /dev/null
@@ -318,6 +328,16 @@ for id in 1 3; do
     echo "$NONE" | answer "$API/check-runs/1$id/annotations"
 done
 same started "POST $API/actions/jobs/13/rerun POST $API/actions/jobs/11/rerun" "$(retried)"
+
+start "The Mac build of a release is asked for before the tests are"
+quiet
+runs ci.yml "$(run 1 push master aaa completed failure 1 x)"
+runs mac.yml "$(run 2 workflow_dispatch master old completed failure 1 "Mac build of v0.1.0.0")"
+for id in 1 2; do
+    jobs $id "$(job 1$id "Mac" cancelled 0)"
+    echo "$NONE" | answer "$API/check-runs/1$id/annotations"
+done
+same started "POST $API/actions/jobs/12/rerun POST $API/actions/jobs/11/rerun" "$(retried)"
 
 start "A Mac build GitHub will not run again is asked for afresh"
 quiet
