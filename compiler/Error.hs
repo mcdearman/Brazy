@@ -707,7 +707,7 @@ strictValueForm position =
 strictRecursive :: Position -> a
 strictRecursive position =
   errorAt StrictRecursive position $
-    fromString "a strict local definition is evaluated where its let or where is entered, so it cannot use itself, directly or through other definitions of the same let or where, except inside a lambda or a function with arguments; without the ! it is lazy"
+    fromString "a strict local definition is evaluated where its let or where is entered, so it cannot use itself, directly or through other definitions of the same let or where, the functions it calls among them, even inside their lambdas or arguments; only a strict definition that is itself a lambda or a function with arguments may use itself; without the ! it is lazy"
 
 constrainedLevity :: Position -> a
 constrainedLevity position =

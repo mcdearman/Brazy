@@ -1,7 +1,10 @@
 -- |
 -- Strict local definitions are evaluated where their let or where is
 -- entered, each after the ones it uses, whatever order they are written in.
--- One may use another, or itself, inside a lambda. Strict fields given by
+-- One that is a lambda, or a function with arguments, may use another, or
+-- itself; one that is not may still call functions of its let that use
+-- each other, or read lazy values that refer to themselves, as long as
+-- none of them gets back to it. Strict fields given by
 -- name follow the rule for strict definitions at the top of a module as
 -- positional ones do.
 module Main where
@@ -56,3 +59,19 @@ main = do
   let count :: !(Int -> Int)
       count k = if k == 0 then 0 else 1 + count (k - 1)
   print (count 4)
+  -- A strict lambda and a lazy function that call each other, and a strict
+  -- value that calls them: the value is not among what they use.
+  let isEven :: !(Int -> Bool)
+      isEven k = k == 0 || isOdd (k - 1)
+      isOdd k = k /= 0 && isEven (k - 1)
+      answer :: !Bool
+      answer = isEven 10
+  print answer
+  -- A strict value that calls a recursive function of its let and reads a
+  -- lazy list that is made of itself.
+  let total :: !Int
+      total = go 3 + head ones
+      go :: Int -> Int
+      go k = if k == 0 then 0 else k + go (k - 1)
+      ones = 1 : ones
+  print total

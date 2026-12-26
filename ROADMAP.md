@@ -2472,24 +2472,48 @@ declaration in a class's default obeys the strict rules.
   strict field that a record leaves out is bottom and is refused
   (`Semantic/Check/ValueForm.hs`, error `StrictValueForm`).
 - A strict local definition, in a `let` or a `where`, may use the other
-  definitions of its group, but it may get back to itself only through a
-  lambda or a function written with its arguments. Any strict definition on
-  a cycle of uses that no lambda breaks is refused where Core is made, with
-  error `StrictRecursive` (`Core.Tree.Declarations.local`). A use counts
-  wherever evaluating the definition could get to it at once: in a lazy
-  constructor field or a function's argument too, and through lazy
-  definitions of the same group. So `xs :: ![Int]; xs = 1 : xs` is refused
-  locally, though the same definition is a value form at the top of a
-  module. The choice: counting lazy positions keeps the rule one line long
-  ("only through lambdas") and keeps every strict local evaluable before the
-  body without building a value that holds itself. The alternative,
-  following laziness of fields and arguments, would accept more programs and
-  needs a demand analysis in the checker.
+  definitions of its group, but it may not get back to itself through them
+  unless it is itself a lambda or a function written with its arguments.
+  The exact rule (`Core.Tree.Declarations.recursive`, error
+  `StrictRecursive`, checked where Core is made): start from what the strict
+  definition uses at once, that is, anywhere in its body but inside a
+  lambda or a local function that is not called where it is written. A use
+  in a lazy constructor field or a function's argument counts. From each
+  definition of the group reached, follow everything it uses, inside its
+  lambdas and its arguments too. If the walk gets back to the strict
+  definition, it is refused. So:
+  - `a :: !Int; a = f 0; f k = a + k` is refused: `a` calls `f`, and `f`'s
+    body uses `a`. Before Dec 26 this was accepted, since the walk stopped at
+    `f`'s arguments, and it looped at run time (`<<loop>>`). GHC refuses any
+    recursive bang binding.
+  - `xs :: ![Int]; xs = 1 : xs` is refused locally, though the same
+    definition is a value form at the top of a module.
+  - `count :: !(Int -> Int); count k = ... count (k - 1)` is accepted: the
+    walk starts from what `count` uses at once, which is nothing, since it
+    is a function. Strict lambdas may be recursive, and may call lazy
+    functions that call them back.
+  - A strict value may call recursive functions of its group and read lazy
+    values that refer to themselves (`ones = 1 : ones`), as long as none of
+    them gets back to it. Lazy definitions are not checked: they may form
+    any cycle.
+  The choices: following everything a reached definition uses, rather than
+  only what calling or forcing it runs at once, refuses some programs that
+  would run, such as a strict value that reads a lazy pair holding a lambda
+  that uses the value but is never called. It keeps the rule short and
+  needs no analysis of which functions are called; it is what "forced in a
+  non recursive topological order" asks for, since every strict value is
+  then made after everything it could need and is on no cycle. Counting
+  lazy positions where the walk starts likewise keeps every strict local
+  evaluable before the body without building a value that holds itself.
+  The alternative, following laziness of fields and arguments and which
+  functions are called, would accept more programs and needs a demand
+  analysis in the checker. GHC is stricter still: it refuses a recursive
+  strict lambda too.
 - Strict locals are evaluated where the `let` is entered, each after the
   definitions it uses, through lambdas too, so that a function of the group
   that one of them calls finds what it uses already evaluated; definitions
   that use each other only through lambdas keep the order they are written
-  in (`Core.Tree.Declarations.forced`, used by `Sequent.FromCore`). Before,
+  in (`Core.Tree.Declarations.groups`, used by `Sequent.FromCore`). Before,
   they were forced in the order they were written.
 - A local whose levity is a variable, as in a class's default where the
   class's variable is the levity, counts as strict for these rules, since it
@@ -2529,9 +2553,10 @@ declaration in a class's default obeys the strict rules.
     it needs, and one that gets back to itself, or is in a group of more
     than one, has no value and stops the program with `<<loop>>`, as
     `Sequent.FromCore.entering` does where a `let` has local instances
-    (chosen when this was merged with K4 to K6). One that uses itself
-    other than through a lambda is refused at compile time already
-    (`StrictRecursive`), so this is only met through a lambda, where a
+    (chosen when this was merged with K4 to K6). One that gets back to
+    itself through the other definitions of its group is refused at compile
+    time already (`StrictRecursive`), so this is only met through a lambda
+    inside its own body, where a
     boxed strict local would be a thunk forced after its group. The
     alternative would be to refuse any unboxed local in such a group.
   - A lambda at the head of a definition binds a parameter by value where

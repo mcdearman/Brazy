@@ -104,7 +104,7 @@ single term =
 
 -- |
 -- The declarations of a @let@ or a @where@, simplified, once none of their
--- strict terms is found to use itself before it is made (see 'forced').
+-- strict terms is found to use itself before it is made (see 'recursive').
 local ::
   Semantic.Declarations Identity Void locality Identity Normal Check (Scope.Declaration ':+ scope) ->
   Declarations (Scope.Declaration ':+ scope)
@@ -211,31 +211,50 @@ nestedUses depth look Declarations {terms} =
   foldMap (\Declaration.Declaration {definition} -> typeLambdaUses depth look definition) terms
 
 -- |
--- For each term of a @let@, whether it is strict and gets to itself through
--- what it uses at once: such a term would be used before it is made, and is
--- refused.
+-- For each term of a @let@, whether it is strict and gets back to itself
+-- from what it uses at once: such a term would be used before it is made,
+-- and is refused.
+--
+-- What a strict term uses at once is where the walk starts, so a strict
+-- term that is a lambda, or a function written with its arguments, may use
+-- itself: it is a value already, and what it uses is only used when it is
+-- called. From there on everything each term it gets to uses is followed,
+-- inside lambdas too: a function the strict term calls runs its body then,
+-- and a value it gets to may hold a function it calls. So in
+--
+-- > a :: !Int
+-- > a = f 0
+-- > f k = a + k
+--
+-- @a@ gets to @f@, and @f@ to @a@, and @a@ is refused, though @f@ only
+-- uses it inside its arguments. That is more than is needed where such a
+-- function is never called, but it is what is meant by strict terms being
+-- made in an order that is not recursive. Lazy terms are not checked: they
+-- may use each other as they like.
 recursive :: Declarations (Scope.Declaration ':+ scope) -> [Bool]
 recursive declarations@Declarations {terms} =
-  [ strict term && index `Set.member` reach (edges Vector.! index)
+  [ strict term && index `Set.member` reach (immediate Vector.! index)
   | (index, term) <- zip [0 ..] (Vector.toList terms)
   ]
   where
-    edges = uses Immediate declarations
+    immediate = uses Immediate declarations
+    anywhere = uses Anywhere declarations
     reach = go Set.empty
       where
         go seen = \case
           [] -> seen
           next : rest
             | next `Set.member` seen -> go seen rest
-            | otherwise -> go (Set.insert next seen) (edges Vector.! next ++ rest)
+            | otherwise -> go (Set.insert next seen) (anywhere Vector.! next ++ rest)
 
 -- |
 -- The terms of a @let@ in groups, in the order they are made where the
 -- @let@ is entered: each group after the groups of the terms it uses,
 -- anywhere in it, so that a function a strict term calls on the way finds
 -- what that function uses made already. A group is the terms that use each
--- other, which they can only do through lambdas where one is strict (see
--- 'local'), in the order they are written; most are of one term. A strict
+-- other, in the order they are written; most are of one term. A strict term
+-- can only be in a group with others, or use itself, where it is a lambda
+-- or a function with arguments (see 'recursive'). A strict
 -- term that is a group of its own and does not use itself is evaluated, and
 -- bound to its value, in its place.
 groups :: Declarations (Scope.Declaration ':+ scope) -> [[Int]]
