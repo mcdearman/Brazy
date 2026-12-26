@@ -135,7 +135,7 @@ mentions :: Int -> Core.Type (Local ':+ scope) -> Bool
 mentions parameter = \case
   Core.Variable (Local.Local index) -> index == parameter
   Core.Call function argument -> mentions parameter function || mentions parameter argument
-  Core.Function argument result -> mentions parameter argument || mentions parameter result
+  Core.Function _ argument result -> mentions parameter argument || mentions parameter result
   Core.Type universe -> mentions parameter universe
   _ -> False
 
@@ -191,7 +191,7 @@ again Core.Constructor.Constructor {shape} = case shape of
     variables = \case
       Core.Variable (Local.Local index) -> [index]
       Core.Call function argument -> variables function ++ variables argument
-      Core.Function argument result -> variables argument ++ variables result
+      Core.Function _ argument result -> variables argument ++ variables result
       _ -> []
 
 -- |

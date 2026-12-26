@@ -104,16 +104,16 @@ callWith unwrap position target symbol ForallOver {constraints, result = typex}
     -- as the report has it. What C gives and gets is what that function is
     -- given and gives.
     wrapped = case typex of
-      Type.Function function (Type.Call (Type.Constructor Type2.IO) (Type.Call (Type.Constructor Type2.FunPtr) made))
+      Type.Function _ function (Type.Call (Type.Constructor Type2.IO) (Type.Call (Type.Constructor Type2.FunPtr) made))
         | function == made -> Just function
       _ -> Nothing
     -- The address a function is called by is the address of a function of
     -- the type of the rest, as the report has it.
     addressOfRest = case typex of
-      Type.Function (Type.Call (Type.Constructor Type2.FunPtr) function) rest -> function == rest
+      Type.Function _ (Type.Call (Type.Constructor Type2.FunPtr) function) rest -> function == rest
       _ -> False
     go = \case
-      Type.Function parameter rest -> do
+      Type.Function _ parameter rest -> do
         argument <- value parameter
         (arguments, result, action) <- go rest
         argument `seq` pure (argument : arguments, result, action)

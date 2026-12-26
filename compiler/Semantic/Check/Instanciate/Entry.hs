@@ -18,7 +18,7 @@ import qualified Core.Type.Substitute as Type.Substitute
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector (empty)
 import qualified Core.Substitute as Substitute
-import qualified Core.Tree.Type as Type (strict)
+import qualified Core.Tree.Type as Type (many, strict)
 import Core.Tree.Type (TypeF (Function, Quantified, SchemeFunction))
 import {-# SOURCE #-} Semantic.Check.Context (Context)
 import qualified Semantic.Check.Mask as Mask
@@ -76,8 +76,8 @@ instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, co
 -- given strictly or not, and is a function either way.
 holding :: EntryInstance s scope -> Unify.Type s scope -> Unify.Type s scope
 holding EntryInstance {entry, scheme, quantified} result
-  | quantified = SchemeFunction scheme result
-  | otherwise = Function entry result
+  | quantified = SchemeFunction Type.many scheme result -- LINEAR-TODO
+  | otherwise = Function Type.many entry result
 
 -- |
 -- What a function is given, as the scheme of its parameter says: it is

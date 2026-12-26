@@ -189,7 +189,14 @@ builtin =
                 builtinType "Not" $ Type3.Index Type2.RegionNot,
                 builtinType "Nowhere" $ Type3.Index Type2.RegionNone,
                 builtinType "Everywhere" $ Type3.Index Type2.RegionAll,
-                builtinType "Levity" Type3.Levity
+                builtinType "Levity" Type3.Levity,
+                builtinType "Multiplicity" Type3.Multiplicity,
+                builtinType "One" $ Type3.Index Type2.MultiplicityOne,
+                builtinType "Many" $ Type3.Index Type2.MultiplicityMany,
+                builtinType "MultMul" $ Type3.Index Type2.MultiplicityJoin,
+                builtinType "MultMin" $ Type3.Index Type2.MultiplicityMeet,
+                builtinType "MultXor" $ Type3.Index Type2.MultiplicityXor,
+                builtinType "MultNot" $ Type3.Index Type2.MultiplicityNot
               ],
           stability = ()
         }

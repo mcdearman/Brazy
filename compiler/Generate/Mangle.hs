@@ -138,6 +138,12 @@ mangleInstance run brand name target = Text.Lazy.toStrict $ Builder.toLazyText b
       Type2.STArrow -> fromString "Hazy.STArrow"
       Type2.RegionNone -> fromString "Hazy.RegionNone"
       Type2.RegionAll -> fromString "Hazy.RegionAll"
+      Type2.MultiplicityOne -> fromString "Hazy.One"
+      Type2.MultiplicityMany -> fromString "Hazy.Many"
+      Type2.MultiplicityJoin -> fromString "Hazy.MultMul"
+      Type2.MultiplicityMeet -> fromString "Hazy.MultMin"
+      Type2.MultiplicityXor -> fromString "Hazy.MultXor"
+      Type2.MultiplicityNot -> fromString "Hazy.MultNot"
     qualify :: FullyQualifiedConstructorIdentifier -> Builder
     qualify (Local :.. root :.=. name) =
       mconcat

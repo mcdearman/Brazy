@@ -31,7 +31,15 @@ data TypeF logical scope
   | Variable !(Local.Index scope)
   | Constructor !(Type2.Index scope)
   | Call !(TypeF logical scope) !(TypeF logical scope)
-  | Function !(TypeF logical scope) !(TypeF logical scope)
+  | -- | A function: its multiplicity, its parameter and what it gives. The
+    -- multiplicity is a type of kind 'Multiplicity': @One@ for a linear
+    -- function, @a %1 -> b@, which uses its argument exactly once, @Many@
+    -- for a plain one, @a -> b@, or a variable or a Boolean expression of
+    -- them, as for @a %m -> b@. It is the only thing on the arrow beside
+    -- the parameter: how the argument is given is the parameter's scheme,
+    -- and how a value is represented is its kind. Nothing is made of the
+    -- multiplicity once the program is checked.
+    Function !(TypeF logical scope) !(TypeF logical scope) !(TypeF logical scope)
   | -- | A function whose parameter has a scheme of its own, as a signature
     -- gives it: @(forall a. a -> a) -> b@, @(forall a. Num a => a) -> b@, or
     -- @~!s a -> b@ for a levity @s@. The scheme says how the argument is
@@ -39,8 +47,9 @@ data TypeF logical scope
     -- levity, or, if it requires something, by name, as a function of the
     -- evidence for that. A function whose parameter is a plain lazy type is
     -- a 'Function', and one whose parameter is a plain strict type is the
-    -- builtin @!a -> b@, never this.
-    SchemeFunction !(ForallOver TypeF logical scope) !(TypeF logical scope)
+    -- builtin @!a -> b@, never this. Its multiplicity is first, as for a
+    -- 'Function'.
+    SchemeFunction !(TypeF logical scope) !(ForallOver TypeF logical scope) !(TypeF logical scope)
   | -- | A type with a @forall@ of its own, where a type goes: what a
     -- function gives, @Int -> forall a. a -> a@, or what a type is given,
     -- @[forall a. a -> a]@, as Quick Look lets a type variable be. A value
@@ -53,8 +62,8 @@ data TypeF logical scope
   | Large
   | Universe
   | Levity
-
-infixr 0 `Function`
+  | -- | The kind of multiplicities, which has @One@ and @Many@ in it.
+    Multiplicity
 
 infixl 9 `Call`
 
@@ -72,15 +81,19 @@ instance (Show logical) => Show (TypeF logical scope) where
           . showsPrec 11 function
           . showString " "
           . showsPrec 11 argument
-    Function parameter result ->
+    Function multiplicity parameter result ->
       showParen (p > 10) $
         showString "Function "
+          . showsPrec 11 multiplicity
+          . showString " "
           . showsPrec 11 parameter
           . showString " "
           . showsPrec 11 result
-    SchemeFunction scheme result ->
+    SchemeFunction multiplicity scheme result ->
       showParen (p > 10) $
         showString "SchemeFunction "
+          . showsPrec 11 multiplicity
+          . showString " "
           . showsPrec 11 scheme
           . showString " "
           . showsPrec 11 result
@@ -91,6 +104,7 @@ instance (Show logical) => Show (TypeF logical scope) where
     Large -> showString "Large"
     Universe -> showString "Universe"
     Levity -> showString "Levity"
+    Multiplicity -> showString "Multiplicity"
 
 instance (Eq logical) => Eq (TypeF logical scope) where
   Logical logical1 == Logical logical2 = logical1 == logical2
@@ -98,10 +112,10 @@ instance (Eq logical) => Eq (TypeF logical scope) where
   Constructor index1 == Constructor index2 = index1 == index2
   Call function1 argument1 == Call function2 argument2 =
     function1 == function2 && argument1 == argument2
-  Function function1 argument1 == Function function2 argument2 =
-    function1 == function2 && argument1 == argument2
-  SchemeFunction scheme1 result1 == SchemeFunction scheme2 result2 =
-    Forall.equal scheme1 scheme2 && result1 == result2
+  Function multiplicity1 function1 argument1 == Function multiplicity2 function2 argument2 =
+    multiplicity1 == multiplicity2 && function1 == function2 && argument1 == argument2
+  SchemeFunction multiplicity1 scheme1 result1 == SchemeFunction multiplicity2 scheme2 result2 =
+    multiplicity1 == multiplicity2 && Forall.equal scheme1 scheme2 && result1 == result2
   Quantified scheme1 == Quantified scheme2 = Forall.equal scheme1 scheme2
   Type universe1 == Type universe2 = universe1 == universe2
   Constraint == Constraint = True
@@ -109,6 +123,7 @@ instance (Eq logical) => Eq (TypeF logical scope) where
   Large == Large = True
   Universe == Universe = True
   Levity == Levity = True
+  Multiplicity == Multiplicity = True
   _ == _ = False
 
 instance Shift0.Functor (TypeF logical) where
@@ -120,10 +135,10 @@ instance Shift.Functor (TypeF logical) where
     Variable index -> Variable (Shift.map category index)
     Constructor index -> Constructor (Shift.map category index)
     Call function argument -> Call (Shift.map category function) (Shift.map category argument)
-    Function parameter result ->
-      Function (Shift.map category parameter) (Shift.map category result)
-    SchemeFunction scheme result ->
-      SchemeFunction (Shift.map category scheme) (Shift.map category result)
+    Function multiplicity parameter result ->
+      Function (Shift.map category multiplicity) (Shift.map category parameter) (Shift.map category result)
+    SchemeFunction multiplicity scheme result ->
+      SchemeFunction (Shift.map category multiplicity) (Shift.map category scheme) (Shift.map category result)
     Quantified scheme -> Quantified (Shift.map category scheme)
     Type universe -> Type (Shift.map category universe)
     Constraint -> Constraint
@@ -131,6 +146,7 @@ instance Shift.Functor (TypeF logical) where
     Large -> Large
     Universe -> Universe
     Levity -> Levity
+    Multiplicity -> Multiplicity
 
 instance (Show logical) => Scope.Show (TypeF logical) where
   showsPrec = showsPrec
@@ -149,10 +165,10 @@ instance Type.Substitute.Functor TypeF where
       Call
         (Type.Substitute.map category function)
         (Type.Substitute.map category argument)
-    Function parameter result ->
-      Function (Type.Substitute.map category parameter) (Type.Substitute.map category result)
-    SchemeFunction scheme result ->
-      SchemeFunction (Type.Substitute.map category scheme) (Type.Substitute.map category result)
+    Function multiplicity parameter result ->
+      Function (Type.Substitute.map category multiplicity) (Type.Substitute.map category parameter) (Type.Substitute.map category result)
+    SchemeFunction multiplicity scheme result ->
+      SchemeFunction (Type.Substitute.map category multiplicity) (Type.Substitute.map category scheme) (Type.Substitute.map category result)
     Quantified scheme -> Quantified (Type.Substitute.map category scheme)
     Type universe -> Type (Type.Substitute.map category universe)
     Constraint -> Constraint
@@ -160,6 +176,7 @@ instance Type.Substitute.Functor TypeF where
     Large -> Large
     Universe -> Universe
     Levity -> Levity
+    Multiplicity -> Multiplicity
 
 -- |
 -- The logical variables of a type, wherever they are in it, in what a
@@ -170,8 +187,8 @@ logicals = \case
   Variable {} -> []
   Constructor {} -> []
   Call function argument -> logicals function ++ logicals argument
-  Function parameter result -> logicals parameter ++ logicals result
-  SchemeFunction scheme result -> Forall.logicals scheme ++ logicals result
+  Function multiplicity parameter result -> logicals multiplicity ++ logicals parameter ++ logicals result
+  SchemeFunction multiplicity scheme result -> logicals multiplicity ++ Forall.logicals scheme ++ logicals result
   Quantified scheme -> Forall.logicals scheme
   Type universe -> logicals universe
   Constraint -> []
@@ -179,6 +196,7 @@ logicals = \case
   Large -> []
   Universe -> []
   Levity -> []
+  Multiplicity -> []
 
 infixl 9 #
 
@@ -187,8 +205,17 @@ infixl 9 #
 
 infixr 0 -#>
 
+-- | A plain function, whose multiplicity is @Many@.
 (-#>) :: TypeF logical scope -> TypeF logical scope -> TypeF logical scope
-(-#>) = Function
+(-#>) = Function many
+
+-- | The multiplicities of a linear function and of a plain one.
+one, many :: TypeF logical scope
+one = Constructor Type2.MultiplicityOne
+many = Constructor Type2.MultiplicityMany
+
+multiplicity :: TypeF logical scope
+multiplicity = Multiplicity
 
 variable :: Index scope -> TypeF logical scope
 variable = Variable
@@ -262,14 +289,14 @@ simplifyWith typex [] = case typex of
   Solved.Variable {variable} -> Variable variable
   Solved.Tuple {elements} ->
     foldl Call (Constructor $ Type2.Tuple (length elements)) (fmap simplify elements)
-  Solved.Function {parameter, result} -> case simplify parameter of
+  Solved.Function {parameter, multiplicity, result} -> case simplify parameter of
     -- A parameter with a forall of its own is a parameter with a scheme.
-    Quantified scheme -> SchemeFunction scheme (simplify result)
-    parameter -> Function parameter (simplify result)
-  Solved.StrictFunction {parameter, result} ->
-    Forall.strictFunction (simplify parameter) (simplify result)
-  Solved.SchemeFunction {parameterScheme, result} ->
-    Forall.function (Forall.simplify parameterScheme) (simplify result)
+    Quantified scheme -> SchemeFunction (simplifyMultiplicity multiplicity) scheme (simplify result)
+    parameter -> Function (simplifyMultiplicity multiplicity) parameter (simplify result)
+  Solved.StrictFunction {parameter, multiplicity, result} ->
+    Forall.strictFunction (simplifyMultiplicity multiplicity) (simplify parameter) (simplify result)
+  Solved.SchemeFunction {parameterScheme, multiplicity, result} ->
+    Forall.function (simplifyMultiplicity multiplicity) (Forall.simplify parameterScheme) (simplify result)
   Solved.Quantified {scheme} -> Forall.quantified (Forall.simplify scheme)
   Solved.Anonymous {existential, inner} ->
     Constructor (if existential then Type2.AnonymousExists else Type2.AnonymousForall) `Call` simplify inner
@@ -282,3 +309,11 @@ simplifyWith typex [] = case typex of
   Solved.SmallType {} -> Type Small
   Solved.Constraint {} -> Constraint
   Solved.Levity {} -> Levity
+  Solved.Multiplicity {} -> Multiplicity
+
+-- |
+-- The multiplicity written on an arrow, which is @Many@ where none is.
+simplifyMultiplicity :: Strict.Maybe (Solved.Type position Check scope) -> Type scope
+simplifyMultiplicity = \case
+  Strict.Nothing -> many
+  Strict.Just multiplicity -> simplify multiplicity

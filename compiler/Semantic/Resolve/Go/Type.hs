@@ -18,7 +18,8 @@ import {-# SOURCE #-} qualified Semantic.Resolve.Temporary.TypeInfix as Infix (f
 import Semantic.Stage (Equal (..), Resolve)
 import Semantic.Tree.Type (Synonym (..), Type (..))
 import Syntax.Position (Position)
-import qualified Syntax.Tree.Type as Syntax (Type (..))
+import qualified Data.Strict.Maybe as Strict
+import qualified Syntax.Tree.Type as Syntax (Multiplicity (..), Type (..))
 import qualified Syntax.Tree.TypeInfix as Syntax.TypeInfix
 import Prelude hiding (Bool (False, True))
 
@@ -44,6 +45,7 @@ resolve context = \case
       Type3.Large -> Large {startPosition, unsupported = Refl}
       Type3.Universe -> Universe {startPosition, unsupported = Refl}
       Type3.Levity -> Levity {startPosition}
+      Type3.Multiplicity -> Multiplicity {startPosition}
   Syntax.Unit {startPosition = constructorPosition@startPosition} ->
     Constructor
       { startPosition,
@@ -89,18 +91,20 @@ resolve context = \case
         function = resolve context function,
         argument = resolve context argument
       }
-  Syntax.Function {startPosition, parameter, operatorPosition, result} ->
+  Syntax.Function {startPosition, parameter, operatorPosition, multiplicity, result} ->
     Function
       { startPosition,
         parameter = resolve context parameter,
         operatorPosition,
+        multiplicity = resolveMultiplicity context multiplicity,
         result = resolve context result
       }
-  Syntax.StrictFunction {startPosition, parameter, operatorPosition, result} ->
+  Syntax.StrictFunction {startPosition, parameter, operatorPosition, multiplicity, result} ->
     StrictFunction
       { startPosition,
         parameter = resolve context parameter,
         operatorPosition,
+        multiplicity = resolveMultiplicity context multiplicity,
         result = resolve context result
       }
   -- An ST arrow is kept as it is written, as the builtin type of ST arrows
@@ -116,11 +120,12 @@ resolve context = \case
               synonym = NoSynonym
             }
      in arrow `call` resolve context parameter `call` resolve context region `call` resolve context result
-  Syntax.SchemeFunction {startPosition, parameterScheme, operatorPosition, result} ->
+  Syntax.SchemeFunction {startPosition, parameterScheme, operatorPosition, multiplicity, result} ->
     SchemeFunction
       { startPosition,
         parameterScheme = Scheme.resolve context parameterScheme,
         operatorPosition,
+        multiplicity = resolveMultiplicity context multiplicity,
         result = resolve context result
       }
   Syntax.Anonymous {startPosition, existential, inner} ->
@@ -197,3 +202,20 @@ resolve context = \case
         unsupported = Refl
       }
   Syntax.Star {startPosition} -> SmallType {startPosition}
+
+-- |
+-- The multiplicity written on an arrow: @%1@ is @One@, and any other is the
+-- type it is written as. Where none is written, it is @Many@, which is
+-- 'Strict.Nothing'.
+resolveMultiplicity :: Resolved.Context scope -> Maybe (Syntax.Multiplicity Position) -> Strict.Maybe (Type Position Resolve scope)
+resolveMultiplicity context = \case
+  Nothing -> Strict.Nothing
+  Just (Syntax.Linear startPosition) ->
+    Strict.Just
+      Constructor
+        { startPosition,
+          constructorPosition = startPosition,
+          constructor = Type2.MultiplicityOne,
+          synonym = NoSynonym
+        }
+  Just (Syntax.Multiplicity _ multiplicity) -> Strict.Just (resolve context multiplicity)

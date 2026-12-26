@@ -33,7 +33,8 @@ import qualified Syntax.Tree.Scheme as Syntax.Scheme (Scheme (..))
 import qualified Syntax.Tree.TypePattern as Syntax.TypePattern (TypePattern (..))
 import Syntax.Lexer (constructorIdentifier, operatorType)
 import Syntax.Tree.Marked (Marked (..))
-import qualified Syntax.Tree.Type as Syntax (Type (..))
+import qualified Syntax.Tree.Type as Syntax (Multiplicity (..), Type (..))
+import qualified Data.Strict.Maybe as Strict
 import qualified Syntax.Tree.TypeInfix as TypeInfix (Infix (..))
 import Syntax.Variable
   ( Constructor (ConstructorIdentifier),
@@ -42,7 +43,6 @@ import Syntax.Variable
     Qualifiers (..),
   )
 import Prelude hiding (Bool (False, True))
-import qualified Prelude (Bool (False))
 
 label :: Label.Context scope -> Type unit Resolve scope -> Syntax.Type ()
 label context = \case
@@ -178,6 +178,12 @@ label context = \case
     Type2.STArrow -> builtin "STArrow"
     Type2.RegionNone -> builtin "Nowhere"
     Type2.RegionAll -> builtin "Everywhere"
+    Type2.MultiplicityOne -> builtin "One"
+    Type2.MultiplicityMany -> builtin "Many"
+    Type2.MultiplicityJoin -> builtin "MultMul"
+    Type2.MultiplicityMeet -> builtin "MultMin"
+    Type2.MultiplicityXor -> builtin "MultXor"
+    Type2.MultiplicityNot -> builtin "MultNot"
     where
       builtin name =
         Syntax.Constructor
@@ -233,26 +239,28 @@ label context = \case
         function = label context function,
         argument = label context argument
       }
-  Function {parameter, result} ->
+  Function {parameter, multiplicity, result} ->
     Syntax.Function
       { startPosition = (),
         parameter = label context parameter,
         operatorPosition = (),
-        result = label context result,
-        linear = Prelude.False
+        multiplicity = labelMultiplicity context multiplicity,
+        result = label context result
       }
-  StrictFunction {parameter, result} ->
+  StrictFunction {parameter, multiplicity, result} ->
     Syntax.StrictFunction
       { startPosition = (),
         parameter = label context parameter,
         operatorPosition = (),
+        multiplicity = labelMultiplicity context multiplicity,
         result = label context result
       }
-  SchemeFunction {parameterScheme, result} ->
+  SchemeFunction {parameterScheme, multiplicity, result} ->
     Syntax.SchemeFunction
       { startPosition = (),
         parameterScheme = labelScheme context parameterScheme,
         operatorPosition = (),
+        multiplicity = labelMultiplicity context multiplicity,
         result = label context result
       }
   Anonymous {existential, inner} ->
@@ -302,9 +310,24 @@ label context = \case
       { startPosition = (),
         constructor = () :@ hazy :=. constructorIdentifier (pack "Levity")
       }
+  Multiplicity {} ->
+    Syntax.Constructor
+      { startPosition = (),
+        constructor = () :@ hazy :=. constructorIdentifier (pack "Multiplicity")
+      }
   where
     -- A builtin is written as a program writes it, without a module.
     hazy = Local
+
+-- |
+-- The multiplicity of an arrow as it is written: none for @Many@, @%1@ for
+-- @One@, and @%m@ for any other.
+labelMultiplicity :: Label.Context scope -> Strict.Maybe (Type unit Resolve scope) -> Maybe (Syntax.Multiplicity ())
+labelMultiplicity context = \case
+  Strict.Nothing -> Nothing
+  Strict.Just Constructor {constructor = Type2.MultiplicityMany} -> Nothing
+  Strict.Just Constructor {constructor = Type2.MultiplicityOne} -> Just (Syntax.Linear ())
+  Strict.Just multiplicity -> Just (Syntax.Multiplicity () (label context multiplicity))
 
 -- |
 -- The name and precedence of an operator of regions, which are all to the

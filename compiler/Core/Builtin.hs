@@ -131,6 +131,12 @@ kind pure typex constructor = \case
     Type2.STArrow -> Type.typex -#> Type.typex -#> Type.typex -#> Type.typex
     Type2.RegionNone -> Type.typex
     Type2.RegionAll -> Type.typex
+    Type2.MultiplicityOne -> Type.Multiplicity
+    Type2.MultiplicityMany -> Type.Multiplicity
+    Type2.MultiplicityJoin -> Type.Multiplicity -#> Type.Multiplicity -#> Type.Multiplicity
+    Type2.MultiplicityMeet -> Type.Multiplicity -#> Type.Multiplicity -#> Type.Multiplicity
+    Type2.MultiplicityXor -> Type.Multiplicity -#> Type.Multiplicity -#> Type.Multiplicity
+    Type2.MultiplicityNot -> Type.Multiplicity -#> Type.Multiplicity
     where
       dataKind = Data.kind $ index id (error "bad index") real
       classKind = Class.kind $ index id (error "bad index") real

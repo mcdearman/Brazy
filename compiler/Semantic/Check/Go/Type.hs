@@ -155,16 +155,18 @@ check context@Context {localEnvironment} kind = \case
       pure $ Solved.Tuple {startPosition, elements}
   typex@Call {} ->
     checkCount context 0 kind typex
-  Function {startPosition, parameter, operatorPosition, result} -> do
+  Function {startPosition, parameter, operatorPosition, multiplicity, result} -> do
     level <- Unify.fresh Core.universe
     level' <- Unify.fresh Core.universe
     parameter <- check context (Core.typeWith level) parameter
+    multiplicity <- traverse (check context Core.multiplicity) multiplicity
     result <- check context (Core.typeWith level') result
     Unify.unify context operatorPosition (Core.typeWith level') kind
     pure $ do
       parameter <- parameter
+      multiplicity <- sequence multiplicity
       result <- result
-      pure Solved.Function {startPosition, operatorPosition, parameter, result}
+      pure Solved.Function {startPosition, operatorPosition, parameter, multiplicity, result}
   List {startPosition, element} -> do
     element <- check context Core.typex element
     Unify.unify context startPosition kind Core.typex
@@ -174,22 +176,26 @@ check context@Context {localEnvironment} kind = \case
   SmallType {startPosition} -> do
     Unify.unify context startPosition kind Core.kind
     pure $ pure SmallType {startPosition}
-  StrictFunction {startPosition, parameter, operatorPosition, result} -> do
+  StrictFunction {startPosition, parameter, operatorPosition, multiplicity, result} -> do
     parameter <- check context Core.typex parameter
+    multiplicity <- traverse (check context Core.multiplicity) multiplicity
     result <- check context Core.typex result
     Unify.unify context operatorPosition Core.typex kind
     pure $ do
       parameter <- parameter
+      multiplicity <- sequence multiplicity
       result <- result
-      pure Solved.StrictFunction {startPosition, operatorPosition, parameter, result}
-  SchemeFunction {startPosition, parameterScheme, operatorPosition, result} -> do
+      pure Solved.StrictFunction {startPosition, operatorPosition, parameter, multiplicity, result}
+  SchemeFunction {startPosition, parameterScheme, operatorPosition, multiplicity, result} -> do
     parameterScheme <- Scheme.check context parameterScheme
+    multiplicity <- traverse (check context Core.multiplicity) multiplicity
     result <- check context Core.typex result
     Unify.unify context operatorPosition Core.typex kind
     pure $ do
       parameterScheme <- Scheme.solve context parameterScheme
+      multiplicity <- sequence multiplicity
       result <- result
-      pure Solved.SchemeFunction {startPosition, operatorPosition, parameterScheme, result}
+      pure Solved.SchemeFunction {startPosition, operatorPosition, parameterScheme, multiplicity, result}
   Anonymous {startPosition, existential, inner} -> do
     inner <- check context Core.typex inner
     Unify.unify context startPosition Core.typex kind
@@ -223,3 +229,6 @@ check context@Context {localEnvironment} kind = \case
   Levity {startPosition} -> do
     Unify.unify context startPosition kind Core.kind
     pure $ pure Levity {startPosition}
+  Multiplicity {startPosition} -> do
+    Unify.unify context startPosition kind Core.kind
+    pure $ pure Multiplicity {startPosition}

@@ -131,13 +131,13 @@ equal scheme1 scheme2 =
 -- parameter's scheme is @!a@, a type at the strict levity, so strictness
 -- is one of the things a parameter's scheme can say and not a type
 -- constructor of its own.
-function :: ForallOver TypeF Void scope -> TypeF Void scope -> TypeF Void scope
-function scheme@ForallOver {parameters, constraints, equations, result} given
+function :: TypeF Void scope -> ForallOver TypeF Void scope -> TypeF Void scope -> TypeF Void scope
+function multiplicity scheme@ForallOver {parameters, constraints, equations, result} given
   | null parameters,
     null equations,
     Value {levity = Type.Constructor Type2.Lazy} <- constraints =
-      Type.Function (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result) given
-  | otherwise = Type.SchemeFunction scheme given
+      Type.Function multiplicity (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") result) given
+  | otherwise = Type.SchemeFunction multiplicity scheme given
 
 -- |
 -- A scheme as a type where a type goes. One with no variables of its own
@@ -158,8 +158,8 @@ quantified scheme = Type.Quantified scheme {constraints = lazily (constraints sc
 -- |
 -- The type of a function given its argument evaluated, @!a -> b@: one whose
 -- parameter's scheme is @a@ at the strict levity.
-strictFunction :: TypeF logical scope -> TypeF logical scope -> TypeF logical scope
-strictFunction parameter given = Type.SchemeFunction (mono Type.strict parameter) given
+strictFunction :: TypeF logical scope -> TypeF logical scope -> TypeF logical scope -> TypeF logical scope
+strictFunction multiplicity parameter given = Type.SchemeFunction multiplicity (mono Type.strict parameter) given
 
 -- |
 -- The logical variables of a scheme, wherever they are in it.

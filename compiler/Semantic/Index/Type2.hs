@@ -97,6 +97,23 @@ data Index scope
   | -- | @Everywhere@: the region with everything in it. It is true, as a
     -- Boolean expression.
     RegionAll
+  | -- | @One@: the multiplicity of a linear function, which uses its
+    -- argument exactly once. A multiplicity is of the kind @Multiplicity@,
+    -- which has only @One@ and @Many@ in it, so it is a Boolean: @One@ is
+    -- false and @Many@ is true, and multiplicities are made the same by
+    -- Boolean unification (see "Semantic.Unify.Region").
+    MultiplicityOne
+  | -- | @Many@: the multiplicity of a plain function, @a -> b@. It is true.
+    MultiplicityMany
+  | -- | @MultMul m n@: the product of two multiplicities, which is @One@ only
+    -- if both are, so it is their Boolean or.
+    MultiplicityJoin
+  | -- | @MultMin m n@: the lesser of two multiplicities, their Boolean and.
+    MultiplicityMeet
+  | -- | @MultXor m n@: the exclusive or of two multiplicities.
+    MultiplicityXor
+  | -- | @MultNot m@: the other multiplicity.
+    MultiplicityNot
   deriving (Show, Eq, Ord)
 
 data Split scope
@@ -171,6 +188,12 @@ split = \case
   RegionNot -> Builtin RegionNot
   RegionNone -> Builtin RegionNone
   RegionAll -> Builtin RegionAll
+  MultiplicityOne -> Builtin MultiplicityOne
+  MultiplicityMany -> Builtin MultiplicityMany
+  MultiplicityJoin -> Builtin MultiplicityJoin
+  MultiplicityMeet -> Builtin MultiplicityMeet
+  MultiplicityXor -> Builtin MultiplicityXor
+  MultiplicityNot -> Builtin MultiplicityNot
 
 unlocal :: Index (Local ':+ scope) -> Index scope
 unlocal index = case split index of

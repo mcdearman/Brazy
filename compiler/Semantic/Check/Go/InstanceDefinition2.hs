@@ -222,7 +222,7 @@ requirements Context {typeEnvironment} derived self Core.Data.Data {parameters =
     variablesOf = \case
       Core.Type.Variable (Local.Local index) -> [index]
       Core.Type.Call function argument -> variablesOf function ++ variablesOf argument
-      Core.Type.Function argument result -> variablesOf argument ++ variablesOf result
+      Core.Type.Function _ argument result -> variablesOf argument ++ variablesOf result
       Core.Type.Type universe -> variablesOf universe
       _ -> []
     -- What is had where a class is had of a variable: the class, and what

@@ -8,6 +8,7 @@
 module Semantic.Tree.Type where
 
 import {-# SOURCE #-} qualified Core.Tree.Type as Simple
+import qualified Data.Strict.Maybe as Strict (Maybe)
 import qualified Data.Strict.Vector1 as Strict (Vector1)
 import qualified Data.Strict.Vector2 as Strict (Vector2)
 import Semantic.FreeVariables (FreeTypeVariables (..))
@@ -48,10 +49,13 @@ data Type position stage scope
         function :: !(Type position stage scope),
         argument :: !(Type position stage scope)
       }
-  | Function
+  | -- | A function. Its multiplicity is the one written, as in
+    -- @a %1 -> b@ or @a %m -> b@, or @Many@ where none is.
+    Function
       { startPosition :: !position,
         parameter :: !(Type position stage scope),
         operatorPosition :: !position,
+        multiplicity :: !(Strict.Maybe (Type position stage scope)),
         result :: !(Type position stage scope)
       }
   | -- | A function that is given its argument evaluated: @!a -> b@.
@@ -59,6 +63,7 @@ data Type position stage scope
       { startPosition :: !position,
         parameter :: !(Type position stage scope),
         operatorPosition :: !position,
+        multiplicity :: !(Strict.Maybe (Type position stage scope)),
         result :: !(Type position stage scope)
       }
   | -- | A function whose parameter has a scheme of its own, as in
@@ -68,6 +73,7 @@ data Type position stage scope
       { startPosition :: !position,
         parameterScheme :: !(Scheme position stage scope),
         operatorPosition :: !position,
+        multiplicity :: !(Strict.Maybe (Type position stage scope)),
         result :: !(Type position stage scope)
       }
   | -- | A type with a @forall@ of its own, where a type goes, as in
@@ -112,6 +118,8 @@ data Type position stage scope
       }
   | Levity
       {startPosition :: !position}
+  | Multiplicity
+      {startPosition :: !position}
   deriving (Show, Eq)
 
 instance Shift0.Functor (Type stage position) where
@@ -147,25 +155,28 @@ instance Shift.Functor (Type stage position) where
           function = Shift.map category function,
           argument = Shift.map category argument
         }
-    Function {startPosition, parameter, operatorPosition, result} ->
+    Function {startPosition, parameter, operatorPosition, multiplicity, result} ->
       Function
         { startPosition,
           parameter = Shift.map category parameter,
           operatorPosition,
+          multiplicity = fmap (Shift.map category) multiplicity,
           result = Shift.map category result
         }
-    StrictFunction {startPosition, parameter, operatorPosition, result} ->
+    StrictFunction {startPosition, parameter, operatorPosition, multiplicity, result} ->
       StrictFunction
         { startPosition,
           parameter = Shift.map category parameter,
           operatorPosition,
+          multiplicity = fmap (Shift.map category) multiplicity,
           result = Shift.map category result
         }
-    SchemeFunction {startPosition, parameterScheme, operatorPosition, result} ->
+    SchemeFunction {startPosition, parameterScheme, operatorPosition, multiplicity, result} ->
       SchemeFunction
         { startPosition,
           parameterScheme = Shift.map category parameterScheme,
           operatorPosition,
+          multiplicity = fmap (Shift.map category) multiplicity,
           result = Shift.map category result
         }
     Quantified {startPosition, scheme} ->
@@ -192,6 +203,7 @@ instance Shift.Functor (Type stage position) where
     Large {startPosition, unsupported} -> Large {startPosition, unsupported}
     Universe {startPosition, unsupported} -> Universe {startPosition, unsupported}
     Levity {startPosition} -> Levity {startPosition}
+    Multiplicity {startPosition} -> Multiplicity {startPosition}
 
 instance FreeTypeVariables (Type position) where
   freeTypeVariables target = \case
@@ -204,19 +216,22 @@ instance FreeTypeVariables (Type position) where
         [ freeTypeVariables target function,
           freeTypeVariables target argument
         ]
-    Function {parameter, result} ->
+    Function {parameter, multiplicity, result} ->
       concat
         [ freeTypeVariables target parameter,
+          foldMap (freeTypeVariables target) multiplicity,
           freeTypeVariables target result
         ]
-    StrictFunction {parameter, result} ->
+    StrictFunction {parameter, multiplicity, result} ->
       concat
         [ freeTypeVariables target parameter,
+          foldMap (freeTypeVariables target) multiplicity,
           freeTypeVariables target result
         ]
-    SchemeFunction {parameterScheme, result} ->
+    SchemeFunction {parameterScheme, multiplicity, result} ->
       concat
         [ freeTypeVariables target parameterScheme,
+          foldMap (freeTypeVariables target) multiplicity,
           freeTypeVariables target result
         ]
     Quantified {scheme} -> freeTypeVariables target scheme
@@ -229,6 +244,7 @@ instance FreeTypeVariables (Type position) where
     Large {} -> []
     Universe {} -> []
     Levity {} -> []
+    Multiplicity {} -> []
 
 data Synonym stage scope where
   NoSynonym :: Synonym stage scope
@@ -289,25 +305,28 @@ anonymize = \case
         function = anonymize function,
         argument = anonymize argument
       }
-  Function {parameter, result} ->
+  Function {parameter, multiplicity, result} ->
     Function
       { startPosition = (),
         parameter = anonymize parameter,
         operatorPosition = (),
+        multiplicity = fmap anonymize multiplicity,
         result = anonymize result
       }
-  StrictFunction {parameter, result} ->
+  StrictFunction {parameter, multiplicity, result} ->
     StrictFunction
       { startPosition = (),
         parameter = anonymize parameter,
         operatorPosition = (),
+        multiplicity = fmap anonymize multiplicity,
         result = anonymize result
       }
-  SchemeFunction {parameterScheme, result} ->
+  SchemeFunction {parameterScheme, multiplicity, result} ->
     SchemeFunction
       { startPosition = (),
         parameterScheme = Scheme.anonymize parameterScheme,
         operatorPosition = (),
+        multiplicity = fmap anonymize multiplicity,
         result = anonymize result
       }
   Quantified {scheme} ->
@@ -334,3 +353,4 @@ anonymize = \case
   Large {unsupported} -> Large {startPosition = (), unsupported}
   Universe {unsupported} -> Universe {startPosition = (), unsupported}
   Levity {} -> Levity {startPosition = ()}
+  Multiplicity {} -> Multiplicity {startPosition = ()}

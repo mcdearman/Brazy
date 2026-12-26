@@ -107,17 +107,19 @@ instance SolveType TypeF where
       function <- solveWith context category position function
       argument <- solveWith context category position argument
       pure $ Type.Call function argument
-    Type.Function argument result -> do
+    Type.Function multiplicity argument result -> do
+      multiplicity <- solveWith context category position multiplicity
       argument <- solveWith context category position argument
       result <- solveWith context category position result
       pure $ case argument of
         -- A parameter found to have a forall of its own has that scheme.
-        Type.Quantified scheme -> Type.SchemeFunction scheme result
-        _ -> Type.Function argument result
-    Type.SchemeFunction scheme result -> do
+        Type.Quantified scheme -> Type.SchemeFunction multiplicity scheme result
+        _ -> Type.Function multiplicity argument result
+    Type.SchemeFunction multiplicity scheme result -> do
+      multiplicity <- solveWith context category position multiplicity
       scheme <- solveWith context category position scheme
       result <- solveWith context category position result
-      pure $ Type.SchemeFunction scheme result
+      pure $ Type.SchemeFunction multiplicity scheme result
     Type.Quantified scheme -> Type.Quantified <$> solveWith context category position scheme
     Type.Type universe -> do
       universe <- solveWith context category position universe
@@ -127,6 +129,7 @@ instance SolveType TypeF where
     Type.Large -> pure Type.Large
     Type.Universe -> pure Type.Universe
     Type.Levity -> pure Type.Levity
+    Type.Multiplicity -> pure Type.Multiplicity
 
 instance SolveType ConstraintF where
   solveWith context category position Constraint {classx, head, arguments} = do

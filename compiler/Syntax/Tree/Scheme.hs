@@ -117,14 +117,15 @@ parseNamed = asum [try named, (\scheme -> (scheme, Strict.Vector.empty)) <$> par
           { startPosition = Type.startPosition parameter,
             parameter,
             operatorPosition = Type.startPosition parameter,
-            result,
-            linear = False
+            multiplicity = Nothing,
+            result
           }
       _ ->
         Type.SchemeFunction
           { startPosition = at,
             parameterScheme,
             operatorPosition = at,
+            multiplicity = Nothing,
             result
           }
 

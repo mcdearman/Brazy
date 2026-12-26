@@ -115,6 +115,7 @@ parse =
           { startPosition,
             parameter,
             operatorPosition = startPosition,
+            multiplicity = Nothing,
             result
           }
       Entry.Lazy {startPosition, entry} -> scheme startPosition entry
@@ -127,14 +128,15 @@ parse =
             { startPosition,
               parameter,
               operatorPosition = startPosition,
-              result,
-              linear = False
+              multiplicity = Nothing,
+              result
             }
         scheme startPosition parameterScheme =
           Type.SchemeFunction
             { startPosition,
               parameterScheme,
               operatorPosition = startPosition,
+              multiplicity = Nothing,
               result
             }
         -- A strict field whose scheme requires something is held as any

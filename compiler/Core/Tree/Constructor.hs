@@ -161,6 +161,6 @@ inParameters count = \case
       rename = \case
         Type.Variable (Local.Local index) -> Type.Variable (Local.Local (place index))
         Type.Call function argument -> Type.Call (rename function) (rename argument)
-        Type.Function argument result -> Type.Function (rename argument) (rename result)
+        Type.Function multiplicity argument result -> Type.Function (rename multiplicity) (rename argument) (rename result)
         Type.Type universe -> Type.Type (rename universe)
         typex -> typex

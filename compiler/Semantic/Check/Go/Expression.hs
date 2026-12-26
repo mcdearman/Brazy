@@ -317,8 +317,9 @@ applying = \case
         constraints = Value {},
         result =
           Core.Function
-            (Core.Function (Core.Variable from) (Core.Variable to))
-            (Core.Function (Core.Variable from') (Core.Variable to'))
+            _
+            (Core.Function _ (Core.Variable from) (Core.Variable to))
+            (Core.Function _ (Core.Variable from') (Core.Variable to'))
       } -> length parameters == 2 && from == from' && to == to' && from /= to
   _ -> Prelude.False
 

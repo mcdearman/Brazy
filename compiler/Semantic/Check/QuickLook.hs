@@ -101,12 +101,12 @@ looked context position wanted found = do
     (Core.Call function argument, Core.Call function' argument') -> do
       looked context position function function'
       looked context position argument argument'
-    (Core.Function parameter result, Core.Function parameter' result') -> do
+    (Core.Function _ parameter result, Core.Function _ parameter' result') -> do
       looked context position parameter parameter'
       looked context position result result'
     -- A function whose parameter has a scheme of its own is a function
     -- whose parameter is a type with that forall.
-    (Core.Function parameter result, Core.SchemeFunction scheme result') -> do
+    (Core.Function _ parameter result, Core.SchemeFunction _ scheme result') -> do
       parameterOpen <- Unify.unknown parameter
       case scheme of
         ForallOver {parameters, constraints = Value {}}
@@ -114,6 +114,6 @@ looked context position wanted found = do
         _ | parameterOpen -> Unify.unify context position parameter (Core.Quantified scheme)
         _ -> pure ()
       looked context position result result'
-    (Core.SchemeFunction _ result, Core.SchemeFunction _ result') ->
+    (Core.SchemeFunction _ _ result, Core.SchemeFunction _ _ result') ->
       looked context position result result'
     _ -> pure ()

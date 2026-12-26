@@ -60,14 +60,16 @@ instance Zonk TypeF where
       function <- zonk zonker category function
       argument <- zonk zonker category argument
       pure $ Type.Call function argument
-    Type.Function parameter result -> do
+    Type.Function multiplicity parameter result -> do
+      multiplicity <- zonk zonker category multiplicity
       parameter <- zonk zonker category parameter
       result <- zonk zonker category result
-      pure $ Type.Function parameter result
-    Type.SchemeFunction scheme result -> do
+      pure $ Type.Function multiplicity parameter result
+    Type.SchemeFunction multiplicity scheme result -> do
+      multiplicity <- zonk zonker category multiplicity
       scheme <- zonk zonker category scheme
       result <- zonk zonker category result
-      pure $ Type.SchemeFunction scheme result
+      pure $ Type.SchemeFunction multiplicity scheme result
     Type.Quantified scheme -> Type.Quantified <$> zonk zonker category scheme
     Type.Type universe -> Type.Type <$> zonk zonker category universe
     Type.Constraint -> pure Type.Constraint
@@ -75,6 +77,7 @@ instance Zonk TypeF where
     Type.Large -> pure Type.Large
     Type.Universe -> pure Type.Universe
     Type.Levity -> pure Type.Levity
+    Type.Multiplicity -> pure Type.Multiplicity
 
 instance Zonk ConstraintF where
   zonk zonker category Constraint.Constraint {classx, head, arguments} = do

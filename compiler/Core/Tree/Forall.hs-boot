@@ -35,10 +35,10 @@ logicals :: ForallOver TypeF logical scope -> [logical]
 
 equal :: (Eq logical) => ForallOver TypeF logical scope -> ForallOver TypeF logical scope -> Bool
 
-function :: ForallOver TypeF Void scope -> TypeF Void scope -> TypeF Void scope
+function :: TypeF Void scope -> ForallOver TypeF Void scope -> TypeF Void scope -> TypeF Void scope
 
 quantified :: ForallOver TypeF Void scope -> TypeF Void scope
 
-strictFunction :: TypeF logical scope -> TypeF logical scope -> TypeF logical scope
+strictFunction :: TypeF logical scope -> TypeF logical scope -> TypeF logical scope -> TypeF logical scope
 
 simplify :: Solved.Scheme position Check scope -> Forall scope

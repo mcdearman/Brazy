@@ -734,9 +734,9 @@ strictParameters ForallOver {result} = go result
   where
     go :: Core.Type.TypeF logical scope -> [Bool]
     go = \case
-      Core.Type.Function _ rest -> False : go rest
-      Core.Type.SchemeFunction ForallOver {constraints = Value {levity = Core.Type.Constructor Type2.Strict}} rest -> True : go rest
-      Core.Type.SchemeFunction _ rest -> False : go rest
+      Core.Type.Function _ _ rest -> False : go rest
+      Core.Type.SchemeFunction _ ForallOver {constraints = Value {levity = Core.Type.Constructor Type2.Strict}} rest -> True : go rest
+      Core.Type.SchemeFunction _ _ rest -> False : go rest
       _ -> []
 
 -- |

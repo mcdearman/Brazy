@@ -38,6 +38,7 @@ Data/Word.hs
 Debug/Trace.hs
 Foreign/Ptr.hs
 GHC/Exts.hs
+GHC/Types.hs
 Hazy/Helper.hs
 Hazy.hs
 Numeric.hs

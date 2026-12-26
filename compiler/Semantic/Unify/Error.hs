@@ -14,6 +14,7 @@ import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Type (TypeF (..))
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict.Vector (imap)
+import qualified Data.Strict.Maybe as Strict
 import Semantic.Tree.Combinators.Inferred (Inferred (Inferred))
 import qualified Semantic.Tree.Constraint as Semantic.Constraint (Constraint (..))
 import qualified Semantic.Tree.Constraints as Semantic (Constraints (..))
@@ -220,37 +221,43 @@ abort position = \case
               function,
               argument
             }
-      Function parameter result -> do
+      Function multiplicity parameter result -> do
         parameter <- go parameter
+        multiplicity <- arrow multiplicity
         result <- go result
         pure $
           Semantic.Function
             { startPosition = (),
               parameter,
               operatorPosition = (),
+              multiplicity,
               result
             }
       -- A function whose parameter's scheme is a type at the strict levity
       -- is written as it is written in a signature, @!a -> b@.
-      SchemeFunction ForallOver {parameters, constraints = Value {levity = Constructor Type2.Strict}, result = held} result
+      SchemeFunction multiplicity ForallOver {parameters, constraints = Value {levity = Constructor Type2.Strict}, result = held} result
         | null parameters -> do
             parameter <- go (Shift.map (Shift.Unshift $ error "a type variable that nothing binds") held)
+            multiplicity <- arrow multiplicity
             result <- go result
             pure $
               Semantic.StrictFunction
                 { startPosition = (),
                   parameter,
                   operatorPosition = (),
+                  multiplicity,
                   result
                 }
-      SchemeFunction scheme result -> do
+      SchemeFunction multiplicity scheme result -> do
         parameterScheme <- fabricateScheme scheme
+        multiplicity <- arrow multiplicity
         result <- go result
         pure $
           Semantic.SchemeFunction
             { startPosition = (),
               parameterScheme,
               operatorPosition = (),
+              multiplicity,
               result
             }
       Quantified scheme -> do
@@ -269,8 +276,13 @@ abort position = \case
       Large -> pure $ Semantic.Large {startPosition = (), unsupported = Refl}
       Universe -> pure $ Semantic.Universe {startPosition = (), unsupported = Refl}
       Levity -> pure $ Semantic.Levity {startPosition = ()}
+      Multiplicity -> pure $ Semantic.Multiplicity {startPosition = ()}
       where
         go = fabricateUnder category names indexes placed
+        -- The multiplicity of an arrow, which is not written for @Many@.
+        arrow = \case
+          Constructor Type2.MultiplicityMany -> pure Strict.Nothing
+          multiplicity -> Strict.Just <$> go multiplicity
         anonymity = \case
           Type2.AnonymousForall -> Just False
           Type2.AnonymousExists -> Just True
