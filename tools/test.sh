@@ -120,6 +120,18 @@ echo "Checking that a value that is no longer shared with itself is warned of"
 $HAZY -q "test/run/cycles" --native ".test/native/cycles" --checked 2> ".test/native/cycles.warnings"
 grep -q "refers to itself" ".test/native/cycles.warnings"
 
+# A branch that can never be reached is warned of where it is checked, and
+# so is a signature that can never be used: each line marked "never", and
+# nothing else
+echo "Checking that what can never be reached is warned of"
+$HAZY -q --check "test/run/gadt-unreachable/Main.hs" 2> ".test/native/gadt-unreachable.warnings"
+expected=$(grep -n -- '-- never$' test/run/gadt-unreachable/Main.hs | cut -d: -f1 | tr '\n' ' ')
+found=$(grep -o 'Main.hs:[0-9]*' ".test/native/gadt-unreachable.warnings" | cut -d: -f2 | tr '\n' ' ')
+if [ "$expected" != "$found" ]; then
+    echo "Warned of lines $found where lines $expected can never be reached"
+    exit 1
+fi
+
 # An inline function is put where it is used, and leaves no definition of
 # its own in the LLVM
 echo "Checking that an inline function leaves nothing behind"

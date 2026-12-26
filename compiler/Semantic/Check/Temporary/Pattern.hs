@@ -7,8 +7,9 @@
 -- context a pattern's variables are bound in.
 module Semantic.Check.Temporary.Pattern where
 
-import Control.Monad (foldM, when, zipWithM)
+import Control.Monad (foldM, unless, when, zipWithM)
 import Control.Monad.ST (ST)
+import Data.STRef (modifySTRef)
 import qualified Core.Builtin as Builtin
 import qualified Core.Tree.Class as Class (Class (..))
 import qualified Core.Tree.Constraint as Constraint (ConstraintF (..))
@@ -39,6 +40,7 @@ import Error
   )
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Context (Context (..), shiftDefaulting)
+import qualified Semantic.Check.Warning as Warning
 import Semantic.Check.Instanciate.Data (DataInstance (DataInstance))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
@@ -248,14 +250,15 @@ under index known Place {path} = Place {path = path . Bound.Select index, known}
 -- what holds of types is read from it: nothing the pattern names may be
 -- looked up yet, since the pattern is not all checked.
 inside :: Place s scope -> Context s scope -> Context s (Scope.Pattern ':+ scope)
-inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
+inside Place {known} Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
   Context
     { termEnvironment = Term.Pattern unchecked termEnvironment,
       localEnvironment = Local.Pattern localEnvironment,
       typeEnvironment = Type.Pattern typeEnvironment,
       equalities = fmap shiftEquality equalities ++ known,
       defaulting = shiftDefaulting defaulting,
-      generalising
+      generalising,
+      warnings
     }
   where
     unchecked =
@@ -324,14 +327,15 @@ levityOf = \case
   Polymorphic {position} -> unsupportedFeaturePolymorphicComponents position
 
 augment :: Pattern s scope -> Context s scope -> Context s (Scope.Pattern ':+ scope)
-augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
+augment patternx Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
   Context
     { termEnvironment = Term.Pattern (augmentPattern Prelude.False patternx) termEnvironment,
       localEnvironment = Local.Pattern localEnvironment,
       typeEnvironment = Type.Pattern typeEnvironment,
       equalities = fmap shiftEquality (learnt patternx ++ equalities) ++ given id patternx,
       defaulting = shiftDefaulting defaulting,
-      generalising
+      generalising,
+      warnings
     }
 
 -- |
@@ -420,6 +424,10 @@ bindable position patternx = case (owned patternx, learnt patternx) of
 -- Set the type of what is matched against the type a constructor makes.
 -- For a constructor that says what type it makes, this may tell something
 -- of the type's variables. For any other the two are simply the same.
+--
+-- It also says whether the constructor could have made what is matched: a
+-- constructor that makes the type at something that cannot be what is
+-- matched never has, and its branch is never reached.
 matched ::
   Context s scope ->
   Position ->
@@ -427,7 +435,7 @@ matched ::
   Type2.Index scope ->
   ConstructorInstance.ConstructorInstance s scope ->
   Unify.Type s scope ->
-  ST s [Equality s scope]
+  ST s ([Equality s scope], Prelude.Bool)
 matched context position datax typeIndex instancex typex
   | ConstructorInstance.indexed instancex = do
       -- It is a value of the type to begin with, given something.
@@ -443,15 +451,31 @@ matched context position datax typeIndex instancex typex
         Unify.unify context position given made
       -- Anywhere else, what the type has there is known to be what the
       -- constructor gives it.
-      let refine found (given, made) = do
-            more <- Unify.refine (knowing found context) position given made
+      let refine (found, possible) (given, made) = do
+            (more, possible') <- Unify.refined (knowing found context) position given made
             -- What it tells of the types this constructor hides is so
             -- wherever they are, and is not kept as something known here.
             taken <- traverse (Unify.absorb (ConstructorInstance.hidden instancex)) more
-            pure ([equality | (equality, Prelude.False) <- zip more taken] ++ found)
+            pure ([equality | (equality, Prelude.False) <- zip more taken] ++ found, possible && possible')
       -- And the types the constructor says are the same, are.
-      foldM refine [] ([(given, made) | (Prelude.True, given, made) <- places] ++ ConstructorInstance.equated instancex)
-  | otherwise = [] <$ Unify.unify context position typex (DataInstance.constructed instancex typeIndex)
+      foldM refine ([], Prelude.True) ([(given, made) | (Prelude.True, given, made) <- places] ++ ConstructorInstance.equated instancex)
+  | otherwise = ([], Prelude.True) <$ Unify.unify context position typex (DataInstance.constructed instancex typeIndex)
+
+-- |
+-- What a match on a constructor learns of types, as 'matched' has it,
+-- warning where the constructor could not have made what is matched.
+matching ::
+  Context s scope ->
+  Position ->
+  DataInstance s scope ->
+  Type2.Index scope ->
+  ConstructorInstance.ConstructorInstance s scope ->
+  Unify.Type s scope ->
+  ST s [Equality s scope]
+matching context@Context {warnings} position datax typeIndex instancex typex = do
+  (equalities, possible) <- matched context position datax typeIndex instancex typex
+  unless possible $ modifySTRef warnings (Warning.unreachable position :)
+  pure equalities
 
 -- |
 -- The context in which what a constructor holds is looked at, where a value
@@ -468,7 +492,7 @@ within context position datax typeIndex instancex
   -- The evidence a value holds would have to be named by what is derived.
   | not (null (ConstructorInstance.asked instancex)) = derivingRequired position
   | otherwise = do
-      equalities <- matched context position datax typeIndex instancex (DataInstance.baseType datax typeIndex)
+      (equalities, _) <- matched context position datax typeIndex instancex (DataInstance.baseType datax typeIndex)
       pure (knowing equalities context)
 
 -- |
@@ -485,7 +509,7 @@ apart ::
   ConstructorInstance.ConstructorInstance s scope ->
   ST s (Context s (Scope.Pattern ':+ scope))
 apart context position datax typeIndex instancex = do
-  equalities <- matched context position datax typeIndex instancex (DataInstance.baseType datax typeIndex)
+  (equalities, _) <- matched context position datax typeIndex instancex (DataInstance.baseType datax typeIndex)
   required <- requirements context (ConstructorInstance.asked instancex)
   let entries = ConstructorInstance.entries instancex
       place = Place {path = id, known = holding id (length entries) required}
@@ -494,8 +518,8 @@ apart context position datax typeIndex instancex = do
 -- |
 -- A context in which more is known of type variables.
 knowing :: [Equality s scope] -> Context s scope -> Context s scope
-knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
-  Context {termEnvironment, localEnvironment, typeEnvironment, equalities = found ++ equalities, defaulting, generalising}
+knowing found Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
+  Context {termEnvironment, localEnvironment, typeEnvironment, equalities = found ++ equalities, defaulting, generalising, warnings}
 
 -- |
 -- Check the pattern for something a constructor holds.
@@ -593,7 +617,7 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
                 constructorInfo = ConstructorInstance.info instancex
                 hidden = ConstructorInstance.hidden instancex
                 evident = length (ConstructorInstance.asked instancex)
-            equalities <- matched context constructorPosition datax typeIndex instancex typex
+            equalities <- matching context constructorPosition datax typeIndex instancex typex
             required <- requirements context (ConstructorInstance.asked instancex)
             when (length entries /= length patterns) $ mismatchedConstructorArguments constructorPosition
             -- What the constructor holds evidence for is known in the
@@ -630,7 +654,7 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
               hidden = ConstructorInstance.hidden instancex
               evident = length (ConstructorInstance.asked instancex)
               lookup index = entries Strict.Vector.! index
-          equalities <- matched context constructorPosition datax typeIndex instancex typex
+          equalities <- matching context constructorPosition datax typeIndex instancex typex
           required <- requirements context (ConstructorInstance.asked instancex)
           let around = Place {path, known = holding path (length fields) required ++ known}
               checkField place Semantic.Field {index, field} =

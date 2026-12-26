@@ -862,14 +862,34 @@ The order to take it in:
   - [ ] What is not done. The other classes are not derived for a type
         with a constructor that requires a class: `Read`, `Enum`, `Bounded`
         and `Ix` would make values, and have to give the evidence, and
-        `Functor` and the rest would make them at other types. A branch
-        that cannot be reached is taken without a word, where GHC warns.
-        Where that is found is plain: making a type that is matched the
-        same as what a constructor makes (`Semantic.Unify.refine`) meets
-        two types that cannot be the same. But the checker has no way to
-        say anything but an error: it is cells checked when first needed,
-        across every module, and a warning would have to be kept with what
-        is checked and gathered where the compiler reports
+        `Functor` and the rest would make them at other types
+- [x] Warnings from the checker, and a warning for a branch that can never
+      be reached (G2), as GHC's `-Winaccessible-code` has it. The checker
+      is cells checked when first needed, across every module
+      (`Graph.Topological`), so it cannot stop to say anything. The cells
+      now share one list to put warnings in (`loebCollecting`, reached
+      through the context's `warnings`), and checking gives back the
+      modules and that list (`Semantic.Check.Go.Module.check`). The list is
+      read when it is first looked at, so `Main` looks at it once the
+      modules are checked through: after `--check`, beside the warnings of
+      Sequent for a native program or an object, after the LLVM for a whole
+      program, and when a program run on AxCut ends. Warnings are said in
+      the order of where they are, each once (`Semantic.Check.Warning`).
+      A match on a constructor warns where the type it makes and the type
+      of what is matched cannot be the same (`Semantic.Unify.refined`: two
+      different type constructors, or a variable that would be a type it is
+      part of), and so does a written signature whose equality constraints
+      cannot hold, `(Int ~ Bool) =>` (test `gadt-unreachable`; tools/test.sh
+      checks that each line marked "never" there is warned of and nothing
+      else)
+  - Decisions. A warning is not an error and stops nothing; there is no
+    flag to turn one into an error or off. An equation in an instance's
+    method or an annotation that cannot hold is not warned of: only what a
+    signature of a declaration says (a class's method can be meant for only
+    some instances). Derived instances look at every constructor and warn of
+    nothing. A list shared by the cells was chosen over keeping warnings in
+    each checked declaration, which would have meant a field in every kind
+    of checked tree that holds a match, for the same result
 - [x] Equality constraints, `(a ~ b) =>`, in the type of a function, a
       local binding, a class's method, an instance, an annotation, an
       argument's scheme and a field's scheme, checked as the GHC paper

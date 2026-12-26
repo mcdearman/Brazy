@@ -140,14 +140,15 @@ generalizeBody ::
   ST s (Body (ForallOver typex) (Simple.TypeLambdaOver term) s scope)
 generalizeBody position context requiring varying (Generalize run) = do
   let inner = case context of
-        Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} ->
+        Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} ->
           Context
             { termEnvironment = Table.Term.Local termEnvironment,
               localEnvironment = Table.Local.Local Vector.empty localEnvironment,
               typeEnvironment = Table.Type.Local typeEnvironment,
               equalities = shiftEquality <$> equalities,
               defaulting = shiftDefaulting defaulting,
-              generalising
+              generalising,
+              warnings
             }
   typex ::: term <- run inner
   allowed <- requiring

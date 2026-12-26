@@ -532,7 +532,7 @@ check context typex Semantic.LeftSection {operator, operatorPosition, operand} =
 check context typex Semantic.Annotation {expression = Explicit expression, operatorPosition, annotation} = do
   annotation <- Annotation.checkAnnotation context annotation
   let annotation' = Forall.simplify annotation
-  expression <- Definition4.checkAnnotation context operatorPosition annotation $
+  expression <- Definition4.checkAnnotation context annotation $
     \context typex -> check context typex expression
   (typex', instanciation) <- instanciate context operatorPosition annotation'
   Unify.unify context operatorPosition typex typex'

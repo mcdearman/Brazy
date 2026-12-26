@@ -8,6 +8,8 @@ module Graph.Topological
   ( Formula (..),
     Loeb (..),
     loeb,
+    Collecting (..),
+    loebCollecting,
     loebST,
     Formula1 (Formula1),
     Loeb1 (..),
@@ -21,7 +23,7 @@ module Graph.Topological
 where
 
 import Control.Applicative (liftA)
-import Control.Monad.ST (ST, stToIO)
+import Control.Monad.ST (RealWorld, ST, stToIO)
 import Data.Bifunctor (Bifunctor (..))
 import Data.Bitraversable (Bitraversable (..))
 import Data.Functor.Compose (Compose (..))
@@ -128,12 +130,31 @@ mapCompose f (Compose x) = Compose (f x)
 -- that is over, the table is never let go of: it is kept as long as what
 -- was worked out from it is.
 loeb :: (Traversable2 f) => Loeb f a -> f Identity
-loeb (Loeb spreadsheet) = unsafePerformIO $ do
+loeb (Loeb spreadsheet) = unsafePerformIO (loebIO spreadsheet)
+
+loebIO :: (Traversable2 f) => f (Formula f RealWorld) -> IO (f Identity)
+loebIO spreadsheet = do
   spreadsheet <- runLazyIO $ traverse2 (Morph $ mapCompose $ LazyIO . stToIO) $ initialize spreadsheet
   self <- stToIO $ newSTRef unmade
   let table = visit self spreadsheet
   stToIO $ writeSTRef self table
   runLazyIO $ traverse2' (Morph $ LazyIO . stToIO) table
+
+-- |
+-- A table of cells that are given a list to put things in.
+newtype Collecting f w = Collecting (forall s. STRef s [w] -> f (Formula f s))
+
+-- |
+-- The same as 'loeb', where the cells may also put things in a list that they share,
+-- as they are worked out. The list is read when it is first looked at, so
+-- it holds what the cells that have been worked out by then put there: it is
+-- to be looked at after every cell that matters is.
+loebCollecting :: (Traversable2 f) => Collecting f w -> (f Identity, [w])
+loebCollecting (Collecting spreadsheet) = unsafePerformIO $ do
+  collected <- stToIO $ newSTRef []
+  table <- loebIO (spreadsheet collected)
+  found <- unsafeInterleaveIO $ reverse <$> stToIO (readSTRef collected)
+  pure (table, found)
 
 newtype Loeb1 t a = Loeb1 (forall s. t (Formula1 t s a))
 

@@ -505,13 +505,23 @@ lowerEquality = \case
 -- hides is like a variable in this.
 --
 -- If the two differ in a way that cannot be, no value of that constructor
--- has the type that is taken apart, and the branch is never reached.
--- Nothing is said of that here.
+-- has the type that is taken apart, and the branch is never reached: see
+-- 'refined'.
 refine :: forall s scope. Context s scope -> Position -> Type s scope -> Type s scope -> ST s [Local.Equality s scope]
-refine context position = go []
+refine context position left right = fst <$> refined context position left right
+
+-- |
+-- The same as 'refine', and whether the two can be the same at all. Where
+-- they cannot, what was learnt up to where they differ is given still.
+refined :: forall s scope. Context s scope -> Position -> Type s scope -> Type s scope -> ST s ([Local.Equality s scope], Bool)
+refined context position left right = do
+  impossible <- newSTRef False
+  found <- go impossible [] left right
+  cannot <- readSTRef impossible
+  pure (found, not cannot)
   where
-    go :: [Local.Equality s scope] -> Type s scope -> Type s scope -> ST s [Local.Equality s scope]
-    go found left right = do
+    go :: STRef s Bool -> [Local.Equality s scope] -> Type s scope -> Type s scope -> ST s [Local.Equality s scope]
+    go impossible found left right = do
       left <- settled left
       right <- settled right
       leftHidden <- hidden left
@@ -519,17 +529,21 @@ refine context position = go []
       let Context {equalities} = context
           here = context {equalities = found ++ equalities}
           plain = found <$ unify here position left right
-          -- A type cannot be known to be something it is part of.
+          -- A type cannot be known to be something it is part of: no value
+          -- can have it.
           learn equality typex = do
             circular <- within here equality typex
-            pure (if circular then found else equality typex : found)
+            if circular
+              then found <$ writeSTRef impossible True
+              else pure (equality typex : found)
+          cannot = found <$ writeSTRef impossible True
       case (left, right) of
         _ | Just logical <- leftHidden, Just logical' <- rightHidden, same logical logical' -> pure found
-        _ | Just logical <- leftHidden, Just known <- equatedHidden here logical -> go found known right
-        _ | Just logical <- rightHidden, Just known <- equatedHidden here logical -> go found left known
+        _ | Just logical <- leftHidden, Just known <- equatedHidden here logical -> go impossible found known right
+        _ | Just logical <- rightHidden, Just known <- equatedHidden here logical -> go impossible found left known
         (Variable index, Variable index') | index == index' -> pure found
-        (Variable index, _) | Just known <- equated here index -> go found known right
-        (_, Variable index') | Just known <- equated here index' -> go found left known
+        (Variable index, _) | Just known <- equated here index -> go impossible found known right
+        (_, Variable index') | Just known <- equated here index' -> go impossible found left known
         (Logical _, _) | Nothing <- leftHidden -> plain
         (_, Logical _) | Nothing <- rightHidden -> plain
         _ | Just logical <- rightHidden -> learn (Local.Hidden logical) left
@@ -537,18 +551,24 @@ refine context position = go []
         (Variable index, _) -> learn (Local.Equality index) right
         (_, Variable index') -> learn (Local.Equality index') left
         (Call function argument, Call function' argument') -> do
-          found <- go found function function'
-          go found argument argument'
+          found <- go impossible found function function'
+          go impossible found argument argument'
         (Function argument result, Function argument' result') -> do
-          found <- go found argument argument'
-          go found result result'
+          found <- go impossible found argument argument'
+          go impossible found result result'
         (Function {}, Call {}) -> plain
         (Call {}, Function {}) -> plain
         (SchemeFunction {}, _) -> plain
         (_, SchemeFunction {}) -> plain
-        (Type universe, Type universe') -> go found universe universe'
+        (Type universe, Type universe') -> go impossible found universe universe'
         -- Anything else is either the same on both sides or cannot be.
-        _ -> pure found
+        (Constructor index, Constructor index') | index == index' -> pure found
+        (Constraint, Constraint) -> pure found
+        (Small, Small) -> pure found
+        (Large, Large) -> pure found
+        (Universe, Universe) -> pure found
+        (Levity, Levity) -> pure found
+        _ -> cannot
     -- A type as far as it has been worked out. An unknown from a scope
     -- further out that has been worked out is the type it was found to
     -- be: the type of a variable that was bound further out comes this way.
