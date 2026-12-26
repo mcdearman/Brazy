@@ -2544,8 +2544,10 @@ declaration in a class's default obeys the strict rules.
   accepted, while `--check` refused it. The packages a program uses were
   checked when they were packed and are not checked again. Tests
   `test/bad/core/UnusedKindError.hs`, `UnusedNestedStrictness.hs` and
-  `UnusedConstrainedLevity.hs`. It costs little: see the PR for the
-  times.
+  `UnusedConstrainedLevity.hs`. It costs nothing that can be measured:
+  compiling every run test to AxCut, one after the other with the compiler
+  before and after, took 798.7 s before and 795.7 s after in all, on a
+  shared machine; most of a program's own modules is reached anyway.
 - [x] Carry strategies through Core into Sequent. Two places, as the
       design above says: what a strict binder holds is never a thunk.
   - A strict local definition that is a group of its own (it uses no
