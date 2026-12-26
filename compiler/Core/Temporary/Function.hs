@@ -8,6 +8,10 @@ module Core.Temporary.Function where
 
 import Core.Temporary.RightHandSide (RightHandSide)
 import qualified Core.Temporary.RightHandSide as RightHandSide
+import Core.Representation (Representation (Boxed))
+import qualified Core.Representation as Representation (ofLevity)
+import Core.Tree.Constraints (ConstraintsF (..))
+import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Statements (Statements)
 import qualified Core.Tree.Statements as Statements
 import qualified Semantic.Index.Term as Term
@@ -94,6 +98,16 @@ etaExpandable :: Function scope -> Bool
 etaExpandable Plain {} = False
 etaExpandable Bound {} = True
 etaExpandable Bind {thenx} = etaExpandable thenx
+
+-- |
+-- How the next argument is kept, as the pattern for it says.
+kept :: Function scope -> Representation
+kept = \case
+  Plain {} -> Boxed
+  Bound {patternx} -> case Statements.solvedType patternx of
+    ForallOver {constraints = Value {levity}} -> Representation.ofLevity levity
+    _ -> Boxed
+  Bind {thenx} -> kept thenx
 
 etaExpand :: Function scope -> Function (Scope.SimpleDeclaration ':+ scope)
 etaExpand = etaExpand Shift.Shift Term.SimpleDeclaration

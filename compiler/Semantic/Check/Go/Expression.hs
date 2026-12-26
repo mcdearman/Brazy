@@ -62,7 +62,7 @@ import qualified Semantic.Index.Type2 as Type2
 import Semantic.Layout (Group)
 import Semantic.Stage (Check, Resolve)
 import qualified Core.Representation as Representation (Representation (Boxed))
-import qualified Semantic.Check.Representation as Representation (known, raw)
+import qualified Semantic.Check.Representation as Representation (known)
 import Semantic.Shift (shift)
 import qualified Semantic.Shift as Shift
 import qualified Semantic.Shift0 as Shift0
@@ -240,8 +240,8 @@ given context function = \case
           levity <- Unify.solve context position (EntryInstance.levity parameter)
           case levity of
             Core.Constructor Type2.Strict -> do
-              _ <- kept
-              pure Solved.Evaluated {evaluated = argument}
+              representation <- kept
+              pure Solved.Evaluated {representation, evaluated = argument}
             Core.Constructor Type2.Lazy -> pure argument
             _ -> unsupportedFeatureStrictFunctions position
     (remaining, rest) <- given context result rest
@@ -464,14 +464,20 @@ check
             pure Solved.Field {index, field}
     Unify.unify context updatePosition typex typex'
     base <- check context typex base
+    representation <- Representation.known context updatePosition typex
     updates <- sequence $ flip fmap updates checkSelect
     pure $ do
       base <- base
+      -- A struct is evaluated before it is updated.
+      representation <- representation
+      let given = case representation of
+            Representation.Boxed -> base
+            _ -> Solved.Evaluated {representation, evaluated = base}
       updates <- sequence updates
       updateInfo <- UpdateInfo.solve context updateInfo
       pure
         Solved.Update
-          { base,
+          { base = given,
             updatePosition,
             updateType,
             updates,
@@ -482,15 +488,18 @@ check context typex Semantic.Case {startPosition, scrutinee, cases} = do
   binder <- Arrow.freshResult
   let position = expressionPosition scrutinee
   scrutinee <- check context binder scrutinee
-  raw <- Representation.raw context position binder
+  representation <- Representation.known context position binder
   cases <- traverse (Alternative.check context typex binder) cases
   pure $ do
     scrutinee <- scrutinee
     cases <- sequence cases
     -- What is not boxed is always evaluated, so it is evaluated before it is
     -- matched against anything.
-    raw <- raw
-    pure Solved.Case {startPosition, scrutinee = if raw then Solved.Evaluated {evaluated = scrutinee} else scrutinee, cases}
+    representation <- representation
+    let given = case representation of
+          Representation.Boxed -> scrutinee
+          _ -> Solved.Evaluated {representation, evaluated = scrutinee}
+    pure Solved.Case {startPosition, scrutinee = given, cases}
 check context typex Semantic.Do {startPosition, dox} = do
   dox <- Do.check context typex dox
   pure $ do

@@ -18,7 +18,7 @@ import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono, levity
 import qualified Core.Tree.Forall as Forall (simplify)
 import Semantic.Check.Scheme (instanciate)
 import qualified Semantic.Check.TypeAnnotation as Annotation
-import qualified Core.Tree.Type as Core (TypeF (Constructor), char, constructor, list, typex)
+import qualified Core.Tree.Type as Core (Type, TypeF (Constructor), char, constructor, list, typex)
 import Core.Tree.TypeDeclaration (assumeClass, assumeData)
 import qualified Core.Tree.Type as Type (lazy, strict)
 import qualified Core.Type.Substitute as Type.Substitute
@@ -44,7 +44,9 @@ import qualified Semantic.Check.Instanciate.Data as DataInstance
 import Semantic.Check.Instanciate.Entry (EntryInstance (..))
 import qualified Semantic.Check.Instanciate.Entry as EntryInstance (taken)
 import qualified Semantic.Check.Simple.Data as Simple.Data
-import qualified Semantic.Check.Representation as Representation (raw)
+import Core.Representation (Representation (Boxed))
+import qualified Core.Representation as Representation (strictly)
+import qualified Semantic.Check.Representation as Representation (known)
 import Semantic.Check.Mask (Erasure (Known))
 import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
@@ -83,8 +85,8 @@ data Pattern s scope
         -- | Whether what it is matched against is evaluated first: a bang
         -- pattern.
         forced :: !Prelude.Bool,
-        -- | Whether it is a value of an unboxed type.
-        raw :: !(Unify.Solve s Prelude.Bool)
+        -- | How it is kept.
+        representation :: !(Unify.Solve s Representation)
       }
   | -- | A name for something a constructor holds whose type has a @forall@
     -- of its own. Nothing else can be matched against such a thing.
@@ -100,7 +102,7 @@ data Pattern s scope
         typex :: !(Unify.Type s scope),
         irrefutable :: !Prelude.Bool,
         match :: !(Bindings s scope),
-        raw :: !(Unify.Solve s Prelude.Bool)
+        representation :: !(Unify.Solve s Representation)
       }
 
 data Bindings s scope
@@ -277,7 +279,6 @@ Polymorphic {position} ! _ = unsupportedFeaturePolymorphicComponents position
 patternx ! Bound.At = (levityOf patternx, typex patternx)
 patternx ! Bound.Select index bound = case patternx of
   Wildcard {} -> error "bad index"
-  Polymorphic {} -> error "bad index"
   Match {match} -> case match of
     Constructor {patterns} -> patterns Strict.Vector.! index ! bound
     Record {fields} -> fields Strict.Vector.! index !! bound
@@ -576,8 +577,8 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
     patternx <- checkAt place context levity typex patternx
     pure patternx {names = outer <> names patternx}
   Semantic.Wildcard {startPosition, names, forced} -> do
-    raw <- Representation.raw context startPosition typex
-    pure Wildcard {startPosition, typex, levity, names, forced, raw}
+    representation <- Representation.known context startPosition typex
+    pure Wildcard {startPosition, typex, levity, names, forced, representation}
   Semantic.Match {startPosition, names, irrefutable, match} -> do
     Unify.mark context startPosition Known levity
     match <- case match of
@@ -684,8 +685,8 @@ checkAt place@Place {path, known} context@Context {typeEnvironment} levity typex
         evidence <- Unify.constrain whole startPosition Type2.Fractional (Type.Substitute.shift compared)
         equal <- Unify.constrain whole startPosition Type2.Eq (Type.Substitute.shift compared)
         pure Float {float, unboxed, evidence, equal}
-    raw <- Representation.raw context startPosition typex
-    pure Match {startPosition, names, levity, typex, irrefutable, match, raw}
+    representation <- Representation.known context startPosition typex
+    pure Match {startPosition, names, levity, typex, irrefutable, match, representation}
 
 -- |
 -- The type a number in a pattern is compared at. One written unboxed, as
@@ -728,6 +729,14 @@ heldEvidence startPosition =
       forced = Prelude.False
     }
 
+-- |
+-- The levity of what is matched, as Core is told it. What is not boxed is
+-- always evaluated, and Core is told how it is kept.
+kept :: Representation -> Core.Type scope -> Core.Type scope
+kept representation levity = case representation of
+  Boxed -> levity
+  _ -> Representation.strictly representation
+
 solve :: Context s scope -> Pattern s scope -> Unify.Solve s (Solved.Pattern Position Check scope)
 solve context patternx = solving Prelude.False (augment patternx context) context patternx
 
@@ -743,9 +752,9 @@ solving ::
   Pattern s scope ->
   Unify.Solve s (Solved.Pattern Position Check scope)
 solving late whole context = \case
-  Wildcard {startPosition, levity, typex, names, forced, raw} -> do
+  Wildcard {startPosition, levity, typex, names, forced, representation} -> do
     levity <- Unify.solve context startPosition levity
-    raw <- raw
+    representation <- representation
     typex <- Unify.solve context startPosition typex
     -- A name for a value of an unboxed type holds the value: it is bound
     -- strictly, or forced where it is bound.
@@ -753,20 +762,20 @@ solving late whole context = \case
           Core.Constructor Type2.Lazy -> not forced
           _ -> Prelude.False
         bound
-          | not (null names), raw, lazy || late = lazyUnboxed startPosition
+          | not (null names), representation /= Boxed, lazy || late = lazyUnboxed startPosition
           | otherwise = typex
-    pure Solved.Wildcard {startPosition, typex = Solved (Core.mono levity bound), names, forced}
+    pure Solved.Wildcard {startPosition, typex = Solved (Core.mono (kept representation levity) bound), names, forced}
   -- What is held has a @forall@ of its own, and the name has that type.
   Polymorphic {position, scheme, names} -> do
     scheme <- Unify.solve context position scheme
     pure Solved.Wildcard {startPosition = position, typex = Solved scheme, names, forced = Prelude.False}
-  Match {startPosition, levity, typex, names, irrefutable, match, raw} -> do
+  Match {startPosition, levity, typex, names, irrefutable, match, representation} -> do
     levity <- Unify.solve context startPosition levity
-    raw <- raw
+    representation <- representation
     typex <- Unify.solve context startPosition typex
     -- What the whole of it is named is a value as well.
     typex <-
-      if raw && not (null names) && (late || irrefutable)
+      if representation /= Boxed && not (null names) && (late || irrefutable)
         then lazyUnboxed startPosition
         else pure typex
     late <- pure (late || irrefutable)
@@ -843,10 +852,10 @@ solving late whole context = \case
     pure
       Solved.Match
         { startPosition,
-          typex = Solved (Core.mono levity typex),
+          typex = Solved (Core.mono (kept representation levity) typex),
           names,
           -- What is matched has one type, and is taken at its levity.
-          instanciation = Solved (Strict.Vector.empty ::<> Mono {levity}),
+          instanciation = Solved (Strict.Vector.empty ::<> Mono {levity = kept representation levity}),
           irrefutable,
           match
         }

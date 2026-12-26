@@ -176,11 +176,11 @@ resolve context entry = case entry of
                               -- which is found where that is done.
                               alike = all (== typex) [typex | Strict.Just typex <- toList types]
                               uniform
-                                | Boxed <- brand =
+                                | Newtype <- brand = False
+                                | otherwise =
                                     all (== Strict.Just index) indexes
                                       && all (== Strict.Just strict) stricts
                                       && alike
-                                | otherwise = False
                           let item =
                                 Complete.Selector
                                   { position,
@@ -231,8 +231,8 @@ resolve context entry = case entry of
                                   Nothing -> Strict.Nothing
                                   Just (index, GADTConstructor.Field {strict}) -> Strict.Just (index, strict)
                               uniform
-                                | Boxed <- brand = all (== Strict.Just (index, strict)) places
-                                | otherwise = False
+                                | Newtype <- brand = False
+                                | otherwise = all (== Strict.Just (index, strict)) places
                               item =
                                 Complete.Selector
                                   { position,

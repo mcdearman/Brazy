@@ -87,9 +87,9 @@ primFloatMantissa :: Int -> a -> Integer
 primFloatExponent :: Int -> a -> Int
 primFloatEncode :: Int -> Integer -> Int -> a
 primFloatTruncate :: a -> Integer
--- The unboxed types. An Int# is the value of an Int and a Double# the
--- value of a Double, held as they are, so boxing one is nothing and
--- unboxing is evaluating. See "GHC.Exts".
+-- The unboxed types. An Int# is 64 bits and a Double# the bits of a double.
+-- Neither is a reference, and their kinds say so. An Int has 63 bits, so
+-- boxing an Int# loses the top one. See "GHC.Exts".
 boxInt :: !Int# -> Int
 unboxInt :: Int -> Int#
 boxDouble :: !Double# -> Double

@@ -125,6 +125,7 @@ kind pure typex constructor = \case
     Type2.RawDouble -> Type.Representation
     Type2.NoFields -> Type.Representation
     Type2.Fields -> Type.Representation -#> Type.Representation -#> Type.Representation
+    Type2.Kept -> Type.Representation -#> Type.Levity
     -- A region is a type: the state of an action is one, as it is in GHC.
     Type2.RegionJoin -> Type.typex -#> Type.typex -#> Type.typex
     Type2.RegionMeet -> Type.typex -#> Type.typex -#> Type.typex

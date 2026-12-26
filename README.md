@@ -383,11 +383,6 @@ go in a list or be given to `map`, and `pair $ id` is refused. Write `pair id`.
   `StructDeclarations`, for `struct`
 * Toggleable: True, both off unless turned on
 
-*The types and kinds here are as described. In the code that is generated, a
-`Double#` or a struct still goes in a block when it goes from one function to
-another, and an `Int#` still has the tag that an `Int` has: K5 and K6 of
-[ROADMAP.md](ROADMAP.md).*
-
 An `Int#` is a 64-bit number and nothing else, and a `Double#` is a double. They
 are never thunks and never pointers. `boxInt` and `unboxInt` go between `Int#`
 and `Int`, and `boxDouble` and `unboxDouble` between `Double#` and `Double`:

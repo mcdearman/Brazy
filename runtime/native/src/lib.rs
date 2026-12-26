@@ -13,6 +13,10 @@
 //!   with the low bit set.
 //! * An even word is the address of a block. See `heap` for what a block is.
 //!
+//! An `Int#` or a `Double#` is a word too, but any word at all, and nothing here
+//! is ever given one as a value: a primitive on them is done in the program,
+//! or is given a number of Rust's (`hazy_double_unary`).
+//!
 //! A primitive borrows its arguments: the program still owns them afterwards
 //! and gives them up itself. What a primitive gives back is the program's.
 
@@ -857,18 +861,26 @@ pub extern "C" fn hazy_prim_float_from_integer(precision: Value, number: Value) 
 
 #[no_mangle]
 pub extern "C" fn hazy_prim_float_unary(precision: Value, operation: Value, value: Value) -> Value {
-    let x = floating(value);
-    let operation = int(operation);
+    from_floating(float_unary(single(precision), int(operation), floating(value)))
+}
+
+/// The same, of a `Double#`.
+#[no_mangle]
+pub extern "C" fn hazy_double_unary(operation: i64, value: f64) -> f64 {
+    float_unary(false, operation, value)
+}
+
+fn float_unary(single: bool, operation: i64, x: f64) -> f64 {
     macro_rules! apply {
         ($function:ident) => {
-            if single(precision) {
+            if single {
                 f64::from((x as f32).$function())
             } else {
                 x.$function()
             }
         };
     }
-    from_floating(match operation {
+    match operation {
         0 => -x,
         1 => x.abs(),
         2 => {
@@ -896,14 +908,22 @@ pub extern "C" fn hazy_prim_float_unary(precision: Value, operation: Value, valu
         16 => apply!(acosh),
         17 => apply!(atanh),
         _ => fail(&format!("no such function of floating point: {operation}")),
-    })
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn hazy_prim_float_binary(precision: Value, operation: Value, left: Value, right: Value) -> Value {
-    let (x, y) = (floating(left), floating(right));
-    let operation = int(operation);
-    from_floating(if single(precision) {
+    from_floating(float_binary(single(precision), int(operation), floating(left), floating(right)))
+}
+
+/// The same, of two `Double#`s.
+#[no_mangle]
+pub extern "C" fn hazy_double_binary(operation: i64, left: f64, right: f64) -> f64 {
+    float_binary(false, operation, left, right)
+}
+
+fn float_binary(single: bool, operation: i64, x: f64, y: f64) -> f64 {
+    if single {
         let (x, y) = (x as f32, y as f32);
         f64::from(match operation {
             0 => x + y,
@@ -922,7 +942,7 @@ pub extern "C" fn hazy_prim_float_binary(precision: Value, operation: Value, lef
             4 => x.powf(y),
             _ => fail(&format!("no such operator of floating point: {operation}")),
         }
-    })
+    }
 }
 
 /// 0 if the first is less, 1 if they are equal, 2 if it is greater, and 3

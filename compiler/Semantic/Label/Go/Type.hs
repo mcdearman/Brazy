@@ -170,6 +170,7 @@ label context = \case
     Type2.RawDouble -> builtin "RawDouble"
     Type2.NoFields -> builtin "NoFields"
     Type2.Fields -> builtin "Fields"
+    Type2.Kept -> builtin "Kept"
     Type2.RegionJoin -> operator "\\/"
     Type2.RegionMeet -> operator "/\\"
     Type2.RegionXor -> builtin "Xor"

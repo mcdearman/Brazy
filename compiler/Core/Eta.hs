@@ -34,6 +34,7 @@
 module Core.Eta (expand, standing) where
 
 import Core.Arity (Arity (..), aliasing)
+import Core.Representation (Representation)
 import Core.Tree.Constraints (ConstraintsF (Value))
 import qualified Core.Arity as Arity (measure)
 import Core.Tree.Declaration (Declaration (..))
@@ -55,8 +56,8 @@ import Semantic.Shift (shift)
 import Syntax.Lexer (FullQualifiers (..), Qualifiers (..), constructorIdentifier)
 
 -- |
--- How many arguments each definition of each module takes.
-type Known = Vector (Vector Int)
+-- The arguments each definition of each module takes: how each is kept.
+type Known = Vector (Vector [Representation])
 
 expand :: Vector Core.Module -> Vector Core.Module
 expand modules = Vector.map rewrite modules
@@ -67,7 +68,7 @@ expand modules = Vector.map rewrite modules
     written :: Known
     written = flip Vector.map modules $ \Core.Module {name, declarations = Declarations {terms}} ->
       if name == primitives
-        then Vector.map (const 0) terms
+        then Vector.map (const []) terms
         else Vector.map (\Declaration {arity = Arity {lambdas}} -> lambdas) terms
     -- What is known once more of it has been found: a definition takes
     -- what it is written to take and what is left over of the definition
@@ -77,7 +78,7 @@ expand modules = Vector.map rewrite modules
       where
         row Core.Module {name, declarations = Declarations {terms}} before
           | name == primitives = before
-          | otherwise = Vector.zipWith (\declaration own -> own + left known declaration) terms before
+          | otherwise = Vector.zipWith (\declaration own -> own ++ left known declaration) terms before
     -- A definition may be one that is one that is another. This is as far
     -- as that is followed, and it is a number so that definitions that are
     -- each other come to an end.
@@ -99,23 +100,23 @@ expand modules = Vector.map rewrite modules
             }
 
 -- |
--- How many more arguments a definition takes than it is written to.
-left :: Known -> Declaration Global -> Int
+-- The arguments a definition takes that it is not written to.
+left :: Known -> Declaration Global -> [Representation]
 left known Declaration {definition = TypeLambdaOver {result}} = under result
   where
-    under :: Expression scope -> Int
+    under :: Expression scope -> [Representation]
     under = \case
       Lambda {body} -> under body
       Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} -> under result
       Unwrap {expression} -> under expression
       Join {statements} -> flow statements
       expression -> wanting known expression
-    flow :: Flow.Statements scope -> Int
+    flow :: Flow.Statements scope -> [Representation]
     flow = \case
       Flow.Done {done} -> under done
       Flow.Let {declarations, letBody} | Declarations.none declarations -> flow letBody
       Flow.LetOne {declaration, body} | aliasing declaration -> flow body
-      _ -> 0
+      _ -> []
 
 -- |
 -- The definition at the top of a module that a definition is, given
@@ -148,14 +149,14 @@ standing Declaration {definition = TypeLambdaOver {result}} = under result
 -- made of are got to as they are where they are counted: see "Core.Arity".
 declaration :: Known -> Declaration Global -> Declaration Global
 declaration known original@Declaration {name, definition = TypeLambdaOver {parameters, constraints, result}, typex}
-  | left known original == 0 = original
+  | null (left known original) = original
   | otherwise =
       let definition = TypeLambdaOver {parameters, constraints, result = under result}
        in Declaration {name, definition, typex, arity = Arity.measure definition}
   where
     under :: Expression scope -> Expression scope
     under = \case
-      Lambda {body} -> Lambda {body = under body}
+      Lambda {representation, body} -> Lambda {representation, body = under body}
       Wrap {newtypex, wrapped = wrapped@TypeLambdaOver {constraints = Value {}, result}} ->
         Wrap {newtypex, wrapped = wrapped {result = under result}}
       Unwrap {newtypex, expression, instanciation} -> Unwrap {newtypex, expression = under expression, instanciation}
@@ -169,24 +170,23 @@ declaration known original@Declaration {name, definition = TypeLambdaOver {param
       Flow.LetOne {declaration = named, body}
         | aliasing named -> Flow.LetOne {declaration = named, body = flow body}
       other -> other
-    wrap :: Int -> Expression scope -> Expression scope
-    wrap count expression
-      | count <= 0 = expression
-      | otherwise =
-          Lambda {body = wrap (count - 1) Call {function = shift expression, argument = lambdaVariable}}
+    wrap :: [Representation] -> Expression scope -> Expression scope
+    wrap [] expression = expression
+    wrap (representation : rest) expression =
+      Lambda {representation, body = wrap rest Call {function = shift expression, argument = lambdaVariable}}
 
 -- |
--- How many arguments an expression is still to be given, if it is a
+-- The arguments an expression is still to be given, if it is a
 -- definition that is known given fewer than it takes, and nothing is
 -- worked out to give it them.
-wanting :: Known -> Expression scope -> Int
+wanting :: Known -> Expression scope -> [Representation]
 wanting known expression = case spine expression [] of
   (Variable {variable, instanciation}, given)
     | Just (global, local) <- top variable,
       ready instanciation,
       all atom given ->
-        max 0 (known Vector.! global Vector.! local - length given)
-  _ -> 0
+        drop (length given) (known Vector.! global Vector.! local)
+  _ -> []
   where
     spine :: Expression scope -> [Expression scope] -> (Expression scope, [Expression scope])
     spine function given = case function of

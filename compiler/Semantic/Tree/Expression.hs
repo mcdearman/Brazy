@@ -8,6 +8,7 @@
 -- few nodes the resolver does not, such as 'Generalized'.
 module Semantic.Tree.Expression where
 
+import Core.Representation (Representation)
 import qualified Core.Tree.Evidence as Simple (Evidence)
 import qualified Core.Tree.Instanciation as Simple (Instanciation (..))
 import qualified Core.Tree.TypeLambda as Simple (Map (..), TypeLambdaOver (..), map)
@@ -157,7 +158,9 @@ data Expression layout stage scope
   | -- | What a function is given that it is given evaluated, as a function
     -- of type @!a -> b@ is. The checker makes these.
     Evaluated
-      { evaluated :: !(Expression layout stage scope)
+      { -- | How it is kept.
+        representation :: !Representation,
+        evaluated :: !(Expression layout stage scope)
       }
   | RunST
       { startPosition :: !Position,
@@ -288,7 +291,7 @@ instance Shift.Functor (Expression layout stage) where
           operand = Shift.map category operand
         }
     Generalized {expression} -> Generalized {expression = Shift.map category expression}
-    Evaluated {evaluated} -> Evaluated {evaluated = Shift.map category evaluated}
+    Evaluated {representation, evaluated} -> Evaluated {representation, evaluated = Shift.map category evaluated}
     RunSTAlone {startPosition} -> RunSTAlone {startPosition}
     Annotation {expression, operatorPosition, annotation, instanciation} ->
       Annotation
@@ -476,7 +479,7 @@ instance Connect Expression where
           operand = connect operand
         }
     Generalized {expression} -> Generalized {expression = connect expression}
-    Evaluated {evaluated} -> Evaluated {evaluated = connect evaluated}
+    Evaluated {representation, evaluated} -> Evaluated {representation, evaluated = connect evaluated}
     RunSTAlone {startPosition} -> RunSTAlone {startPosition}
     Annotation {expression, operatorPosition, annotation} ->
       Annotation
@@ -588,7 +591,7 @@ instance Connect Expression where
           operand = seperate operand
         }
     Generalized {expression} -> Generalized {expression = seperate expression}
-    Evaluated {evaluated} -> Evaluated {evaluated = seperate evaluated}
+    Evaluated {representation, evaluated} -> Evaluated {representation, evaluated = seperate evaluated}
     RunSTAlone {startPosition} -> RunSTAlone {startPosition}
     RunST {startPosition, imperative} ->
       RunST

@@ -134,6 +134,7 @@ mangleInstance run brand name target = Text.Lazy.toStrict $ Builder.toLazyText b
       Type2.RawDouble -> fromString "Hazy.RawDouble"
       Type2.NoFields -> fromString "Hazy.NoFields"
       Type2.Fields -> fromString "Hazy.Fields"
+      Type2.Kept -> fromString "Hazy.Kept"
       Type2.RegionJoin -> fromString "Hazy.RegionJoin"
       Type2.RegionMeet -> fromString "Hazy.RegionMeet"
       Type2.RegionXor -> fromString "Hazy.RegionXor"

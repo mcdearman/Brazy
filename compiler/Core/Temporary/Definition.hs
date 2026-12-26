@@ -5,6 +5,7 @@
 -- around statements that try each in turn.
 module Core.Temporary.Definition where
 
+import Core.Representation (Representation)
 import Core.Temporary.Function (Function)
 import qualified Core.Temporary.Function as Function
 import Core.Tree.Expression (Expression)
@@ -69,6 +70,16 @@ etaExpandable = \case
   Alternative {definition, alternative} ->
     Function.etaExpandable definition || etaExpandable alternative
 
+-- |
+-- How the next argument is kept, going by the first alternative that takes
+-- one. The others take the same.
+kept :: Definition scope -> Representation
+kept = \case
+  Definition {definition} -> Function.kept definition
+  Alternative {definition, alternative}
+    | Function.etaExpandable definition -> Function.kept definition
+    | otherwise -> kept alternative
+
 etaExpand :: Definition scope -> Definition (Scope.SimpleDeclaration ':+ scope)
 etaExpand = \case
   Definition {definition} -> Definition {definition = Function.etaExpand definition}
@@ -82,7 +93,8 @@ desugar :: Definition scope -> Expression scope
 desugar cases
   | etaExpandable cases =
       Expression.Lambda
-        { body = desugar $ etaExpand cases
+        { representation = kept cases,
+          body = desugar $ etaExpand cases
         }
   | otherwise =
       Expression.Join

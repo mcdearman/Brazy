@@ -128,8 +128,8 @@ chain [] held constructor info rest =
 chain (step : steps) held constructor info rest =
   helper "derivedBind"
     `Expression.call` first
-    `Expression.call` Expression.Lambda
-      ( Expression.Lambda
+    `Expression.call` Expression.lambda
+      ( Expression.lambda
           ( chain
               (map (shiftStep . shiftStep) steps)
               (more ++ map (shift . shift) held)
@@ -229,7 +229,7 @@ readsPrec context position typeIndex datax = do
                                       Expression.false
                                       Expression.true
                               )
-            `Expression.call` Expression.Lambda
+            `Expression.call` Expression.lambda
               ( chain
                   (map (shiftStep . shiftStep . shiftStep) steps)
                   []
@@ -250,4 +250,4 @@ readsPrec context position typeIndex datax = do
         body = case alternatives of
           [] -> nil
           _ -> foldr1 append (map alternative alternatives)
-    pure $ Generated $ Solved $ TypeLambda.mono Levity.lazy $ Expression.Lambda $ Expression.Lambda body
+    pure $ Generated $ Solved $ TypeLambda.mono Levity.lazy $ Expression.lambda $ Expression.lambda body

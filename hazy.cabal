@@ -160,6 +160,7 @@ executable hazy
     Generate.Global
     Generate.GlobalType
     Generate.Info
+    Generate.Layout
     Generate.LocalType
     Generate.Mangle
     Generate.Precontext

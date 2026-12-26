@@ -25,7 +25,8 @@ import qualified Data.Vector as Vector
 import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
 import Core.Representation (Representation (Boxed))
-import qualified Core.Representation as Representation (known)
+import qualified Core.Representation as Representation (known, strictly)
+import Core.Tree.Constraints (ConstraintsF (..))
 import Error (cyclicalTypeChecking, lazyUnboxed, strictValueForm, varyingRepresentation)
 import qualified Graph.Topological as Topological
 import qualified Core.Builtin as Builtin
@@ -35,7 +36,7 @@ import qualified Semantic.Check.Binding.Type as TypeBinding
 import qualified Semantic.Index.Table.Type as Table.Type
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.ValueForm as ValueForm
-import qualified Semantic.Check.Representation as Known (raw)
+import qualified Semantic.Check.Representation as Known (known)
 import qualified Semantic.Check.Scheme as Solved.Scheme
 import qualified Semantic.Check.Go.Definition3 as Definition3
 import qualified Semantic.Check.Temporary.Scheme as Scheme
@@ -82,22 +83,30 @@ checkAnnotation
     do
       let typex = Substitute.Type.logical $ Simple.simplify result
       context <- Solved.Scheme.augmentNominal position parameters constraints Mask.Runtime context
-      raw <- Known.raw context position typex
+      representation <- Known.known context position typex
       definition <- go context typex
       pure $ do
         definition <- definition
-        case constraints of
+        kept <- case constraints of
           -- What requires something is a function of the evidence for it.
-          Constraints.Constraints {} -> pure ()
-          _ | not bound -> pure ()
+          Constraints.Constraints {} -> pure (Simple.Constraints.simplify constraints)
+          _ | not bound -> pure (Simple.Constraints.simplify constraints)
           Constraints.Lazy -> do
-            raw <- raw
-            if raw then lazyUnboxed position else pure ()
-          _ -> () <$ raw
+            representation <- representation
+            case representation of
+              Boxed -> pure (Simple.Constraints.simplify constraints)
+              _ -> lazyUnboxed position
+          _ -> do
+            representation <- representation
+            -- What is not boxed is always evaluated, and Core is told how it
+            -- is kept.
+            pure $ case representation of
+              Boxed -> Simple.Constraints.simplify constraints
+              _ -> Value {levity = Representation.strictly representation}
         pure
           Simple.TypeLambdaOver
             { parameters = TypePattern.typex' <$> parameters,
-              constraints = Simple.Constraints.simplify constraints,
+              constraints = kept,
               result = definition
             }
 

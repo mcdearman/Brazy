@@ -67,7 +67,7 @@ info ConstructorInstance {position, entries, brand, asked} = case brand of
   -- After everything else, a value holds the evidence for what its
   -- constructor requires, unevaluated as anything else it holds may be.
   -- A struct is laid out as data is, as far as checking goes.
-  _ -> ConstructorInfo {position, levities = fmap EntryInstance.levity entries <> evidence}
+  _ -> ConstructorInfo {position, levities = fmap EntryInstance.kept entries <> evidence}
     where
       evidence = Strict.Vector.fromList [Constructor Type2.Lazy | _ <- asked]
 
@@ -90,7 +90,7 @@ types :: ConstructorInstance s scope -> Strict.Vector (Unify.Type s scope)
 types ConstructorInstance {entries} = entry <$> entries
 
 levities :: ConstructorInstance s scope -> Strict.Vector (Unify.Type s scope)
-levities ConstructorInstance {entries} = EntryInstance.levity <$> entries
+levities ConstructorInstance {entries} = EntryInstance.kept <$> entries
 
 function :: ConstructorInstance s scope -> Unify.Type s scope -> Unify.Type s scope
 function ConstructorInstance {entries} base = foldr EntryInstance.arrowTo base entries

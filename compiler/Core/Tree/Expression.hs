@@ -16,6 +16,8 @@ import {-# SOURCE #-} qualified Builtin.MonadFail as MonadFail
 import {-# SOURCE #-} qualified Builtin.Num as Num
 import {-# SOURCE #-} qualified Builtin.Ord as Ord
 import {-# SOURCE #-} qualified Builtin.Semigroup as Semigroup
+import Core.Representation (Representation (Boxed))
+import qualified Core.Representation as Representation (strictly)
 import qualified Core.Substitute as Substitute
 import {-# SOURCE #-} Core.Temporary.Definition (Definition (Definition))
 import {-# SOURCE #-} qualified Core.Temporary.Definition as Definition
@@ -110,12 +112,18 @@ data Expression scope
   | Character
       { character :: !Char
       }
+  | -- | A number of an unboxed type.
+    Unboxed
+      { number :: !Number
+      }
   | Let
       { declarations :: !(Declarations (Scope.Declaration ':+ scope)),
         letBody :: !(Expression (Scope.Declaration ':+ scope))
       }
   | Lambda
-      { body :: !(Expression (Scope.SimpleDeclaration ':+ scope))
+      { -- | How the parameter is kept.
+        representation :: !Representation,
+        body :: !(Expression (Scope.SimpleDeclaration ':+ scope))
       }
   | Call
       { function :: !(Expression scope),
@@ -164,6 +172,13 @@ data Expression scope
       }
   deriving (Show)
 
+-- |
+-- A number written at an unboxed type: an @Int#@, or a @Double#@.
+data Number
+  = Whole !Integer
+  | Fraction !Rational
+  deriving (Show)
+
 instance Scope.Show Expression where
   showsPrec = showsPrec
 
@@ -185,6 +200,7 @@ instance Substitute.Functor Expression where
           let instanciation = case strategy of
                 Mono {levity = Type.Constructor Type2.Strict} -> Strict.Vector.empty
                 Mono {levity = Type.Constructor Type2.Lazy} -> Strict.Vector.empty
+                Mono {levity = Type.Call (Type.Constructor Type2.Kept) _} -> Strict.Vector.empty
                 Instanciation instanciation -> instanciation
                 _ -> error "instanciation not known during substition"
               category =
@@ -224,14 +240,16 @@ instance Substitute.Functor Expression where
       Character
         { character
         }
+    Unboxed {number} -> Unboxed {number}
     Let {declarations, letBody} ->
       Let
         { declarations = Substitute.map (Substitute.over category) declarations,
           letBody = Substitute.map (Substitute.over category) letBody
         }
-    Lambda {body} ->
+    Lambda {representation, body} ->
       Lambda
-        { body = Substitute.map (Substitute.over category) body
+        { representation,
+          body = Substitute.map (Substitute.over category) body
         }
     Call {function, argument} ->
       Call
@@ -472,6 +490,15 @@ failx evidence abortType =
     }
     `call` nil
 
+-- |
+-- Whether a value of an unboxed type is a number. "Hazy.Helper" has a
+-- function for each type.
+eqWhole :: Expression scope -> Integer -> Expression scope
+eqWhole left integer = Helper {helperName = pack "equalInt#"} `call` left `call` Unboxed {number = Whole integer}
+
+eqFraction :: Expression scope -> Rational -> Expression scope
+eqFraction left fraction = Helper {helperName = pack "equalDouble#"} `call` left `call` Unboxed {number = Fraction fraction}
+
 int :: Int -> Expression scope
 int int =
   integer_
@@ -549,6 +576,11 @@ guard left done =
 ifx :: Expression scope -> Expression scope -> Expression scope -> Expression scope
 ifx condition thenx = guard (Statements.ifx condition thenx)
 
+-- |
+-- A function of something boxed.
+lambda :: Expression (Scope.SimpleDeclaration ':+ scope) -> Expression scope
+lambda body = Lambda {representation = Boxed, body}
+
 infixl 9 `call`
 
 call :: Expression scope -> Expression scope -> Expression scope
@@ -563,7 +595,7 @@ class Simplify source where
 -- given the value.
 apply :: Expression scope -> Semantic.Expression Normal Check scope -> Expression scope
 apply function = \case
-  Semantic.Evaluated {evaluated} -> evaluating function (simplify evaluated)
+  Semantic.Evaluated {representation, evaluated} -> evaluating representation function (simplify evaluated)
   argument -> Call {function, argument = simplify argument}
 
 -- |
@@ -571,27 +603,29 @@ apply function = \case
 -- was given evaluated before is evaluated before this, so that what a
 -- function of several such arguments is given is evaluated from the left,
 -- as it is written.
-evaluating :: Expression scope -> Expression scope -> Expression scope
-evaluating function argument = case function of
-  Join {statements = Statements.LetStrict {forced, body = Statements.Done {done}}} ->
+evaluating :: Representation -> Expression scope -> Expression scope -> Expression scope
+evaluating representation function argument = case function of
+  Join {statements = Statements.LetStrict {representation = kept, forced, body = Statements.Done {done}}} ->
     Join
       { statements =
           Statements.LetStrict
-            { forced,
-              body = Statements.Done {done = evaluating done (shift argument)}
+            { representation = kept,
+              forced,
+              body = Statements.Done {done = evaluating representation done (shift argument)}
             }
       }
   _ ->
     Join
       { statements =
           Statements.LetStrict
-            { forced = argument,
+            { representation,
+              forced = argument,
               body =
                 Statements.Done
                   { done =
                       Call
                         { function = shift function,
-                          argument = monoVariable Type.strict Term.SimpleDeclaration
+                          argument = monoVariable (Representation.strictly representation) Term.SimpleDeclaration
                         }
                   }
             }
@@ -611,7 +645,8 @@ instance (Functor arguments, Foldable arguments) => Simplify (Semantic.CallHead 
       case toList arguments of
         [] ->
           Lambda
-            { body = simplifySelector (shift selector) (shift selectorInfo) lambdaVariable
+            { representation = Semantic.Selector.from selectorInfo,
+              body = simplifySelector (shift selector) (shift selectorInfo) lambdaVariable
             }
         (argument : arguments) ->
           foldl
@@ -691,7 +726,7 @@ instance Monadic 'Semantic.Statements.Do where
           statements
             | fail = check <> abort
             | otherwise = check
-          lambda = Lambda {body = Join {statements}}
+          lambda = Lambda {representation = Boxed, body = Join {statements}}
           monadEvidence
             | fail = Evidence.Super {base = evidence, index = 0}
             | otherwise = evidence
@@ -717,7 +752,7 @@ instance Monadic 'Semantic.Statements.Comprehension where
           statements
             | fail = check <> abort
             | otherwise = check
-          lambda = Lambda {body = Join {statements}}
+          lambda = Lambda {representation = Boxed, body = Join {statements}}
        in bind evidence effectType afterType action lambda
   simplifyPure _ = singleton
 
@@ -747,9 +782,11 @@ comprehension :: Semantic.Statements 'Semantic.Statements.Comprehension Normal C
 comprehension statements =
   helper "build"
     `call` Lambda
-      { body =
+      { representation = Boxed,
+        body =
           Lambda
-            { body = made (shift (shift statements)) (shift lambdaVariable) lambdaVariable
+            { representation = Boxed,
+              body = made (shift (shift statements)) (shift lambdaVariable) lambdaVariable
             }
       }
   where
@@ -821,7 +858,8 @@ simplifyConstructor ::
 simplifyConstructor constructor info argumentCount arguments
   | Semantic.ConstructorInfo.entryCount info > argumentCount =
       Lambda
-        { body =
+        { representation = Semantic.ConstructorInfo.kept info argumentCount,
+          body =
             simplifyConstructor
               (shift constructor)
               (shift info)
@@ -942,16 +980,17 @@ instance Simplify Semantic.Expression where
                 Semantic.Field {field} -> TypeLambda.monoStrict $ simplify field
             }
         Semantic.Updates {updates = updateInfo} ->
-          Call
-            { function =
-                Lambda
-                  { body =
-                      Join
-                        { statements = foldr1 (<>) $ Strict.Vector.imap update updateInfo
-                        }
-                  },
-              argument = simplify base
-            }
+          apply
+            Lambda
+              { representation = case base of
+                  Semantic.Evaluated {representation} -> representation
+                  _ -> Boxed,
+                body =
+                  Join
+                    { statements = foldr1 (<>) $ Strict.Vector.imap update updateInfo
+                    }
+              }
+            base
         where
           update constructorIndex Update {levities, selectorIndexes} =
             Statements.Bind
@@ -986,6 +1025,8 @@ instance Simplify Semantic.Expression where
                   { typeIndex = shift updateType,
                     constructorIndex
                   }
+    Semantic.Integer {integer, unboxed = True} -> Unboxed {number = Whole integer}
+    Semantic.Float {float, unboxed = True} -> Unboxed {number = Fraction float}
     Semantic.Integer {integer, evidence = Solved evidence} -> integer_ integer evidence
     Semantic.Float {float, evidence = Solved evidence} -> float_ float evidence
     Semantic.Tuple {elements} ->
@@ -1009,6 +1050,11 @@ instance Simplify Semantic.Expression where
     -- whatever that does is what the case does: there is nothing it could be.
     -- It is matched against a constructor only so as to be evaluated.
     Semantic.Case {scrutinee, cases}
+      | null cases, Semantic.Evaluated {representation, evaluated} <- scrutinee ->
+          Join
+            { statements =
+                Statements.LetStrict {representation, forced = simplify evaluated, body = Statements.Bottom}
+            }
       | null cases ->
           Join
             { statements = Statements.letBind Statements.true (TypeLambda.monoStrict $ simplify scrutinee) Statements.Bottom
@@ -1022,7 +1068,8 @@ instance Simplify Semantic.Expression where
     Semantic.LambdaCase {cases}
       | null cases ->
           Lambda
-            { body =
+            { representation = Boxed,
+              body =
                 Join
                   { statements = Statements.letBind Statements.true (TypeLambda.monoStrict lambdaVariable) Statements.Bottom
                   }
@@ -1072,7 +1119,8 @@ instance Simplify Semantic.Expression where
         }
     Semantic.RightSection {left, right} -> do
       Lambda
-        { body =
+        { representation = Boxed,
+          body =
             Call
               { function =
                   Call
@@ -1086,9 +1134,11 @@ instance Simplify Semantic.Expression where
       Call
         { function =
             Lambda
-              { body =
+              { representation = Boxed,
+                body =
                   Lambda
-                    { body =
+                    { representation = Boxed,
+                      body =
                         Call
                           { function =
                               Call

@@ -10,8 +10,10 @@
 -- the one it starts at can reach are kept.
 module Sequent.FromCore (generate, complete, definitionOf, Unit (..), Unshared (..), unit, reached, start) where
 
-import Control.Monad (guard, replicateM)
+import Control.Monad (guard)
 import Control.Monad.ST (ST, runST)
+import Core.Representation (Representation (..))
+import qualified Core.Representation as Representation (fields, ofLevity)
 import qualified Core.Foreign as Foreign
 import Core.Tree.Constraints (ConstraintsF (..))
 import Core.Tree.Declaration (Declaration (..))
@@ -21,7 +23,7 @@ import Core.Tree.Evidence (Evidence)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Core.Tree.EvidenceSet (EvidenceSet (..))
 import Core.Tree.Expression (Expression)
-import qualified Core.Tree.Expression as Core (Expression (..))
+import qualified Core.Tree.Expression as Core (Expression (..), Number (..))
 import Core.Tree.Instance (Instance (..))
 import Core.Tree.Instanciation (Instanciation, InstanciationF ((::<>)), StrategyF (Instanciation))
 import qualified Core.Tree.Instanciation as Instanciation
@@ -30,6 +32,8 @@ import qualified Core.Tree.Module as Core (Module (..))
 import Core.Tree.Statements (Statements)
 import qualified Core.Tree.Statements as Statements (Statements (..))
 import Core.Tree.Forall (ForallOver (..))
+import qualified Core.Tree.Type as Type.Core (Type)
+import Core.Tree.TypeDeclaration (TypeDeclaration (..))
 import Core.Tree.TypeLambda (TypeLambda, TypeLambdaOver (..))
 import Data.Char (ord)
 import Data.Foldable (foldrM, toList)
@@ -44,20 +48,22 @@ import qualified Data.Text as Text (takeWhile)
 import Data.Traversable (for)
 import Data.Vector (Vector)
 import qualified Data.Vector as Vector
-import qualified Data.Vector.Strict as Strict.Vector
 import qualified Generate.Binding.Evidence as Evidence (Binding (..))
-import qualified Generate.Binding.Term as Term (Binding (..))
+import qualified Generate.Binding.Term as Term (Binding (..), binding, renew)
 import qualified Generate.Binding.Type as Type
-import Generate.Context (Context, fresh, singleBinding, strictBinding, (!-), (!=.), (!~))
+import Generate.Context (Context, fresh, singleBinding, (!-), (!=.), (!~))
 import qualified Generate.Context as Context
 import qualified Generate.Global as Global (Global (..))
 import qualified Generate.GlobalType as GlobalType
 import qualified Generate.Info as Info
+import Generate.Layout (Layout (..))
+import qualified Generate.Layout as Layout (arrange)
 import qualified Generate.Mangle as Mangle (mangle)
 import Generate.LocalType (LocalType (LocalType))
 import qualified Generate.LocalType as LocalType
-import Generate.Precontext (Precontext (Precontext), precontext)
+import Generate.Precontext (Precontext (Precontext), definitionKept, precontext)
 import qualified Generate.Precontext as Precontext
+import GHC.Float (castDoubleToWord64)
 import qualified Generate.Variable as Variable (Variable (..))
 import qualified Semantic.Index.Constructor as Constructor
 import Semantic.Index.Evidence (Index (Direct))
@@ -69,7 +75,7 @@ import Semantic.Index.Type2 (Index (Index, Tuple))
 import qualified Semantic.Index.Type2 as Type2 (Index (..))
 import Semantic.Scope (Environment ((:+)))
 import qualified Semantic.Scope as Scope
-import Sequent.Primitive (Primitive (Export, Field, StructField, StructNew))
+import Sequent.Primitive (Primitive (Error, Export, Field))
 import Sequent.Borrow (Lending, lending)
 import Sequent.Hoist (Unshared (..), hoist)
 import Sequent.Accumulate (accumulate)
@@ -89,8 +95,11 @@ import Sequent.Tree
     Statement (..),
     Strategy (..),
     globals,
+    free,
     int63,
+    raw,
     separator,
+    structTag,
   )
 
 -- |
@@ -456,6 +465,14 @@ globalDeclaration pre global definition = do
   case definition of
     TypeLambdaOver {constraints = Value {}, result = Core.ForeignExport {foreignCall, exported}} ->
       exportOf (Context.evidenceBindings Vector.empty context) global foreignCall exported
+    -- What is not boxed has nowhere to be kept, so it is worked out where it
+    -- is used. It is only ever a number or a struct that is written out, as
+    -- any strict definition at the top of a module is.
+    TypeLambdaOver {constraints = Value {levity}, result}
+      | Representation.ofLevity levity /= Boxed -> do
+          given <- fresh context
+          body <- evaluate (Context.evidenceBindings Vector.empty context) result (Covariable given)
+          pure $ Function [] given body
     _ -> declaration context definition
 
 -- |
@@ -497,6 +514,58 @@ variable :: Context s scope -> Term.Index scope -> (Producer, Bool)
 variable context index = case context !- index of
   Term.Binding {name = Variable.Local name, strict} -> (Variable name, strict)
   Term.Binding {name = Variable.Global global, strict} -> (Global global, strict)
+  Term.Bare {representation, words} -> (value representation words, True)
+  Term.Constant {} -> error "a definition that is not boxed is evaluated where it is used"
+
+-- |
+-- A value that has been evaluated, given the names of the words it is.
+value :: Representation -> [Text] -> Producer
+value representation words = case (representation, words) of
+  (Fields _, _) -> Constructor structTag (map Variable words)
+  (_, [word]) -> Variable word
+  _ -> error "a value that is not a struct is one word"
+
+-- |
+-- What takes a value that has been evaluated, naming the words it is.
+taking :: Representation -> [Text] -> Statement -> Consumer
+taking representation words body = case (representation, words) of
+  (Fields _, _) -> Case [Alternative structTag (map byValue words) body] Nothing
+  (_, [word]) -> MuTilde (byValue word) body
+  _ -> error "a value that is not a struct is one word"
+
+-- |
+-- Names for the words of a value, made of a name.
+wordsOf :: Representation -> Text -> [Text]
+wordsOf representation name = case representation of
+  Boxed -> [name]
+  Fields _ ->
+    [ word kept (name <> pack ("." ++ show index))
+      | (index, kept) <- zip [0 :: Int ..] (Representation.fields representation)
+    ]
+  _ -> [raw name]
+  where
+    word Boxed name = name
+    word _ name = raw name
+
+-- |
+-- New names for the words of a value.
+freshWords :: Context s scope -> Representation -> ST s [Text]
+freshWords context representation = wordsOf representation <$> fresh context
+
+-- |
+-- A name for a value of which these are the words, and whether it has been
+-- evaluated. What is not boxed always has.
+bindingOf :: Representation -> Bool -> [Text] -> Term.Binding scope
+bindingOf representation strict words = case (representation, words) of
+  (Boxed, [name]) -> Term.Binding {name = Variable.Local name, strict, delayed = False}
+  _ -> Term.Bare {representation, words}
+
+-- |
+-- A variable that is not boxed, seen from another scope.
+unboxed :: Term.Binding scope -> Maybe (Term.Binding scope')
+unboxed = \case
+  Term.Binding {} -> Nothing
+  binding -> Just (Term.renew binding)
 
 -- |
 -- Use a consumer more than once: if it is not a name, give it one.
@@ -528,24 +597,33 @@ generateEvidences context list continue = case list of
     generateEvidences context tail $ \tail -> continue (head : tail)
 
 -- |
--- How a struct is laid out, if a type is one: whether each field is a
--- @Double#@, or else an @Int#@. A struct is made with 'StructNew' and its
--- fields are read with 'StructField', where data would be constructed and
--- taken apart: it is held unboxed, as the fields of a C struct are.
-structOf :: Context s scope -> Type2.Index scope -> Maybe [Bool]
-structOf context = \case
-  Index index | Type.Binding {struct} <- context !=. index -> struct
+-- How the values of a type are laid out, if that is not only as they are
+-- written.
+layoutOf :: Context s scope -> Type2.Index scope -> Maybe Layout
+layoutOf context = \case
+  Index index | Type.Binding {layout} <- context !=. index -> layout
   _ -> Nothing
 
 -- |
--- Take a struct apart: name each field, and then run the statement. The
--- struct is evaluated first.
-structFields :: Context s scope -> [Bool] -> [Text] -> Statement -> ST s Consumer
-structFields context doubles names body = do
-  struct <- fresh context
-  let read (index, double, name) rest =
-        Primitive (StructField index double) [Variable struct] (MuTilde (byValue name) rest)
-  pure $ MuTilde (byValue struct) (foldr read body (zip3 [0 ..] doubles names))
+-- A constructed value, given what each of its fields is.
+constructed :: Context s scope -> Constructor.Index scope -> [(Representation, [Producer])] -> Producer
+constructed context Constructor.Index {typeIndex, constructorIndex} fields = case layoutOf context typeIndex of
+  Just Layout {struct = True} -> Constructor structTag (concatMap snd fields)
+  Just _ -> Constructor constructorIndex (Layout.arrange fields)
+  Nothing -> Constructor constructorIndex (concatMap snd fields)
+
+-- |
+-- An alternative for a constructor, given how each field is kept, whether it
+-- has been evaluated, and the names of its words.
+alternative :: Context s scope -> Constructor.Index scope -> [(Representation, Bool, [Text])] -> Statement -> Alternative
+alternative context Constructor.Index {typeIndex, constructorIndex} fields = case layoutOf context typeIndex of
+  Just Layout {struct = True} -> Alternative structTag (concatMap snd binders)
+  Just _ -> Alternative constructorIndex (Layout.arrange binders)
+  Nothing -> Alternative constructorIndex (concatMap snd binders)
+  where
+    binders = do
+      (representation, strict, words) <- fields
+      pure (representation, if strict then map byValue words else map byNeed words)
 
 -- |
 -- What the evidence a name stands for is, and whether it is known to hold a
@@ -681,19 +759,37 @@ generateEvidence context = \case
         body <- continue (Variable name)
         pure $ Cut producer (Force (MuTilde (byValue name) body))
 
-lambda :: Context s scope -> Expression (Scope.SimpleDeclaration ':+ scope) -> ST s Producer
-lambda context body = do
-  name <- fresh context
-  result <- fresh context
-  body <- evaluate (singleBinding name context) body (Covariable result)
-  pure $ Function [byNeed name] result body
+lambda :: Context s scope -> Representation -> Expression (Scope.SimpleDeclaration ':+ scope) -> ST s Producer
+lambda context representation body = case representation of
+  Boxed -> do
+    name <- fresh context
+    result <- fresh context
+    body <- evaluate (singleBinding name context) body (Covariable result)
+    pure $ Function [byNeed name] result body
+  -- What is not boxed is given as each of the words it is.
+  _ -> do
+    words <- freshWords context representation
+    result <- fresh context
+    body <- evaluate (Context.single Term.Bare {representation, words} context) body (Covariable result)
+    pure $ Function (map byValue words) result body
+
+-- |
+-- The bits of a number of an unboxed type, as a signed number. An @Int#@
+-- comes round at 64 bits.
+bitsOf :: Core.Number -> Integer
+bitsOf = \case
+  Core.Whole integer -> signed integer
+  Core.Fraction fraction -> signed (toInteger (castDoubleToWord64 (fromRational fraction)))
+  where
+    signed bits = ((bits + half) `mod` (2 * half)) - half
+    half = 2 ^ (63 :: Int)
 
 -- |
 -- Something that stands for an expression without evaluating it, and that
 -- other things in a binding group can refer to: a function or a thunk.
 object :: Context s scope -> Expression scope -> ST s Producer
 object context = \case
-  Core.Lambda {body} -> lambda context body
+  Core.Lambda {representation, body} -> lambda context representation body
   -- A newtype is what it wraps.
   Core.Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} ->
     object (Context.evidenceBindings Vector.empty context) result
@@ -708,7 +804,7 @@ object context = \case
   Core.Join {statements = Statements.Done {done}} -> object context done
   Core.Join {statements = Statements.Let {declarations, letBody = Statements.Done {done}}}
     | Declarations.none declarations -> do
-        (context, _, _) <- generateDeclarations context declarations
+        (context, _) <- generateDeclarations context declarations
         object context done
   expression -> do
     result <- fresh context
@@ -723,6 +819,7 @@ delayed context = \case
   expression | Just literal <- number expression -> pure (Literal literal)
   Core.Variable {variable = index, instanciation = _ ::<> Instanciation.Mono {}} ->
     pure $ fst $ variable context index
+  Core.Unboxed {number} -> pure (Literal (Bits (bitsOf number)))
   Core.Constructor
     { constructor = Constructor.Index {constructorIndex},
       arguments
@@ -753,6 +850,10 @@ evaluate context expression consumer = case expression of
     }
       | Just method <- knownMethod context dictionary methodIndex ->
           implicit context False method instanciation consumer
+  Core.Unboxed {number} -> pure $ Cut (Literal (Bits (bitsOf number))) consumer
+  Core.Variable {variable = index}
+    | Term.Bare {representation, words} <- context !- index -> pure $ Cut (value representation words) consumer
+    | Term.Constant {global} <- context !- index -> pure $ Cut (Global global) (Apply [] consumer)
   Core.Variable {variable = index, instanciation} -> do
     let (producer, strict) = variable context index
     case Instanciation.strategy instanciation of
@@ -774,66 +875,75 @@ evaluate context expression consumer = case expression of
       pure $ Primitive (Field (methodIndex + constraintCount)) [dictionary] (MuTilde (byNeed name) body)
   Core.Selector
     { selector = Selector.Index {typeIndex, selectorIndex},
-      argument
-    }
-      | Just doubles <- structOf context typeIndex -> do
-          name <- fresh context
-          evaluate context argument $
-            MuTilde (byValue name) (Primitive (StructField selectorIndex (doubles !! selectorIndex)) [Variable name] consumer)
-  Core.Selector
-    { selector = Selector.Index {selectorIndex},
       argument,
       instanciation
     } -> do
-      name <- fresh context
-      field <- case Instanciation.strategy instanciation of
+      (field, strict) <- case Instanciation.strategy instanciation of
         Instanciation.Mono {levity}
-          | Info.strict levity -> pure consumer
-          | otherwise -> pure (Force consumer)
+          | Info.strict levity -> pure (consumer, True)
+          | otherwise -> pure (Force consumer, False)
         -- A field whose scheme requires something holds a function of the
         -- evidence for it, which is a value. It is given the evidence.
         Instanciation {} -> do
           function <- fresh context
           body <- implicit context True (Variable function) instanciation consumer
-          pure (MuTilde (byValue function) body)
-      evaluate context argument $
-        MuTilde (byValue name) (Primitive (Field selectorIndex) [Variable name] field)
+          pure (MuTilde (byValue function) body, True)
+      case layoutOf context typeIndex of
+        Nothing -> do
+          name <- fresh context
+          evaluate context argument $
+            MuTilde (byValue name) (Primitive (Field selectorIndex) [Variable name] field)
+        -- Where the field is goes by the constructor, and a struct is taken
+        -- apart whatever is wanted of it.
+        Just Layout {held} -> do
+          alternatives <- for (zip [0 ..] held) $ \(constructorIndex, representations) -> do
+            fields <- for (zip [0 ..] representations) $ \(index, representation) -> do
+              words <- freshWords context representation
+              pure (representation, index == selectorIndex && strict || representation /= Boxed, words)
+            let (representation, _, words) = fields !! selectorIndex
+                selected into = Cut (value representation words) into
+            pure (alternative context Constructor.Index {typeIndex, constructorIndex} fields, selected)
+          case alternatives of
+            [(alternative, selected)] -> evaluate context argument (Case [alternative (selected field)] Nothing)
+            _ -> named context field $ \field ->
+              evaluate context argument (Case [alternative (selected field) | (alternative, selected) <- alternatives] Nothing)
   Core.Constructor
-    { constructor = Constructor.Index {typeIndex, constructorIndex},
+    { constructor,
       arguments
     } -> do
       let go [] continue = continue []
           go (definition@TypeLambdaOver {constraints, result} : rest) continue = case constraints of
             Value {levity}
               | Info.strict levity -> do
-                  name <- fresh context
-                  body <- go rest (continue . (Variable name :))
-                  evaluate (Context.evidenceBindings Vector.empty context) result (MuTilde (byValue name) body)
+                  let representation = Representation.ofLevity levity
+                  words <- freshWords context representation
+                  body <- go rest (continue . ((representation, map Variable words) :))
+                  evaluate (Context.evidenceBindings Vector.empty context) result (taking representation words body)
               | otherwise -> do
                   argument <- delayed (Context.evidenceBindings Vector.empty context) result
-                  go rest (continue . (argument :))
+                  go rest (continue . ((Boxed, [argument]) :))
             -- What requires something is a function of the evidence for it.
             Constraints {} -> do
               function <- declaration context definition
-              go rest (continue . (function :))
-      go (toList arguments) $ \fields -> pure $ case structOf context typeIndex of
-        Just doubles -> Primitive (StructNew doubles) fields consumer
-        Nothing -> Cut (Constructor constructorIndex fields) consumer
+              go rest (continue . ((Boxed, [function]) :))
+      go (toList arguments) $ \fields -> pure $ Cut (constructed context constructor fields) consumer
   Core.Integer {integer} -> pure $ Cut (Literal $ Integer integer) consumer
   Core.Character {character} ->
     pure $ Cut (Literal $ Int $ fromIntegral $ ord character) consumer
   Core.Let {declarations, letBody} -> do
-    (context, bindings, stricts) <- generateDeclarations context declarations
+    (context, enter) <- generateDeclarations context declarations
     body <- evaluate context letBody consumer
-    body <- forcing context stricts body
-    pure $ letRec bindings body
-  Core.Lambda {body} -> do
-    function <- lambda context body
+    enter body
+  Core.Lambda {representation, body} -> do
+    function <- lambda context representation body
     pure $ Cut function consumer
   Core.Call {function, argument} -> do
     argument <- delayed context argument
     case argument of
       Variable _ -> evaluate context function (Apply [argument] consumer)
+      -- What is not boxed is a value already, and is given as it is.
+      Constructor tag words | tag == structTag -> evaluate context function (Apply words consumer)
+      Literal (Bits _) -> evaluate context function (Apply [argument] consumer)
       -- The argument is made before the function is evaluated. Making it
       -- evaluates nothing, so the order does not matter to the program, but
       -- it lets a value that was just taken apart be built on in place
@@ -918,26 +1028,25 @@ clauses context = \case
 match :: [Clause s] -> Consumer -> Statement -> ST s Statement
 match [] _ failure = pure failure
 match (first@(Clause context statements) : later) success failure = case heading first of
-  Just (Head name strict _ _ _ _) -> do
+  Just (Head name strict _ _ _ _ _) -> do
     let (same, rest) = headed name (first : later)
-        tags = nub [tag | Head _ _ tag _ _ _ <- same]
+        tags = nub [tag | Head _ _ tag _ _ _ _ <- same]
     rest <- match rest success failure
     joined context rest $ \failure -> do
       alternatives <- for tags $ \tag -> do
-        let chosen = [head | head@(Head _ _ other _ _ _) <- same, other == tag]
+        let chosen = [head | head@(Head _ _ other _ _ _ _) <- same, other == tag]
             entries = concatMap fields (take 1 chosen)
-        names <- replicateM (length entries) (fresh context)
+            made = head [made | Head _ _ _ made _ _ _ <- chosen]
+        names <- for entries $ \(representation, _) -> freshWords context representation
         body <- match (concatMap (onward names) chosen) success failure
-        pure $ Alternative tag (zipWith binder names entries) body
+        pure $ made (named' names entries) body
       let test = Case alternatives (Just failure)
       pure $ Cut (Variable name) (if strict then test else Force test)
   Nothing -> do
     rest <- match later success failure
     joined context rest $ \failure -> attemptOne context statements success failure
   where
-    binder name strict
-      | strict = byValue name
-      | otherwise = byNeed name
+    named' = zipWith (\words (representation, strict) -> (representation, strict, words))
 
 heading :: Clause s -> Maybe (Head s)
 heading (Clause context statements) = peel context statements
@@ -947,23 +1056,41 @@ heading (Clause context statements) = peel context statements
 headed :: Text -> [Clause s] -> ([Head s], [Clause s])
 headed name = \case
   clause : later
-    | Just head@(Head other _ _ _ _ _) <- heading clause,
+    | Just head@(Head other _ _ _ _ _ _) <- heading clause,
       other == name ->
         let (more, rest) = headed name later
          in (head : more, rest)
   rest -> ([], rest)
 
 -- |
--- Whether each field of the constructor a clause tests for holds a value.
-fields :: Head s -> [Bool]
-fields (Head _ _ _ stricts _ _) = stricts
+-- How each field of the constructor a clause tests for is kept, and whether
+-- it holds a value.
+fields :: Head s -> [(Representation, Bool)]
+fields (Head _ _ _ _ entries _ _) = entries
 
 -- |
 -- What a clause goes on to do when its test has matched, given the names of
 -- the constructor's fields.
-onward :: [Text] -> Head s -> [Clause s]
-onward names (Head _ _ _ info inner thenx) =
-  clauses (Context.patternBindings (Strict.Vector.fromList names) info inner) thenx
+onward :: [[Text]] -> Head s -> [Clause s]
+onward names (Head _ _ _ _ entries inner thenx) =
+  clauses (Context.patternBindings (bindingsOf entries names) inner) thenx
+
+-- |
+-- What the fields of a constructor are, given the names of the words of each.
+bindingsOf :: [(Representation, Bool)] -> [[Text]] -> [Term.Binding scope]
+bindingsOf = zipWith (\(representation, strict) words -> bindingOf representation strict words)
+
+-- |
+-- How each thing a constructor holds is kept, and whether it is a value,
+-- going by its levity. What is not boxed goes by the type's layout: a match
+-- that does not use a field need not say what it is.
+entriesOf :: (Foldable list) => Context s scope -> Constructor.Index scope -> list (Type.Core.Type scope) -> [(Representation, Bool)]
+entriesOf context Constructor.Index {typeIndex, constructorIndex} levities = case layoutOf context typeIndex of
+  Just Layout {held} ->
+    [ (representation, representation /= Boxed || Info.strict levity)
+      | (representation, levity) <- zip (held !! constructorIndex) (toList levities)
+    ]
+  Nothing -> [(Representation.ofLevity levity, Info.strict levity) | levity <- toList levities]
 
 -- |
 -- The first thing a clause does, when that is to test a variable against a
@@ -974,7 +1101,9 @@ data Head s where
     !Text ->
     !Bool ->
     !Int ->
-    [Bool] ->
+    -- | An alternative for the constructor, given its fields.
+    ([(Representation, Bool, [Text])] -> Statement -> Alternative) ->
+    [(Representation, Bool)] ->
     Context s scope ->
     Statements (Scope.SimplePattern ':+ scope) ->
     Head s
@@ -992,18 +1121,19 @@ peel context = \case
           },
       body
     }
-      | (Variable name, _) <- variable (Context.evidenceBindings Vector.empty context) index ->
+      | Term.Binding {name = Variable.Local name} <- Context.evidenceBindings Vector.empty context !- index ->
           peel (singleBinding name context) body
+      | Just binding <- unboxed (Context.evidenceBindings Vector.empty context !- index) ->
+          peel (Context.single binding context) body
   Statements.Bind
-    { constructor = Constructor.Index {typeIndex, constructorIndex},
+    { constructor = constructor@Constructor.Index {constructorIndex},
       levities,
       check = Core.Variable {variable = index, instanciation = _ ::<> Instanciation.Mono {}},
       thenx
     }
       -- A struct is not gone through by its constructor.
-      | Nothing <- structOf context typeIndex,
-        (Variable name, strict) <- variable context index ->
-          Just (Head name strict constructorIndex (Info.strict <$> toList levities) context thenx)
+      | Term.Binding {name = Variable.Local name, strict} <- context !- index ->
+          Just (Head name strict constructorIndex (alternative context constructor) (entriesOf context constructor levities) context thenx)
   _ -> Nothing
 
 -- |
@@ -1023,48 +1153,31 @@ attemptOne :: Context s scope -> Statements scope -> Consumer -> Statement -> ST
 attemptOne context statements success failure = case statements of
   Statements.Done {done} -> evaluate context done success
   Statements.Bind
-    { constructor = Constructor.Index {typeIndex},
-      levities,
-      check,
-      thenx
-    }
-      -- A struct has one constructor, so it always matches. Its fields are
-      -- values.
-      | Just doubles <- structOf context typeIndex -> do
-          names <- replicateM (length levities) (fresh context)
-          thenx <-
-            attempt
-              (Context.patternBindings (Strict.Vector.fromList names) (True <$ names) context)
-              thenx
-              success
-              failure
-          taken <- structFields context doubles names thenx
-          evaluate context check taken
-  Statements.Bind
-    { constructor = Constructor.Index {constructorIndex},
+    { constructor = constructor@Constructor.Index {typeIndex},
       levities,
       check,
       thenx
     } -> do
-      names <- replicateM (length levities) (fresh context)
-      let stricts = Info.strict <$> toList levities
-          binders = zipWith binder names stricts
-          binder name strict
-            | strict = byValue name
-            | otherwise = byNeed name
-      thenx <-
-        attempt
-          (Context.patternBindings (Strict.Vector.fromList names) stricts context)
-          thenx
-          success
-          failure
-      evaluate context check $
-        Case [Alternative constructorIndex binders thenx] (Just failure)
+      let entries = entriesOf context constructor levities
+      names <- for entries $ \(representation, _) -> freshWords context representation
+      thenx <- attempt (Context.patternBindings (bindingsOf entries names) context) thenx success failure
+      let fields = zipWith (\words (representation, strict) -> (representation, strict, words)) names entries
+          -- A struct has one constructor, so it always matches.
+          otherwise' = case layoutOf context typeIndex of
+            Just Layout {struct = True} -> Nothing
+            _ -> Just failure
+      evaluate context check $ Case [alternative context constructor fields thenx] otherwise'
   Statements.Let {declarations, letBody} -> do
-    (context, bindings, stricts) <- generateDeclarations context declarations
+    (context, enter) <- generateDeclarations context declarations
     body <- attempt context letBody success failure
-    body <- forcing context stricts body
-    pure $ letRec bindings body
+    enter body
+  -- Another name for a value that is not boxed.
+  Statements.LetOne
+    { declaration = TypeLambdaOver {constraints = Value {}, result = Core.Variable {variable = index}},
+      body
+    }
+      | Just binding <- unboxed (Context.evidenceBindings Vector.empty context !- index) ->
+          attempt (Context.single binding context) body success failure
   Statements.LetOne {declaration = named, body} -> do
     value <- case named of
       TypeLambdaOver {constraints = Value {}, result} ->
@@ -1078,10 +1191,10 @@ attemptOne context statements success failure = case statements of
         body <- attempt (singleBinding name context) body success failure
         pure $ Cut value (MuTilde (byNeed name) body)
   -- A name for what something is evaluated to, which it is first.
-  Statements.LetStrict {forced = value, body} -> do
-    name <- fresh context
-    body <- attempt (strictBinding name context) body success failure
-    evaluate context value (MuTilde (byValue name) body)
+  Statements.LetStrict {representation, forced, body} -> do
+    words <- freshWords context representation
+    body <- attempt (Context.single (bindingOf representation True words) context) body success failure
+    evaluate context forced (taking representation words body)
   Statements.Branch {left, right} -> do
     -- The right branch is where the left one goes when it fails.
     right <- attempt context right success failure
@@ -1105,11 +1218,14 @@ declaration context TypeLambdaOver {constraints, result = expression} = do
       body <- evaluate context expression (Covariable result)
       pure $ Function (byValue <$> toList names) result body
 
+-- |
+-- The names some declarations give, and what enters them: given a statement
+-- in their scope, it makes them and runs it.
 generateDeclarations ::
   Context s scope ->
   Declarations (Scope.Declaration ':+ scope) ->
-  ST s (Context s (Scope.Declaration ':+ scope), [(Text, Producer)], [Text])
-generateDeclarations context Declarations {terms, classInstances, dataInstances} = do
+  ST s (Context s (Scope.Declaration ':+ scope), Statement -> ST s Statement)
+generateDeclarations context Declarations {types, terms, classInstances, dataInstances} = do
   -- A local definition is called what the program calls it, with a name of
   -- the compiler's after it to keep it apart from any other of that name.
   variables <- for terms $ \Declaration {name} -> do
@@ -1117,30 +1233,109 @@ generateDeclarations context Declarations {terms, classInstances, dataInstances}
     pure $ Mangle.mangle name <> pack "%" <> unique
   classVariables <- traverse (traverse $ const $ fresh context) classInstances
   dataVariables <- traverse (traverse $ const $ fresh context) dataInstances
-  let instances = Vector.zipWith localType classVariables dataVariables
-      localType classInstances dataInstances =
-        LocalType {classInstances, dataInstances}
-  context <- pure $ Context.localBindings variables instances context
-  termBindings <- for (zip (toList variables) (toList terms)) $
-    \(name, Declaration {definition}) -> do
-      value <- declaration context definition
-      pure (name, value)
+  let instances = Vector.zipWith3 localType types classVariables dataVariables
+      localType TypeDeclaration {definition} classInstances dataInstances =
+        LocalType {classInstances, dataInstances, layout = Precontext.layout definition}
+      kept = definitionKept <$> terms
+      -- What is not boxed is the words it is, once it has been evaluated.
+      bound name = \case
+        Boxed -> Term.binding (Variable.Local name)
+        representation -> Term.Bare {representation, words = wordsOf representation name}
+  context <- pure $ Context.localBindings (Vector.zipWith bound variables kept) instances context
+  termBindings <- for (zip3 (toList variables) (toList kept) (toList terms)) $
+    \(name, representation, Declaration {definition}) -> case representation of
+      Boxed -> do
+        value <- declaration context definition
+        pure $ Made name value
+      _ -> do
+        result <- fresh context
+        let TypeLambdaOver {result = expression} = definition
+        body <- evaluate (Context.evidenceBindings Vector.empty context) expression (Covariable result)
+        pure $ Worked representation (wordsOf representation name) (Mu result body)
   let instanceBindings variables instances =
         for (zip (toList variables) (toList instances)) $ \(names, instances) ->
           for (Map.toList instances) $ \(index, instancex) -> do
             value <- generateInstance context Nothing instancex
-            pure (names Map.! index, value)
+            pure (Made (names Map.! index) value)
   classBindings <- instanceBindings classVariables classInstances
   dataBindings <- instanceBindings dataVariables dataInstances
   -- A definition whose scheme is strict is evaluated where the
   -- declarations are entered, in the order they are written.
   let stricts =
         [ name
-        | (name, Declaration {definition = TypeLambdaOver {constraints = Value {levity}}}) <-
-            zip (toList variables) (toList terms),
+        | (name, Boxed, Declaration {definition = TypeLambdaOver {constraints = Value {levity}}}) <-
+            zip3 (toList variables) (toList kept) (toList terms),
           Info.strict levity
         ]
-  pure (context, termBindings ++ concat classBindings ++ concat dataBindings, stricts)
+      enter body = entering (termBindings ++ concat classBindings ++ concat dataBindings) <$> forcing context stricts body
+  pure (context, enter)
+
+-- |
+-- A local definition: one that is made, as a function or a thunk, or one of
+-- something that is not boxed, which is worked out as it is entered.
+data Local
+  = Made Text Producer
+  | Worked Representation [Text] Producer
+
+-- |
+-- Enter some definitions and then run a statement.
+--
+-- What is not boxed has to be worked out before anything that uses it is
+-- made, because what uses it holds its bits. So each in turn is worked out
+-- after whatever it needs has been, and after the functions and thunks it
+-- needs have been made. One that needs itself has no value, as any other
+-- strict definition that needs itself has none.
+entering :: [Local] -> Statement -> Statement
+entering definitions body = foldr enter body (reverse (last' : steps))
+  where
+    locals = Map.fromList (zip [0 :: Int ..] definitions)
+    places = Map.fromList $ do
+      (place, local) <- Map.toList locals
+      name <- case local of
+        Made name _ -> [name]
+        Worked _ words _ -> words
+      pure (name, place)
+    needs place = case locals Map.! place of
+      Made _ made -> used made
+      Worked _ _ worked -> used worked
+    used made = [place | name <- Set.toList (free made), Just place <- [Map.lookup name places]]
+    isWorked place = case locals Map.! place of
+      Worked {} -> True
+      Made {} -> False
+    (done, steps) = foldl (work Set.empty) (Set.empty, []) (filter isWorked (Map.keys locals))
+    last' = Group [place | place <- Map.keys locals, Set.notMember place done]
+    -- Work one out, given what is being worked out that needs it, what has
+    -- been defined, and the steps that did that, the last first.
+    work within (done, steps) place
+      | Set.member place done = (done, steps)
+      | Set.member place within = (done, Never : steps)
+      | otherwise =
+          let found = reachable done Set.empty (needs place)
+              (done', steps') = foldl (work (Set.insert place within)) (done, steps) (filter isWorked (Set.toList found))
+              made = [other | other <- Set.toList found, not (isWorked other), Set.notMember other done']
+           in (Set.insert place (done' <> Set.fromList made), Work place : Group made : steps')
+    -- What is needed, and what the functions and thunks among it need.
+    reachable done found = \case
+      [] -> found
+      place : rest
+        | Set.member place found || Set.member place done -> reachable done found rest
+        | isWorked place -> reachable done (Set.insert place found) rest
+        | otherwise -> reachable done (Set.insert place found) (needs place ++ rest)
+    enter step rest = case step of
+      Group places -> letRec [(name, made) | place <- places, Made name made <- [locals Map.! place]] rest
+      Work place -> case locals Map.! place of
+        Worked representation words worked -> Cut worked (taking representation words rest)
+        Made {} -> rest
+      Never -> Primitive Error [Literal (Text (pack "<<loop>>"))] (Case [] Nothing)
+
+-- |
+-- What is done, in turn, to enter some definitions, each by its place among
+-- them: some that are made together, one that is worked out, or one that
+-- needs itself, after which nothing is.
+data Step
+  = Group [Int]
+  | Work Int
+  | Never
 
 -- |
 -- Evaluate each of these names, and then run the statement.

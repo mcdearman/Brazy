@@ -2282,10 +2282,9 @@ the unboxed types have to have kinds of their own, or `share :: a -> (a, a)`
 could be given an `Int#`, and a struct that is always boxed is only `data`.
 
 - [x] K1. `Int#` and `Double#`, in `GHC.Exts` of the runtime package
-      (README, "Unboxed Types"). An `Int#` is the value of an `Int` and a
-      `Double#` the value of a `Double`, held as they are, so `boxInt` and
-      `boxDouble` are nothing at run time and `unboxInt` and `unboxDouble`
-      are a force. A value of one is never a thunk: a name for one is bound
+      (README, "Unboxed Types"). At first an `Int#` was the value of an `Int`
+      and a `Double#` the value of a `Double`, held as they are; K5 changed
+      that. A value of one is never a thunk: a name for one is bound
       strictly (`!Int# -> Int#`, `x :: !Int#`, a bang pattern in a case or
       a function) and a field of one is strict, or `LazyUnboxed` is
       reported. Both had kind `Type` at first and could fill a type
@@ -2315,27 +2314,9 @@ could be given an `Int#`, and a struct that is always boxed is only `data`.
       fields are `Int#`s and `Double#`s, made strict whether written so or
       not, since a field of a struct is always a value; anything else is
       `InvalidStruct`. It has the brand `Struct` from the parser to Core. A
-      struct is a block of a kind of its own, `STRUCT` (11), whose words
-      are the bits of each `Double#` and the word of each `Int#`, and which
-      holds no references, so the runtime gives it back without looking
-      inside and the checked mode counts nothing in it. `Sequent.FromCore`
-      knows a struct's layout from the declarations at the top of its
-      module (`Generate.Precontext.layout`) and makes one with the
-      primitive `StructNew`, where it would construct data, and reads a
-      field with `StructField`, where it would take data apart or select;
-      so no other pass changed. Natively a `Double#` is stored from and
-      read into a `double` of LLVM, so `plus (Vec a b) (Vec c d)` is four
-      loads, two `fadd`s and two stores into a new block. The AxCut machine
-      holds a struct as a constructed value (tests `struct`,
-      `test/good/StructName.hs`, bad tests `Struct*`). Not done:
-  - A struct is a reference to its block, which may be a thunk: the type
-    is not unboxed itself, as `Int#` is. A struct given in registers is
-    representation on the arrow, K4.
-  - A struct of a local scope is held as data with strict fields is.
-  - A struct is not taken apart in place when it is matched right where it
-    is made, as data is.
-  - Each field read borrows the struct, so a struct used more than once is
-    shared and given up around each read.
+      struct was a block of a kind of its own at first, and so differed from
+      data only in what its fields were; K6 took the block away (test
+      `struct`, `test/good/StructName.hs`, bad tests `Struct*`).
 - [x] K4. Representation polymorphism in the types (README, "Kinds" and
       "Representation Polymorphism"). `TYPE r` is the kind of the types whose
       values are kept as `r`, `r` is a type of the kind `Representation`, and
@@ -2358,14 +2339,39 @@ could be given an `Int#`, and a struct that is always boxed is only `data`.
   - A struct may hold a struct, or anything boxed.
   - `!a -> b` is still not `a -> b`, so `boxDouble . vy` is refused for the
     strictness of its arrows, not for its representations.
-- [ ] K5. The representation in the generated code. A value of an unboxed type
-      is given to a function, given back, captured and held as its 64 bits,
-      never in a block, and its kind is what says it is not counted. Until
-      then an `Int#` is held as an `Int` is, and a `Double#` that goes from one
-      function to another goes in a block.
-- [ ] K6. A struct as its fields side by side, given to a function and given
-      back in a register for each, with no block. Until then a struct is a
-      block of its own kind, as K3 has it.
+- [x] K5. The representation in the generated code. A value of an unboxed type
+      is given to a function, given back, captured and held as its 64 bits, in
+      a register where there is one for it, never in a block of its own, and
+      never counted (tests `unboxed-values`, `unboxed`, `representation`).
+  - Core has a third levity, `Kept r`, beside `Lazy` and `Strict`, which the
+    checker writes in what it gives for a value that is evaluated and kept as
+    `r`. No program can name it.
+  - In the sequent calculus and in AxCut a variable that holds bits has a name
+    that begins with `'`. Every pass keeps a name's beginning, so none of
+    them had to learn of representations, and what makes LLVM never asks a
+    word whether it is a reference. The AxCut machine holds bits as a value
+    of a kind of its own, and stops when a name and a value disagree, so
+    every test program checks this as it runs.
+  - Data, a closure or a thunk that holds bits holds them after what is
+    counted, with a last word that says how many are counted, and a bit of
+    the header says that there is such a word (`runtime/native/src/heap.rs`).
+    So nothing but such a block is a word longer. A block that holds bits is
+    not reused in place (M5) for another.
+  - A definition inside a function that is not boxed is worked out where the
+    definitions are entered, after the ones it needs, whichever order they
+    are written in. One that needs itself stops with `<<loop>>`.
+  - `boxDouble` makes a block only if something wants one, as before, so
+    arithmetic on `Double` in one function makes none for what is between.
+  - Not done: a `Double#` is passed as its bits in an integer register, and
+    moved to a floating-point one where it is used.
+- [x] K6. A struct is its fields side by side: a parameter for each where it is
+      given, a register for each where it is given back, a word for each in
+      what holds it, and no block of its own anywhere (tests `struct-values`,
+      `struct`). A function that gives a struct calls what comes after it with
+      as many arguments as the struct has words, which costs what one does,
+      since a compiled program calls what comes after it as it calls anything.
+      The kind of block that K3 had is gone, and `StructNew` and
+      `StructField` with it.
 
 What K4 to K6 choose, and what else they could have chosen:
 

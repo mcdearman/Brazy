@@ -173,7 +173,7 @@ through context position typeIndex datax = do
                 made = Expression.simplifyConstructorExact (shift constructor) (shift info) (Strict.Vector.fromList held')
                 back = case count of
                   1 ->
-                    Expression.Lambda $
+                    Expression.lambda $
                       Expression.simplifyConstructorExact
                         (shift constructor)
                         (shift info)

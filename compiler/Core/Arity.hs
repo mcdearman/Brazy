@@ -22,6 +22,7 @@
 -- same way: see "Core.Eta".
 module Core.Arity (Arity (..), measure, alias, aliasing) where
 
+import Core.Representation (Representation)
 import Core.Tree.Constraints (ConstraintsF (..))
 import {-# SOURCE #-} qualified Core.Tree.Declarations as Declarations (none)
 import Core.Tree.Expression (Expression (..))
@@ -33,8 +34,9 @@ data Arity = Arity
   { -- | How much evidence the definition requires. It is given all of it
     -- at once, before anything else.
     evidences :: !Int,
-    -- | How many functions the definition is, one inside the next.
-    lambdas :: !Int
+    -- | The functions the definition is, one inside the next: how each
+    -- keeps what it is given.
+    lambdas :: ![Representation]
   }
   deriving (Eq, Show)
 
@@ -47,19 +49,19 @@ measure TypeLambdaOver {constraints, result} =
       lambdas = depth result
     }
   where
-    depth :: Expression scope' -> Int
+    depth :: Expression scope' -> [Representation]
     depth = \case
-      Lambda {body} -> 1 + depth body
+      Lambda {representation, body} -> representation : depth body
       Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} -> depth result
       Unwrap {expression} -> depth expression
       Join {statements} -> flow statements
-      _ -> 0
-    flow :: Flow.Statements scope' -> Int
+      _ -> []
+    flow :: Flow.Statements scope' -> [Representation]
     flow = \case
       Flow.Done {done} -> depth done
       Flow.Let {declarations, letBody} | Declarations.none declarations -> flow letBody
       Flow.LetOne {declaration, body} | aliasing declaration -> flow body
-      _ -> 0
+      _ -> []
 
 -- |
 -- Whether a definition with no constraints is only a name: see 'alias'.

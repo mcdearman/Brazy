@@ -8,6 +8,10 @@ module Core.Representation
   ( Representation (..),
     known,
     write,
+    strictly,
+    ofLevity,
+    fields,
+    size,
   )
 where
 
@@ -41,6 +45,35 @@ known = \case
       Fields fields -> Just (Fields (field : fields))
       _ -> Nothing
   _ -> Nothing
+
+-- |
+-- The levity of something that is evaluated and is kept a certain way.
+strictly :: Representation -> TypeF logical scope
+strictly = \case
+  Boxed -> Constructor Type2.Strict
+  representation -> Constructor Type2.Kept `Call` write representation
+
+-- |
+-- How something is kept, going by its levity. Something lazy is a pointer to
+-- what works it out.
+ofLevity :: TypeF logical scope -> Representation
+ofLevity = \case
+  Call (Constructor Type2.Kept) representation
+    | Just representation <- known representation -> representation
+  _ -> Boxed
+
+-- |
+-- What a value is in the end: for each word that is handed around for it,
+-- whether it is boxed. A struct in a struct is only its fields.
+fields :: Representation -> [Representation]
+fields = \case
+  Fields fields -> concatMap Core.Representation.fields fields
+  representation -> [representation]
+
+-- |
+-- How many words a value is.
+size :: Representation -> Int
+size = length . fields
 
 -- |
 -- A representation as the type that says it.

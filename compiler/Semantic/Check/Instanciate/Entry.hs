@@ -19,6 +19,7 @@ import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector (empty)
 import qualified Core.Substitute as Substitute
 import Core.Representation (Representation (Boxed))
+import qualified Core.Representation as Representation (strictly)
 import Core.Tree.Type ((#), (-#>))
 import qualified Core.Tree.Type as Type (constructor, strict)
 import qualified Semantic.Index.Type2 as Type2
@@ -54,6 +55,14 @@ arrowTo :: EntryInstance s scope -> Unify.Type s scope -> Unify.Type s scope
 arrowTo EntryInstance {entry, representation} result = case representation of
   Boxed -> entry -#> result
   _ -> Type.constructor Type2.StrictArrow # entry # result
+
+-- |
+-- The levity of what a constructor holds, as Core is told it: for what is
+-- not boxed, it says how it is kept.
+kept :: EntryInstance s scope -> Unify.Type s scope
+kept EntryInstance {levity, representation} = case representation of
+  Boxed -> levity
+  _ -> Representation.strictly representation
 
 instanciate :: Position -> Strict.Vector (Unify.Type s scope) -> Entry (Local ':+ scope) -> EntryInstance s scope
 instanciate position fresh held@Entry {entry = scheme@ForallOver {parameters, constraints, result}, representation}
