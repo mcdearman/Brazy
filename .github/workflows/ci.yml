@@ -2,7 +2,8 @@ name: CI
 
 # Master only changes through pull requests, and a pull request can only be
 # merged when this has passed on it. It also runs on master itself, so that
-# what is there is known to be good.
+# what is there is known to be good. When GitHub has no Mac free it cancels the
+# job that wants one, and retry.yml starts it again.
 on:
   pull_request:
     branches: [master]

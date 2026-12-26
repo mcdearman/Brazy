@@ -1,0 +1,61 @@
+name: Build, test and pack
+description: Builds the compiler and its packages, tests them, and packs them into out
+
+inputs:
+  target:
+    description: What the archive is for, as in its name
+    required: true
+  tag:
+    description: The release it is for
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: haskell-actions/setup@v2
+      id: haskell
+      with:
+        ghc-version: "9.12.2"
+        cabal-version: "3.14"
+
+    - name: Restore what cabal built before
+      uses: actions/cache@v4
+      with:
+        path: |
+          ${{ steps.haskell.outputs.cabal-store }}
+          dist-newstyle
+        key: cabal-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hazy.cabal', 'cabal.project') }}-${{ github.sha }}
+        restore-keys: |
+          cabal-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hazy.cabal', 'cabal.project') }}-
+          cabal-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Build
+      shell: bash
+      run: |
+        cabal update
+        make
+
+    - name: Pack
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        TAG: ${{ inputs.tag }}
+      run: tools/release.sh package .dist "$TARGET" "$TAG" out
+
+    # What is packed is unpacked elsewhere and compiles a program there, so
+    # that it is known to need nothing from where it was built.
+    - name: Try what was packed
+      shell: bash
+      run: |
+        mkdir .packed
+        tar -xzf out/*.tar.gz -C .packed
+        packed=$(echo .packed/brazy-*)
+        mv .dist .dist-away
+        "$packed/bin/hazy" -q test/run/hello --native .packed/hello
+        mv .dist-away .dist
+        .packed/hello > .packed/result
+        diff test/run/hello/result .packed/result
+
+    - name: Test
+      shell: bash
+      run: make test

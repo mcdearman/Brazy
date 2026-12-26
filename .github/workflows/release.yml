@@ -1,0 +1,114 @@
+name: Release
+
+# A push to master that raises the version in hazy.cabal releases it, and
+# so does running this by hand on master, for the version already there. The
+# compiler is built, tested and packed for Linux and Windows, and the release
+# goes out with those.
+#
+# No Mac is waited for: GitHub often has none free. The release starts
+# mac.yml, which adds the Mac build to it, and retry.yml starts that again
+# every hour until a Mac takes it.
+#
+# A pull request that changes how releases are made builds everything and
+# publishes nothing, and so does running this by hand on another branch.
+on:
+  push:
+    branches: [master]
+    paths: [hazy.cabal]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/actions/package/**
+      - .github/workflows/release.yml
+      - .github/workflows/mac.yml
+      - .github/workflows/retry.yml
+      - tools/release.sh
+      - tools/retry.sh
+      - tools/test-release.sh
+
+permissions:
+  contents: read
+
+# Each push has a group of its own: of those that wait in one, GitHub keeps
+# only the last, and a release would be lost.
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      # All of the history, for the version before this push.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Test the release scripts
+        run: tools/test-release.sh
+
+      - name: Plan
+        id: plan
+        # Named, so that a plan that stops is not hidden by the pipe.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: tools/release.sh plan "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$BEFORE" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: Package (${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            os: ubuntu-24.04
+          - target: windows-x86_64
+            os: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/package
+        with:
+          target: ${{ matrix.target }}
+          tag: ${{ needs.plan.outputs.tag }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: out/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      # To make the release, and to start mac.yml.
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: tools/release.sh publish "$TAG" "$GITHUB_SHA" out

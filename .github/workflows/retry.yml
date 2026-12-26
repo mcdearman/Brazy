@@ -1,0 +1,34 @@
+name: Retry
+
+# GitHub cancels a job that no machine takes within a quarter of an hour,
+# which happens often to the ones that want an arm64 Mac. Every hour this
+# starts such jobs again, in the tests of master and of open pull requests
+# (ci.yml) and in the Mac builds of releases (mac.yml), until a machine takes
+# them. It leaves alone a job that ran and failed, and one that was cancelled
+# for a newer push.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: retry
+
+jobs:
+  retry:
+    name: Start again what no machine took
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start them again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/retry.sh
