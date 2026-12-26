@@ -124,6 +124,7 @@ kind pure typex constructor = \case
     Type2.RegionJoin -> Type.typex -#> Type.typex -#> Type.typex
     Type2.RegionMeet -> Type.typex -#> Type.typex -#> Type.typex
     Type2.RegionXor -> Type.typex -#> Type.typex -#> Type.typex
+    Type2.RegionNot -> Type.typex -#> Type.typex
     Type2.RegionNone -> Type.typex
     Type2.RegionAll -> Type.typex
     where

@@ -181,6 +181,12 @@ builtin =
                 -- As (||) and (&&) are.
                 builtinOperator "\\/" Fixity {associativity = Right, precedence = 2} $ Type3.Index Type2.RegionJoin,
                 builtinOperator "/\\" Fixity {associativity = Right, precedence = 3} $ Type3.Index Type2.RegionMeet,
+                -- Exclusive or is the sum of the Boolean ring, and sits with
+                -- or.
+                builtinOperator "<+>" Fixity {associativity = Right, precedence = 2} $ Type3.Index Type2.RegionXor,
+                builtinType "Not" $ Type3.Index Type2.RegionNot,
+                builtinType "Nowhere" $ Type3.Index Type2.RegionNone,
+                builtinType "Everywhere" $ Type3.Index Type2.RegionAll,
                 builtinType "Levity" Type3.Levity
               ],
           stability = ()

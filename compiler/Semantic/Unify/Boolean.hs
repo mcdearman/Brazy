@@ -82,15 +82,17 @@ atoms :: Polynomial -> Set Int
 atoms (Polynomial terms) = Set.unions (Set.toList terms)
 
 -- |
--- A polynomial written with or and and where it can be, which is how it is
--- shown: an answer such as @x + y + x * y@ is @x \\/ y@. Where an atom
--- makes the whole true, it is the atom or the rest; where it makes the
--- whole false, it is the atom and the rest; and otherwise the polynomial is
--- @x * t1 + t2@ for its first atom @x@.
+-- A polynomial written with or, and and not where it can be, which is how it
+-- is shown: an answer such as @x + y + x * y@ is @x \\/ y@, and @x + 1@ is
+-- @Not x@. Where an atom being true makes the whole true, it is the atom or
+-- the rest; where its being false makes the whole false, it is the atom and
+-- the rest; and the same with the atom's negation. Otherwise the polynomial
+-- is @x * t1 + t2@ for its first atom @x@.
 data Shape
   = Zero
   | One
   | Atom !Int
+  | Not !Shape
   | Join !Shape !Shape
   | Meet !Shape !Shape
   | Xor !Shape !Shape
@@ -106,17 +108,26 @@ shape polynomial
     go first = \case
       [] ->
         let (t1, t2) = factor first polynomial
-         in xor (shape t2) (meet (Atom first) (shape t1))
+         in xor (meet (Atom first) (shape t1)) (shape t2)
       x : rest
-        | substitute x 1 polynomial == 1 -> join (Atom x) (shape (substitute x 0 polynomial))
-        | isZero (substitute x 0 polynomial) -> meet (Atom x) (shape (substitute x 1 polynomial))
+        | high == 1 -> join (Atom x) (shape low)
+        | isZero low -> meet (Atom x) (shape high)
+        | low == 1 -> join (Not (Atom x)) (shape high)
+        | isZero high -> meet (Not (Atom x)) (shape low)
         | otherwise -> go first rest
+        where
+          high = substitute x 1 polynomial
+          low = substitute x 0 polynomial
     join left Zero = left
     join left right = Join left right
     meet left One = left
     meet left right = Meet left right
-    xor Zero right = right
+    xor left Zero = left
+    xor left One = negation left
     xor left right = Xor left right
+    negation = \case
+      Not inner -> inner
+      inner -> Not inner
 
 inc :: Polynomial -> Polynomial
 inc x = x + 1

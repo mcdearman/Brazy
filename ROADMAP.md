@@ -2504,7 +2504,52 @@ is one that nothing else holds. Reuse wants the second.
   state of `ST` is a region, `r \/ s` and `r /\ s` are builtin, and
   `Control.Monad.ST.Region` has `region`, `Pointer` and `new`, `read`,
   `write` and `modify`; `a -[s]> b` is `a -> ST s b` under the `Regions`
-  pragma. Not done: a region is not yet memory of its own that is given
+  pragma.
+
+  - [x] A4. All of a region can be written (Dec 26, Freddy asked "Is there
+        syntax for false, true and ! (not) for lifetimes?"). The checker
+        already worked regions out with false, true and exclusive or, and
+        could show them, but a program could not write them. Now
+        `Control.Monad.ST.Region` exports, besides `\/` and `/\`:
+        `Nowhere`, the empty region (false); `Everywhere`, the whole one
+        (true); `Not r`, everything not in `r`; and `r <+> s`, exclusive or,
+        `infixr 2` as `\/` is. Errors show types as a program writes them:
+        builtins unqualified (`ST`, not `Hazy.ST`), the operators of regions
+        between what they are given, bracketed where they must be or where
+        or and exclusive or are mixed, and a worked out region with `Not`
+        where it reads better than exclusive or (`Semantic.Unify.Boolean.shape`
+        now tries an atom's negation too). The test suite checks that a type
+        an error shows can be written back as a signature and is then shown
+        the same (`test/roundtrip`, "Round Trip" in `tools/test.sh`); tests
+        `region-syntax`, `test/good/RegionLaws.hs` (contradiction, excluded
+        middle, double negation, De Morgan, units, exclusive or), and
+        `test/bad/check/RegionNot.hs`, `RegionNowhere.hs`, `RegionXor.hs`.
+
+        The spelling, and what was turned down:
+        - Names that read as places, `Nowhere` and `Everywhere`, since a
+          region is a set of places and `ST Nowhere a` reads as an action
+          that touches nothing. Turned down: `True` and `False` (types of
+          those names would be confused with the constructors, lifted or
+          not, and GHC's DataKinds reads an unticked `True` in a type as the
+          lifted one); `None` and `All` (`All` is `Data.Monoid.All`, so a
+          module importing both could not write it unqualified); Aith's
+          `true` and `false` (a type is not lower case in Haskell).
+        - `Not r`, a type constructor, since Haskell has no prefix operators
+          in types. Turned down: Aith's `!r` (a `!` is strictness where a
+          type starts, so `ST (!r) a` already means something else to the
+          parser, and `f :: !r` would be ambiguous); `~r` (laziness, as in
+          `~!s`); `¬r` (not ASCII, and needs a lexeme of its own).
+        - `<+>` for exclusive or, the sum of the Boolean ring as `+` is in
+          `Semantic.Unify.Boolean`, and as Aith wrote it `(+)`. Turned down:
+          `+` (GHC uses it for numbers in types, and it reads as union);
+          a prefix `Xor r s` (it is shown often, as a sum of products, and
+          reads better between its two); Aith's `&` and `|` for and and or
+          (`|` is reserved in Haskell, and `\/` and `/\` were already
+          there). It is at the precedence of `\/`, as Haskell has no level
+          between 2 and 3, so `r <+> s \/ t` is `r <+> (s \/ t)`; that is
+          why errors bracket the two when they are mixed.
+
+  Not done: a region is not yet memory of its own that is given
   back whole where `region` ends, so a pointer is reference counted as an
   `STRef` is; arrays in a region; and Aith's direct ST arrows, which run
   their effects when applied rather than giving an action.

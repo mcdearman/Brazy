@@ -78,13 +78,15 @@ data Index scope
     RegionJoin
   | -- | @r /\\ s@: what @r@ and @s@ have in common.
     RegionMeet
-  | -- | What one of two regions has and the other does not. The unifier
-    -- writes regions it works out with this, 'RegionMeet' and the two
-    -- regions below, as a sum of products.
+  | -- | @r <+> s@: what one of two regions has and the other does not.
     RegionXor
-  | -- | The region with nothing in it, of an action that touches no state.
+  | -- | @Not r@: everything that is not in @r@.
+    RegionNot
+  | -- | @Nowhere@: the region with nothing in it, of an action that touches
+    -- no state. It is false, as a Boolean expression.
     RegionNone
-  | -- | The region with everything in it.
+  | -- | @Everywhere@: the region with everything in it. It is true, as a
+    -- Boolean expression.
     RegionAll
   deriving (Show, Eq, Ord)
 
@@ -154,6 +156,7 @@ split = \case
   RegionJoin -> Builtin RegionJoin
   RegionMeet -> Builtin RegionMeet
   RegionXor -> Builtin RegionXor
+  RegionNot -> Builtin RegionNot
   RegionNone -> Builtin RegionNone
   RegionAll -> Builtin RegionAll
 

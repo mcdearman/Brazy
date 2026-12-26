@@ -64,6 +64,34 @@ for good in $(sources test/good); do
     $HAZY "$good"
 done
 
+# A type that the checker shows can be written back in a signature. Each
+# program here ends with "shown :: ()" and "shown = e", so that the checker
+# shows the type of e in its error. That type is then written as the
+# signature of a name defined as e, and the checker must take it and show
+# the same type for that name. The regions it works out are what this
+# tests: they are shown as a program writes them.
+echo "=== Round Trip ==="
+mkdir -p .test/roundtrip
+shown() {
+    $HAZY --check "$1" 2>&1 | sed -n 's/^.*couldn.t match `( )` with `\(.*\)`$/\1/p'
+}
+for roundtrip in $(sources test/roundtrip); do
+    echo "Writing back $(basename $roundtrip)"
+    expression=$(sed -n 's/^shown = //p' "$roundtrip")
+    type=$(shown "$roundtrip") || true
+    [ -n "$type" ]
+    pasted=".test/roundtrip/$(basename $roundtrip)"
+    {
+        sed '/^shown/d' "$roundtrip"
+        printf 'pasted :: %s\npasted = %s\n\nshown :: ()\nshown = pasted\n' "$type" "$expression"
+    } > "$pasted"
+    again=$(shown "$pasted") || true
+    if [ "$type" != "$again" ]; then
+        echo "The type shown was $type, and written back it is $again"
+        exit 1
+    fi
+done
+
 # Run the execution tests on the AxCut machine. It is what says a program
 # is compiled rightly: it runs AxCut as AxCut is written, with nothing made
 # of it. The programs were run as Javascript for that, before there was
