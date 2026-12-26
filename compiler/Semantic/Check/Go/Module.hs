@@ -12,12 +12,14 @@ import qualified Data.Map as Map
 import Data.Vector (Vector)
 import qualified Data.Vector as Vector
 import Data.Void (Void)
-import Graph.Topological (Loeb (..), loeb)
+import Data.STRef (STRef)
+import Graph.Topological (Collecting (..), loebCollecting)
 import qualified Graph.Topological as Topological
 import Semantic.Check.Context (Context (..), globalBindings)
 import qualified Semantic.Default as Default
 import qualified Semantic.Check.Go.Declarations as Declarations
 import Semantic.Check.Go.Definition4 (now)
+import Semantic.Check.Warning (Warning)
 import Semantic.Functor2 (Proper (..))
 import qualified Semantic.Index.Link.Term as Term
 import qualified Semantic.Index.Link.Type as Link.Type
@@ -71,19 +73,21 @@ lookupClassInstance global (Proper (ModuleSet modules)) local index =
     Module {declarations = Declarations {classInstances}} -> classInstances Vector.! local Map.! index
 
 globals ::
+  STRef s [Warning] ->
   Vector (Module Identity Group Resolve Global) ->
   Proper ModuleSet Group Check Global (ST s) ->
   Context s Global
-globals written (Proper (ModuleSet modules)) = globalBindings (sources <$> written) modules
+globals warnings written (Proper (ModuleSet modules)) = globalBindings warnings (sources <$> written) modules
   where
     sources Module {declarations = Declarations {types}} = TypeDeclaration.source <$> types
 
 checkModule ::
+  STRef s [Warning] ->
   Vector (Module Identity Group Resolve Global) ->
   Int ->
   Module Identity Group Resolve Global ->
   Module (Topological.Formula (Proper ModuleSet Group Check Global) s) Group Check Global
-checkModule written global Module {name, declarations, defaultDeclaration, generalisesConstraints, inlineFunctions} =
+checkModule warnings written global Module {name, declarations, defaultDeclaration, generalisesConstraints, inlineFunctions} =
   Module
     { name,
       defaultDeclaration,
@@ -99,7 +103,7 @@ checkModule written global Module {name, declarations, defaultDeclaration, gener
           lookupType
           (lookupDataInstance global)
           (lookupClassInstance global)
-          (\set -> (globals written set) {defaulting = listed, generalising = generalisesConstraints})
+          (\set -> (globals warnings written set) {defaulting = listed, generalising = generalisesConstraints})
           declarations
     }
 
@@ -110,11 +114,17 @@ checkModule written global Module {name, declarations, defaultDeclaration, gener
           Nothing -> Default.standard
           Just (_, types) -> types
 
-check :: Vector (Module Identity Group Resolve Global) -> Vector (Module Identity Group Check Global)
+-- |
+-- The modules checked, and what checking them warns of. What is warned of
+-- is known once every declaration has been checked, so it is to be looked
+-- at after the modules are.
+check :: Vector (Module Identity Group Resolve Global) -> (Vector (Module Identity Group Check Global), [Warning])
 check modules =
-  Vector.map listable $
-    runModuleSet $ runProper $ loeb $ Loeb $ Proper $ ModuleSet $ Vector.imap (checkModule modules) modules
+  (Vector.map listable (runModuleSet (runProper checked)), warnings)
   where
+    (checked, warnings) =
+      loebCollecting $ Collecting $ \collected ->
+        Proper $ ModuleSet $ Vector.imap (checkModule collected modules) modules
     -- What a default declaration lists is known to be types it can list
     -- once the module is checked, whether or not anything is taken to be
     -- one. It cannot be looked at while modules are resolved: what the

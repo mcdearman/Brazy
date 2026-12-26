@@ -98,10 +98,13 @@ generalize ::
   Unify.Forall s scope ->
   Semantic.Expression Group Resolve scope ->
   ST s (Solve s scope)
-generalize context position ForallOver {parameters, constraints, result} expression = do
-  parameters <- Unify.runSolve $ traverse (Unify.solve context position) parameters
-  constraints <- Unify.runSolve $ Unify.solve context position constraints
-  inner <- Rigid.augmentAnonymous position parameters constraints Mask.Runtime context
+generalize context position ForallOver {parameters, constraints, equations, result} expression = do
+  -- What is required of the variables is known from what is written: it
+  -- is solved with them, apart from the type, which is worked out below.
+  ForallOver {parameters, constraints, equations} <-
+    Unify.runSolve $
+      Unify.solve context position ForallOver {parameters, constraints, equations, result = Core.Constructor Type2.Bool}
+  inner <- Rigid.augmentAnonymous position parameters constraints equations Mask.Runtime context
   -- What is not worked out yet is worked out outside, and is seen from
   -- inside as it is.
   let inside = Type.Substitute.Category {mapType = shift, category = Substitute.Lift Shift.Id}
@@ -529,7 +532,7 @@ check context typex Semantic.LeftSection {operator, operatorPosition, operand} =
 check context typex Semantic.Annotation {expression = Explicit expression, operatorPosition, annotation} = do
   annotation <- Annotation.checkAnnotation context annotation
   let annotation' = Forall.simplify annotation
-  expression <- Definition4.checkAnnotation context operatorPosition annotation $
+  expression <- Definition4.checkAnnotation context annotation $
     \context typex -> check context typex expression
   (typex', instanciation) <- instanciate context operatorPosition annotation'
   Unify.unify context operatorPosition typex typex'
@@ -556,6 +559,7 @@ check context typex Semantic.RunST {startPosition, imperative} = do
         ForallOver
           { parameters = Strict.Vector.singleton Core.typex,
             constraints = Value {levity = Levity.lazy},
+            equations = Strict.Vector.empty,
             result = Core.Constructor Type2.ST # state # Shift0.map Shift0.Shift typex
           }
   imperative <- generalize context startPosition scheme imperative

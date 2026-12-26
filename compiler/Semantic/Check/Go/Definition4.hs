@@ -58,7 +58,6 @@ import Syntax.Position (Position)
 
 checkAnnotation ::
   Context s scope ->
-  Position ->
   Solved.Scheme Position Check scope ->
   ( Context s (Local ':+ scope) ->
     Unify.Type s (Local ':+ scope) ->
@@ -67,16 +66,17 @@ checkAnnotation ::
   ST s (Unify.Solve s (Simple.TypeLambdaOver typex scope))
 checkAnnotation
   context
-  position
   Solved.Scheme
-    { parameters,
+    { startPosition,
+      parameters,
       constraints,
       result
     }
   go =
     do
       let typex = Substitute.Type.logical $ Simple.simplify result
-      context <- Solved.Scheme.augmentNominal position parameters constraints Mask.Runtime context
+      -- What the signature says is said where it is written.
+      context <- Solved.Scheme.augmentNominal startPosition parameters constraints Mask.Runtime context
       definition <- go context typex
       pure $ do
         definition <- definition
@@ -168,7 +168,7 @@ check position Solve {solve, logical, solved} reflection information = \case
                     marshalled <- Foreign.callThrough (Builtin.index pure content) foreignPosition target symbol (Forall.simplify scheme)
                     marshalled `seq` pure (Tree.Definition3.Label info (Definition2.Exported call {Definition2.marshalled = Just marshalled} exported))
                   _ -> pure definition
-                definition <- checkAnnotation context position scheme $ \context typex ->
+                definition <- checkAnnotation context scheme $ \context typex ->
                   Definition3.checkManual position context typex definition
                 definition <- solve definition
                 case solved of

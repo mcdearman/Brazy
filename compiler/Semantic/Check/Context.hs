@@ -19,6 +19,7 @@ import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Vector (Vector)
 import qualified Data.Vector as Vector
 import qualified Semantic.Check.Instanciate.Data as DataInstance
+import Semantic.Check.Warning (Warning)
 import Semantic.Check.Binding.Local (Equality (Expanding, Grouping, Late), LocalBinding, shiftEquality)
 import qualified Semantic.Check.Binding.Local as LocalBinding
 import Semantic.Check.Simple.Data as Simple.Data (instanciateMark)
@@ -66,7 +67,10 @@ data Context s scope = Context
     -- | Whether a definition with no signature may be made to require
     -- something of a type it is generalized over, as the Haskell report
     -- has it for functions. @NoConstrainedGeneralisation@ turns it off.
-    generalising :: !Bool
+    generalising :: !Bool,
+    -- | Where what is warned of is kept, for the whole program: see
+    -- "Semantic.Check.Warning".
+    warnings :: !(STRef s [Warning])
   }
 
 -- |
@@ -92,7 +96,7 @@ postponed Context {equalities} = case [waiting | Late waiting <- equalities] of
 -- |
 -- Check something that definitions inside it may be put off to the end of.
 postponing :: Context s scope -> (Context s scope -> ST s a) -> ST s a
-postponing Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} check = do
+postponing Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} check = do
   waiting <- newSTRef []
   result <-
     check
@@ -102,7 +106,8 @@ postponing Context {termEnvironment, localEnvironment, typeEnvironment, equaliti
           typeEnvironment,
           equalities = Late waiting : equalities,
           defaulting,
-          generalising
+          generalising,
+          warnings
         }
   let finish =
         readSTRef waiting >>= \case
@@ -123,7 +128,7 @@ instance Shift0.ContraFunctor (Context s) where
 -- |
 -- The context one scope further out.
 outward :: Context s (scope ':+ scopes) -> Context s scopes
-outward Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
+outward Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
     Context
       { termEnvironment = Shift0.unshift termEnvironment,
         localEnvironment = Shift0.unshift localEnvironment,
@@ -133,23 +138,27 @@ outward Context {termEnvironment, localEnvironment, typeEnvironment, equalities,
         equalities = mapMaybe Unify.lowerEquality equalities,
         -- They are types of the module's, which are there further out too.
         defaulting = map (fromMaybe (error "bad default") . Type2.partialUnshift Nothing) defaulting,
-        generalising
+        generalising,
+        warnings
       }
 
 globalBindings ::
   forall s.
+  -- | Where what is warned of is kept.
+  STRef s [Warning] ->
   -- | For each module, the names for types as they were written.
   Vector (Vector (Maybe (Synonym.Synonym Resolve Scope.Global))) ->
   Vector (Module (ST s) Group Check Scope.Global) ->
   Context s Scope.Global
-globalBindings sources modules =
+globalBindings warnings sources modules =
   Context
     { termEnvironment = Term.Global $ termBindings <$> modules,
       localEnvironment = Local.Global,
       typeEnvironment = Type.Global $ Vector.zipWith typeBindings sources modules,
       equalities = [],
       defaulting = Default.standard,
-      generalising = True
+      generalising = True,
+      warnings
     }
   where
     termBindings Module {declarations = Declarations {terms}} =
@@ -185,7 +194,7 @@ localBindings ::
   Context s (Scope.Declaration ':+ scope)
 localBindings
   sources
-  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising}
+  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings}
   Declarations {terms, types, typeExtras, dataInstances, classInstances} =
     Context
       { termEnvironment = Term.Declaration termBindings termEnvironment,
@@ -193,7 +202,8 @@ localBindings
         typeEnvironment = Type.Declaration typeBindings typeEnvironment,
         equalities = shiftEquality <$> equalities,
         defaulting = shiftDefaulting defaulting,
-        generalising
+        generalising,
+        warnings
       }
     where
       termBindings = TermBinding.local <$> terms
@@ -212,14 +222,15 @@ groupTermBindings ::
   Vector (Unify.Type s scope) ->
   Context s scope ->
   Context s (Scope.GroupTerm ':+ scope)
-groupTermBindings used declarations Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
+groupTermBindings used declarations Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
   Context
     { termEnvironment = Term.GroupTerm termBindings termEnvironment,
       localEnvironment = Local.GroupTerm localEnvironment,
       typeEnvironment = Type.GroupTerm typeEnvironment,
       equalities = shiftEquality <$> equalities,
       defaulting = shiftDefaulting defaulting,
-      generalising
+      generalising,
+      warnings
     }
   where
     termBindings = TermBinding.group used <$> declarations
@@ -237,14 +248,15 @@ groupTypeBindings
   positions
   labels
   declarations
-  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising} =
+  Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings} =
     Context
       { termEnvironment = Term.GroupType termEnvironment,
         localEnvironment = Local.GroupType localEnvironment,
         typeEnvironment = Type.GroupType typeBindings typeEnvironment,
         equalities = shiftEquality <$> (Grouping (zip (Vector.toList outside) (Vector.toList declarations)) : equalities),
         defaulting = shiftDefaulting defaulting,
-        generalising
+        generalising,
+        warnings
       }
   where
     typeBindings = Vector.zipWith3 TypeBinding.group positions labels declarations

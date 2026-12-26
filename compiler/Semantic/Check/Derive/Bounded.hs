@@ -14,12 +14,11 @@ import Data.Foldable (toList)
 import qualified Data.Vector.Strict as Strict.Vector
 import Error (derivingNonEnum)
 import Semantic.Check.Instanciate.Constructor (ConstructorInstance (..))
-import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Context (Context)
 import Semantic.Check.Instanciate.Data (DataInstance (..))
 import Semantic.Check.Instanciate.Entry (entry)
 import Semantic.Check.Simple.Data (instanciateApart)
-import qualified Semantic.Check.Temporary.Pattern as Apart (within)
+import qualified Semantic.Check.Temporary.Pattern as Apart (building, within)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Index.Constructor as Constructor
 import qualified Semantic.Index.Local as Local
@@ -54,8 +53,9 @@ bound bound context position typeIndex datax = do
                 Min -> 0
                 Max -> length constructors - 1
               constructor = constructors Strict.Vector.! constructorIndex
+          made <- Apart.building "Bounded" context position datay constructor
           pure $ do
-            info <- ConstructorInfo.solve context $ ConstructorInstance.info constructor
+            info <- ConstructorInfo.solve context made
             pure $
               Expression.simplifyConstructorExact
                 Constructor.Index
@@ -65,10 +65,11 @@ bound bound context position typeIndex datax = do
                 info
                 Strict.Vector.empty
       | [constructor@ConstructorInstance {entries}] <- toList constructors -> do
+          made <- Apart.building "Bounded" context position datay constructor
           inside <- Apart.within context position datay (shift typeIndex) constructor
           evidences <- traverse (Unify.constrain inside position Type2.Bounded . entry) entries
           pure $ do
-            info <- ConstructorInfo.solve context $ ConstructorInstance.info constructor
+            info <- ConstructorInfo.solve context made
             evidences <- traverse (Unify.solveEvidence context position) evidences
             let argument evidence = case bound of
                   Min -> Expression.minBound evidence

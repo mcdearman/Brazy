@@ -59,10 +59,10 @@ check key solve reflection information Instance {startPosition, clause, definiti
                       Core.ForallOver
                         { parameters = TypePattern.typex' <$> parameters,
                           constraints = Inferred.get needed,
+                          equations = fmap (\(left, right) -> (Core.Type.simplify left, Core.Type.simplify right)) equated,
                           result =
                             Core.Instance
-                              { types = Strict.Vector.fromList [Type.Variable $ Local.Local i | i <- [0 .. length parameters - 1]],
-                                equated = fmap (\(index, typex) -> (index, Core.Type.simplify typex)) equated
+                              { types = Strict.Vector.fromList [Type.Variable $ Local.Local i | i <- [0 .. length parameters - 1]]
                               }
                         }
           }

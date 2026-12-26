@@ -25,7 +25,6 @@ import Data.Text.Lazy.Builder (fromString, toLazyText)
 import qualified Data.Vector.Strict as Strict.Vector
 import Error (cannotDerive)
 import Semantic.Check.Instanciate.Constructor (ConstructorInstance (..))
-import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import Semantic.Check.Context (Context)
 import Semantic.Check.Instanciate.Data (DataInstance (..))
 import Semantic.Check.Derive.Show (printConstructor, printField)
@@ -33,7 +32,7 @@ import Semantic.Check.Instanciate.Entry (entry)
 import Semantic.Tree.Info.Constructor (ConstructorInfo)
 import Semantic.Check.Simple.Data (instanciateApart)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
-import qualified Semantic.Check.Temporary.Pattern as Apart (within)
+import qualified Semantic.Check.Temporary.Pattern as Apart (building, within)
 import qualified Semantic.Index.Constructor as Constructor (Index (..), cons, nil, tuple)
 import qualified Semantic.Index.Evidence as Index.Evidence
 import qualified Semantic.Index.Local as Local
@@ -175,11 +174,12 @@ readsPrec context position typeIndex datax = do
   let unify place typex = Unify.unify context position typex (Core.Variable $ Local.Local place)
   sequence_ $ zipWith unify [0 ..] (toList types)
   let generate index constructorx@ConstructorInstance {name, syntax, entries} = do
+        made <- Apart.building "Read" context position datay constructorx
         inside <- Apart.within context position datay (shift typeIndex) constructorx
         evidence <- traverse (Unify.constrain inside position Type2.Read . entry) (toList entries)
         pure $ do
           evidence <- traverse (Unify.solveEvidence context position) evidence
-          info <- ConstructorInfo.solve context $ ConstructorInstance.info constructorx
+          info <- ConstructorInfo.solve context made
           let printed infixed = unpack $ toStrict $ toLazyText $ printConstructor infixed name
               expect = map Expect
               (past, steps) = case syntax of

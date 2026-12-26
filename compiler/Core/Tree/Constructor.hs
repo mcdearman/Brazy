@@ -11,7 +11,11 @@ import Core.Tree.Entry (EntryF)
 import qualified Core.Tree.Entry as Entry
 import Core.Tree.Type (Type)
 import qualified Core.Tree.Type as Type
+import Data.Foldable (toList)
+import Data.Maybe (fromMaybe)
 import qualified Data.Vector.Strict as Strict
+import qualified Semantic.Index.Local as Local
+import Semantic.Scope (Environment ((:+)), Local)
 import qualified Semantic.Index.Type2 as Type2
 import Data.Void (Void)
 import qualified Semantic.Shift as Shift
@@ -134,3 +138,29 @@ simplify = \case
                 arguments = Type.simplify <$> arguments
               }
       }
+
+-- |
+-- A type in a constructor's own variables, said in the variables of the
+-- type it makes, of which there are as many as given. A variable that the
+-- constructor gives the type bare is the type's parameter at the first
+-- place it gives it there; any other comes after the parameters. A
+-- constructor that is not declared with its whole type has the type's
+-- parameters for its variables already.
+inParameters :: Int -> Shape (Local ':+ scope) -> Type (Local ':+ scope) -> Type (Local ':+ scope)
+inParameters count = \case
+  Ordinary -> id
+  Indexed {arguments} -> rename
+    where
+      bare = reverse $ foldl settle [] (zip [0 ..] (toList arguments))
+      settle :: [(Int, Int)] -> (Int, Type (Local ':+ scope)) -> [(Int, Int)]
+      settle seen (place, argument) = case argument of
+        Type.Variable (Local.Local index)
+          | index `notElem` map fst seen -> (index, place) : seen
+        _ -> seen
+      place index = fromMaybe (count + index) (lookup index bare)
+      rename = \case
+        Type.Variable (Local.Local index) -> Type.Variable (Local.Local (place index))
+        Type.Call function argument -> Type.Call (rename function) (rename argument)
+        Type.Function argument result -> Type.Function (rename argument) (rename result)
+        Type.Type universe -> Type.Type (rename universe)
+        typex -> typex

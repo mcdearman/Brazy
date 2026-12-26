@@ -859,20 +859,108 @@ The order to take it in:
         needed of it is what it requires. `Eq` and `Ord` look at two values
         with the evidence of the first, so a constructor that hides a type
         and requires something cannot be compared (test `derive-required`)
-  - [ ] What is not done. The other classes are not derived for a type
-        with a constructor that requires a class: `Read`, `Enum`, `Bounded`
-        and `Ix` would make values, and have to give the evidence, and
-        `Functor` and the rest would make them at other types. A branch
-        that cannot be reached is taken without a word, where GHC warns.
-        Where that is found is plain: making a type that is matched the
-        same as what a constructor makes (`Semantic.Unify.refine`) meets
-        two types that cannot be the same. But the checker has no way to
-        say anything but an error: it is cells checked when first needed,
-        across every module, and a warning would have to be kept with what
-        is checked and gathered where the compiler reports. Types required
-        to be the same in the type of a function, a class or an instance
-        are not read: that is its own feature, and needs a type with a
-        `forall` to carry what is required to be the same
+  - [x] The other classes, for a type with a constructor that requires a
+        class (test `derive-constrained`; bad tests `DeriveRequiredLast`,
+        `DeriveMadeIndexed`, `DeriveMadeHidden`, `DeriveRequiredMissing`).
+        The decision is made per class by what its derived code does with
+        a constructor. Code that only looks at a value (`Show`, `Eq`,
+        `Ord`, as before, and `Foldable`) takes it apart and needs nothing
+        the constructor requires, or uses the evidence the value holds.
+        Code that makes a value (`Read`, `Bounded`, `Enum`, `Ix`'s way
+        back, `Functor`, `Traversable`) has to give the constructor its
+        evidence, and has none of its own: it asks the instance for it
+        (`Semantic.Check.Temporary.Pattern.building`). So an instance from
+        a `deriving` clause of these classes requires what each
+        constructor requires, beside what the fields need, and one written
+        on its own line has to say so or is refused (`ConstraintError`).
+        This is sound when the evidence the instance has is the evidence
+        the constructor needs, which holds when the constructor makes the
+        type at the type's own parameters. So derived code refuses
+        (`CannotDerive`) to make a value with a constructor that makes its
+        type at types of its own choosing (`Number :: Int -> Number Int`),
+        hides a type, or says two types are the same: it would make a
+        value of a type nothing says, or of the wrong type. Master took
+        `deriving (Read)` for such a constructor, and `read "Number 3" ::
+        Number Bool` gave a value of the wrong type; that is now refused.
+        `Functor` and `Traversable` make the constructor again at another
+        last parameter, so they are refused where it requires something of
+        the last parameter (`fmap show (Shown x)` would need `Show` of the
+        new type, which nothing gives) or of a type it hides; a
+        requirement of the other parameters is fine
+        (`Keyed :: Ord k => k -> a -> Keyed k a` derives all three).
+        Alternatives: Read and Bounded could pick the constructor's evidence
+        from a context made at the result type, which is the same as what
+        is done here for an ordinary constructor; refusing the whole class
+        for any constructor with a context, as before, was the other way.
+        A field of a constructor declared with its whole type is now read
+        in the type's parameters by `Functor` too
+        (`Core.Tree.Constructor.inParameters`, shared with what an instance
+        from a clause requires): `data P a where P :: l -> a -> a -> P a`
+        derived `Foldable` that folded the wrong fields before
+- [x] Warnings from the checker, and a warning for a branch that can never
+      be reached (G2), as GHC's `-Winaccessible-code` has it. The checker
+      is cells checked when first needed, across every module
+      (`Graph.Topological`), so it cannot stop to say anything. The cells
+      now share one list to put warnings in (`loebCollecting`, reached
+      through the context's `warnings`), and checking gives back the
+      modules and that list (`Semantic.Check.Go.Module.check`). The list is
+      read when it is first looked at, so `Main` looks at it once the
+      modules are checked through: after `--check`, beside the warnings of
+      Sequent for a native program or an object, after the LLVM for a whole
+      program, and when a program run on AxCut ends. Warnings are said in
+      the order of where they are, each once (`Semantic.Check.Warning`).
+      A match on a constructor warns where the type it makes and the type
+      of what is matched cannot be the same (`Semantic.Unify.refined`: two
+      different type constructors, or a variable that would be a type it is
+      part of), and so does a written signature whose equality constraints
+      cannot hold, `(Int ~ Bool) =>` (test `gadt-unreachable`; tools/test.sh
+      checks that each line marked "never" there is warned of and nothing
+      else)
+  - Decisions. A warning is not an error and stops nothing; there is no
+    flag to turn one into an error or off. An equation in an instance's
+    method or an annotation that cannot hold is not warned of: only what a
+    signature of a declaration says (a class's method can be meant for only
+    some instances). Derived instances look at every constructor and warn of
+    nothing. A list shared by the cells was chosen over keeping warnings in
+    each checked declaration, which would have meant a field in every kind
+    of checked tree that holds a match, for the same result
+- [x] Equality constraints, `(a ~ b) =>`, in the type of a function, a
+      local binding, a class's method, an instance, an annotation, an
+      argument's scheme and a field's scheme, checked as the GHC paper
+      Freddy pointed to has it (gadt-pldi.pdf; OutsideIn): equalities a
+      signature gives are in scope, and wanted ones are solved by
+      unification. A
+      scheme in Core (`Core.Tree.Forall`) carries its `equations` beside
+      its constraints. They need no evidence, so nothing is passed for
+      them at run time and a function that requires only equalities is a
+      plain value. Where the scheme is used (`Semantic.Unify.Forall
+      .instanciate`), the two sides are made the same, at the fresh
+      unknowns the scheme is used at: wanted equalities are solved by
+      unification. Where something is checked against the scheme
+      (`Semantic.Check.Scheme.augmentGeneral`), each equation is taken
+      apart as a match on a GADT constructor is (`Semantic.Unify.refine`)
+      into what it says of each rigid variable, and that is put among the
+      givens of the context, which unification and class solving already
+      consult. An instance's equalities went the same way: the old form,
+      a parameter on one side only, became a special case of the scheme's
+      equations, so `instance ([a] ~ [Int]) => C (Box a)` works too. Two
+      schemes are the same only if they say the same equations alike
+      (test `equality-constraints`; bad tests `Equality*`)
+  - Decisions. A class's own context may not hold an equality (new error
+    `SuperclassEquality`): a class has one parameter, and nothing but it
+    may be in its context, so an equality there could only fix the class
+    to one type. GHC needs superclass equalities for classes of several
+    parameters and type families, which Brazy has neither of. A given
+    equality that cannot hold, `(Int ~ Bool) =>`, or that holds a type in
+    itself, `(a ~ [a]) =>`, is taken: nothing is learnt from it, and its
+    body could only be used where the equality is wanted, which fails.
+    GHC takes these too and warns that the code cannot be reached. Two
+    schemes with equations are the same only when the equations are
+    written alike, in the same order; GHC would compare what they entail.
+    The alternative to carrying equations in Core was to substitute them
+    away when a signature is read, which works for a function's own
+    variables but not for a class's parameter in a method or a variable
+    from outside
 - [x] The kind of `Core.Tree.Expression`. The check stopped there with
       "cyclical type checking". Types defined by each other across modules
       that import each other are checked without trouble in the small
@@ -920,9 +1008,8 @@ The order to take it in:
       instance requires with evidence (`Prerequisites`, in
       `Core.Tree.Constraints`): where the instance is used, what the type
       is given is made that type, and inside the instance the parameter is
-      known to be it. Types required to be the same anywhere else, in the
-      type of a function or of a class, are still not read (test
-      `instance-equality`)
+      known to be it. The equality constraints item above makes this a
+      case of what any scheme does (test `instance-equality`)
 - [ ] Instances the library lacks. `Data.Functor.Identity` and
       `Data.Functor.Compose` have theirs now, and work. `Data.Map`,
       `Data.Set` and `Data.Vector` have instances that are placeholders,

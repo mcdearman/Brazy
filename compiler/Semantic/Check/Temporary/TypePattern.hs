@@ -29,7 +29,7 @@ data TypePattern s scope = TypePattern
   }
 
 augment :: Strict.Vector (TypePattern s scope) -> Context s scope -> Context s (Local ':+ scope)
-augment scheme Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising}
+augment scheme Context {termEnvironment, localEnvironment, typeEnvironment, equalities, defaulting, generalising, warnings}
   | scheme <- Strict.Vector.toLazy scheme =
       Context
         { termEnvironment = Term.Local termEnvironment,
@@ -37,7 +37,8 @@ augment scheme Context {termEnvironment, localEnvironment, typeEnvironment, equa
           typeEnvironment = Type.Local typeEnvironment,
           equalities = shiftEquality <$> equalities,
           defaulting = shiftDefaulting defaulting,
-          generalising
+          generalising,
+          warnings
         }
   where
     wobbly

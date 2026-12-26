@@ -9,7 +9,7 @@
 module Semantic.Check.Go.InstanceDefinition2 where
 
 import qualified Core.Tree.Type as Levity (lazy)
-import Control.Monad (filterM)
+import Control.Monad (filterM, foldM)
 import Control.Monad.ST (ST)
 import qualified Core.Builtin as Builtin
 import Core.Substitute (Category (SubstituteLocal))
@@ -19,7 +19,7 @@ import Core.Tree.ClassExtra (ClassExtra (..))
 import qualified Core.Tree.Constraint as Core (Constraint, ConstraintF (..))
 import qualified Core.Tree.Constraint as Core.Constraint (argument)
 import qualified Core.Tree.Constraints as Core.Constraints (ConstraintsF (..), simplify)
-import qualified Core.Tree.Constructor as Core.Constructor (Asked (..), Constructor, ConstructorF (..), Shape (..))
+import qualified Core.Tree.Constructor as Core.Constructor (Asked (..), Constructor, ConstructorF (..), Shape (..), inParameters)
 import qualified Core.Tree.Data as Core.Data (Data (..), DefinitionF (..))
 import qualified Core.Tree.Entry as Core.Entry (EntryF (..))
 import qualified Core.Tree.Data as Core (Data)
@@ -27,7 +27,7 @@ import qualified Core.Tree.Evidence as Core (Evidence)
 import qualified Core.Tree.Evidence as Core.Evidence
 import Core.Tree.EvidenceSet (EvidenceSet (..))
 import Core.Tree.Forall (ForallOver)
-import qualified Core.Tree.Forall as Core (ForallOver (..))
+import qualified Core.Tree.Forall as Core (ForallOver (..), both)
 import qualified Core.Tree.Instanciation as Core (StrategyF (..))
 import qualified Core.Tree.Instanciation as Core.Instanciation
 import Core.Tree.Type ((#), (-#>))
@@ -39,7 +39,6 @@ import qualified Core.Tree.TypeLambda as Core (TypeLambdaOver (..))
 import qualified Core.Type.Substitute as Substitute.Type
 import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (toList)
-import Data.Maybe (fromMaybe)
 import qualified Data.Map as Map
 import Data.STRef (modifySTRef, newSTRef, readSTRef)
 import Data.Functor.Identity (Identity (..))
@@ -47,11 +46,10 @@ import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict
 import qualified Data.Vector.Strict as Strict.Vector
 import Data.Void (Void)
-import Error (cannotDerive, cyclicalTypeChecking, strictDeclaration, unsupportedFeatureEqualityConstraints)
+import Error (cannotDerive, cyclicalTypeChecking, strictDeclaration)
 import qualified Graph.Topological as Topological
 import qualified Semantic.Check.Binding.Type as TypeBinding
 import Semantic.Check.Context (Context (..))
-import Semantic.Check.Binding.Local (Equality (Equality))
 import qualified Semantic.Check.Context as Context
 import qualified Semantic.Check.Derive.Bounded as Bounded
 import qualified Semantic.Check.Derive.Enum as Enum
@@ -150,18 +148,31 @@ requirements Context {typeEnvironment} derived self Core.Data.Data {parameters =
     Just pieces -> do
       found <- for pieces $ \(types, provided) -> do
         found <- within [(shift derived, shift self)] (shift derived) (expand (length typeParameters) types)
+        asked <- pure [Core.Constraint {classx, head = place, arguments = Strict.Vector.empty} | (classx, place) <- provided]
         provided <- concat <$> traverse entailed provided
         let had Core.Constraint {classx, head, arguments} = null arguments && (classx, head) `elem` provided
             kept constraint@Core.Constraint {head}
               | head < length typeParameters = Just constraint
               | otherwise = Nothing
-        pure (traverse kept (filter (not . had) found))
+            -- Derived code that looks at the evidence a value holds needs
+            -- nothing the constructor requires: derived code that does not
+            -- has it from the instance, and code that makes the
+            -- constructor needs what the constructor requires as well.
+            needed
+              | holding = filter (not . had) found
+              | making = asked ++ found
+              | otherwise = found
+        pure (traverse kept needed)
       pure (once [] . reverse . concat <$> sequence found)
   where
     -- A class of types that take an argument is had for everything the
     -- type holds by having it for the types its last parameter is the last
     -- argument of.
     functorial = derived `elem` [Type2.Functor, Type2.Foldable, Type2.Traversable]
+    -- The classes whose derived code looks at a value with the evidence it
+    -- holds, and those whose derived code makes a value with a constructor.
+    holding = derived `elem` [Type2.Show, Type2.Eq, Type2.Ord]
+    making = derived `elem` [Type2.Read, Type2.Bounded, Type2.Enum, Type2.Ix, Type2.Functor, Type2.Traversable]
     expand :: Int -> [Core.Type (Local ':+ scope')] -> [Core.Type (Local ':+ scope')]
     expand count types = do
       typex <- types
@@ -194,31 +205,18 @@ requirements Context {typeEnvironment} derived self Core.Data.Data {parameters =
             ]
       case shape of
         Core.Constructor.Ordinary -> Just (types, [])
-        Core.Constructor.Indexed {asked, equated, arguments}
+        Core.Constructor.Indexed {asked, equated}
           | null equated ->
               Just
                 ( rename <$> types,
-                  [ (Type2.unlocal classx, place index)
-                  | Core.Constructor.Asked {classx, subject = Core.Type.Variable (Local.Local index)} <- toList asked
+                  [ (Type2.unlocal classx, place)
+                  | Core.Constructor.Asked {classx, subject} <- toList asked,
+                    Core.Type.Variable (Local.Local place) <- [rename subject]
                   ]
                 )
           | otherwise -> Nothing
           where
-            -- The constructor's own variables that it gives the type bare,
-            -- each with the first place it gives it.
-            bare = reverse $ foldl settle [] (zip [0 ..] (toList arguments))
-            settle :: [(Int, Int)] -> (Int, Core.Type (Local ':+ scope')) -> [(Int, Int)]
-            settle seen (place, argument) = case argument of
-              Core.Type.Variable (Local.Local index)
-                | index `notElem` map fst seen -> (index, place) : seen
-              _ -> seen
-            place index = fromMaybe (count + index) (lookup index bare)
-            rename = \case
-              Core.Type.Variable (Local.Local index) -> Core.Type.Variable (Local.Local (place index))
-              Core.Type.Call function argument -> Core.Type.Call (rename function) (rename argument)
-              Core.Type.Function argument result -> Core.Type.Function (rename argument) (rename result)
-              Core.Type.Type universe -> Core.Type.Type (rename universe)
-              typex -> typex
+            rename = Core.Constructor.inParameters count shape
     -- The type's own variables in a type.
     variablesOf :: Core.Type (Local ':+ scope') -> [Int]
     variablesOf = \case
@@ -320,19 +318,6 @@ requirements Context {typeEnvironment} derived self Core.Data.Data {parameters =
           Just instancex
       | otherwise = Nothing
 
--- |
--- A parameter that an instance requires to be a type, by its place, with
--- the type. The parameter may be on either side.
-equality ::
-  Type.Type Position Resolve (Local ':+ scope) ->
-  Type.Type Position Resolve (Local ':+ scope) ->
-  Position ->
-  (Int, Type.Type Position Resolve (Local ':+ scope))
-equality left right startPosition = case (left, right) of
-  (Type.Variable {variable = Local.Local index}, typex) -> (index, typex)
-  (typex, Type.Variable {variable = Local.Local index}) -> (index, typex)
-  _ -> unsupportedFeatureEqualityConstraints startPosition
-
 checkHeader ::
   Position ->
   Key scope ->
@@ -381,9 +366,8 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
               [] -> Lazy
               _ -> Constraints (Strict.Vector.fromList kept)
           _ -> pure prerequisites
-        -- A parameter that is required to be a type is taken out of what
-        -- is required: it needs no evidence. It has to be a parameter that
-        -- is said to be a type, on either side.
+        -- That two types are the same is taken out of what is required: it
+        -- needs no evidence.
         case prerequisites of
           Constraints {} -> pure ()
           Lazy -> pure ()
@@ -394,16 +378,19 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
                 ( case [constraint | constraint@Semantic.Constraint {} <- toList wanted] of
                     [] -> Lazy
                     classes -> Constraints (Strict.Vector.fromList classes),
-                  [equality left right startPosition | Semantic.Equality {startPosition, left, right} <- toList wanted]
+                  [(left, right) | Semantic.Equality {left, right} <- toList wanted]
                 )
               levity -> (levity, [])
         prerequisites <- Unsolved.Constraints.check context classes
-        equated <- for equalities $ \(index, typex) -> do
-          let kind = Substitute.Type.shift (Unsolved.typex (parameters Strict.Vector.! index))
-          typex <- Unsolved.Type.check context kind typex
+        equated <- for equalities $ \(left, right) -> do
+          universe <- Unify.fresh Core.universe
+          kind <- Unify.fresh (Core.typeWith universe)
+          left <- Unsolved.Type.check context kind left
+          right <- Unsolved.Type.check context kind right
           pure $ do
-            typex <- typex
-            pure (index, typex)
+            left <- left
+            right <- right
+            pure (left, right)
         parameters <- Unify.runSolve $ traverse (Unsolved.solve outer) parameters
         prerequisites <- Unify.runSolve prerequisites
         equated <- Unify.runSolve $ sequence equated
@@ -617,12 +604,14 @@ checkBody position key Solve {solve} reflection information lookup members =
                           instanciation = Core.Instanciation.monoStrict
                         }
         context <- Scheme.augmentNominalNeeding position parameters prerequisites Mask.Runtime context
-        -- Inside the instance, a parameter that is required to be a type
-        -- is known to be it.
-        context <- pure $ case context of
-          Context {equalities} ->
-            let known (index, typex) = Equality (Local.Local index) (Substitute.Type.logical (Core.Type.simplify typex))
-             in context {equalities = fmap known (toList equated) ++ equalities}
+        -- Inside the instance, what it requires to be the same is known to
+        -- be the same.
+        context <- do
+          let known context@Context {equalities} (left, right) = do
+                let logical = Substitute.Type.logical . Core.Type.simplify
+                learnt <- Unify.refine context position (logical left) (logical right)
+                pure context {equalities = learnt ++ equalities}
+          foldM known context equated
         {-
           instances where the constraints contain the variable in the non head part
           should not kind check, so we should be able to safely ignore them
@@ -634,10 +623,11 @@ checkBody position key Solve {solve} reflection information lookup members =
             let replacements = Substitute.Types $ Strict.Vector.singleton base
                 precategory = SubstituteLocal Shift.Shift replacements Singleton
                 category = Type.Substitute.lift $ Substitute.over precategory
-                substitute Core.ForallOver {parameters, constraints, result} =
+                substitute Core.ForallOver {parameters, constraints, equations, result} =
                   Core.ForallOver
                     { parameters,
                       constraints,
+                      equations = Core.both (Type.Substitute.map category) <$> equations,
                       result = Type.Substitute.map category result
                     }
              in substitute <$> methods
@@ -653,7 +643,7 @@ checkBody position key Solve {solve} reflection information lookup members =
                       Strict.Vector.singleton
                         Core.Constraint {classx = shift classx, head = 0, arguments = Strict.Vector.empty}
                   kind = Core.Type.Type Core.Type.Small
-              inner <- Core.Scheme.augmentAnonymous position (Strict.Vector.singleton kind) given Mask.Runtime context
+              inner <- Core.Scheme.augmentAnonymous position (Strict.Vector.singleton kind) given Strict.Vector.empty Mask.Runtime context
               let parameter = foldl (#) (shift base) (shift <$> reverse before) # Core.Type.Variable (Local.Local 0)
               evidence <- Unify.constrain inner position (shift (shift classx)) (Substitute.Type.logical parameter)
               body <- Unify.runSolve $ Unify.solveEvidence inner position evidence
