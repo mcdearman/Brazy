@@ -28,6 +28,7 @@ import Error
     escapingType,
     maskError,
     occurenceError,
+    strictnessMismatch,
     unificationError,
   )
 import Semantic.Check.Context (Context)
@@ -60,6 +61,9 @@ collect = Generalizable.collect (Naming Mask.Inline)
 
 data Error s where
   Unify :: Context s scope -> Type s scope -> Type s scope -> Error s
+  -- | Two functions that are the same but that one is given its argument
+  -- evaluated, @!a -> b@, and the other is not, @a -> b@.
+  Strictness :: Context s scope -> Type s scope -> Type s scope -> Error s
   Occurs :: Context s scope -> STRef s (Box s scope) -> Type s scope -> Error s
   Mismask :: Context s scope -> Type s scope -> Error s
   Constrain :: Context s scope -> Type2.Index scope -> Type s scope -> [Type s scope] -> Error s
@@ -77,6 +81,13 @@ abort position = \case
     term1 <- Syntax.build . Syntax.print . Semantic.label temporary <$> fabricate Shift.Shift labeled term1
     term2 <- Syntax.build . Syntax.print . Semantic.label temporary <$> fabricate Shift.Shift labeled term2
     unificationError position term1 term2
+  Strictness context term1 term2 -> do
+    unsolved <- nub <$> liftM2 (++) (collect term1) (collect term2)
+    let labeled = zip unsolved [Local.Local i | i <- [0 ..]]
+        temporary = temporaries (length unsolved) context
+    term1 <- Syntax.build . Syntax.print . Semantic.label temporary <$> fabricate Shift.Shift labeled term1
+    term2 <- Syntax.build . Syntax.print . Semantic.label temporary <$> fabricate Shift.Shift labeled term2
+    strictnessMismatch position term1 term2
   Occurs context reference term -> do
     unsolved <- nub <$> collect term
     let labeled = zip unsolved [Local.Local i | i <- [0 ..]]

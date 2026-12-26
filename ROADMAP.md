@@ -2872,14 +2872,8 @@ newtypes and even more with PTIAT".
       makes the expression the type wanted is a coercion that is put
       around it once types are worked out:
 
-      - a strict function where a lazy one is wanted becomes
-        `\x -> f x`, where the call evaluates `x` first as any call of a
-        strict function does, so `map strictF xs`, `strictF . g`,
-        `zipWith add` and `foldr add 0` work, and an element is evaluated
-        only when the function is applied to it;
-      - a lazy function where a strict one is wanted is used as it is,
-        since a value that is already evaluated is a value that may not
-        have been;
+      - a strict function where a lazy one is wanted, and a lazy one
+        where a strict one is wanted, are refused (see below);
       - a parameter with a `forall` wanted at another scheme: the scheme
         the function wants is taken with type variables of its own (deep
         skolemisation) and the argument instantiated to fit, so
@@ -2893,15 +2887,29 @@ newtypes and even more with PTIAT".
       Choices made here. A type not known yet to be a function is unified
       with what is found, with nothing put around it, so subsumption never
       guesses a shape and inference is what it was wherever no function
-      type is known. A levity that is not known is unified, as before;
-      only a known lazy levity offered where a known strict one is wanted
-      makes a new function. Eta-expansion is GHC's old deep subsumption,
-      which GHC 9 gave up for simple subsumption because it can change
-      when `seq` sees bottom: `seq (strictF :: Int -> Int) ()` is `()` even
-      if `strictF` is bottom. Brazy takes that cost, since without it a
-      strict function cannot be passed to `map`. Lists, pairs and other
-      type constructors are not looked into: `[strictF]` is not a
-      `[Int -> Int]`.
+      type is known. Eta-expansion is GHC's old deep subsumption, which
+      GHC 9 gave up for simple subsumption because it can change when
+      `seq` sees bottom; here it is only done for a parameter with a
+      `forall`. Lists, pairs and other type constructors are not looked
+      into.
+
+      Strict and lazy functions (Dec 26). PR 150 first made a strict
+      function usable where a lazy one is wanted, by eta-expanding it, so
+      that `map strictF xs` worked, and a lazy one where a strict one is
+      wanted as it was. Freddy (Dec 26, through Chris): "`map strictF xs`
+      being refused seems fine, the types don't match right?" So the two
+      levities of the parameters are made the same instead
+      (`Semantic.Check.Subsume.given`): `!Int -> Int` is not
+      `Int -> Int`, either way round, deep inside a type too. The error
+      says why and suggests the lambda, `\x -> strictF x`, which is a
+      lazy function that calls the strict one and evaluates the element
+      only when it is applied (`Semantic.Unify.Error.Strictness`, still a
+      UnificationError). Tests: `test/bad/check/StrictForLazy.hs`
+      (`useLazy constant`), `LazyForStrict.hs` (`useStrict double`), and
+      `map (\x -> strictF x) xs` and the others written with lambdas in
+      run test `subsumption`. With this, no function is ever made where
+      the program did not write one because of strictness, so `seq` never
+      sees a difference there.
 - [x] P3. Types with a `forall` of their own wherever a type goes, and
       Quick Look. Core has a type `Quantified` for a scheme where a type
       goes: after an arrow, `Int -> forall a. a -> a`, and as what a type

@@ -4,15 +4,18 @@
 -- what makes it one is put around it.
 module Main where
 
--- A strict function where a lazy one is wanted is made a new function that
--- evaluates what it is given when it is called, and not before.
+-- A strict function is not a lazy one, either way round: the types do not
+-- match. A lambda is a lazy function that calls the strict one, and the
+-- call evaluates what it is given then, and not before.
 ignore :: !Int -> Int
 ignore _ = 7
 
 add :: !Int -> !Int -> Int
 add x y = x + y
 
--- A lazy function where a strict one is wanted is used as it is.
+strictF :: !Int -> Int
+strictF x = x + 1
+
 lazyF :: Int -> Int
 lazyF x = x * 2
 
@@ -24,12 +27,9 @@ data Box = Box (Int -> Int)
 open :: Box -> Int -> Int
 open (Box f) = f
 
--- Through what a function gives: a function of two arguments, strict in
--- the second, where a lazy one is wanted.
 lazily :: Int -> Int -> Int
-lazily = add
+lazily x y = add x y
 
--- What a function is given, compared the other way round.
 higher :: ((Int -> Int) -> Int) -> Int
 higher k = k (+ 1)
 
@@ -55,16 +55,17 @@ showing h = h show
 
 main :: IO ()
 main = do
-  print (map ignore [1, 2])
-  print (length (map ignore [undefined, 1]))
-  print (zipWith add [1, 2] [10, 20])
-  print (foldr add 0 [1, 2, 3])
-  print (useStrict lazyF)
-  print (open (Box ignore) 0)
-  print ((ignore . (+ 1)) 3)
+  print (map (\x -> strictF x) [1, 2, 3])
+  print (map (\x -> ignore x) [1, 2])
+  print (length (map (\x -> ignore x) [undefined, 1]))
+  print (zipWith (\x y -> add x y) [1, 2] [10, 20])
+  print (foldr (\x y -> add x y) 0 [1, 2, 3])
+  print (useStrict (\x -> lazyF x))
+  print (open (Box (\x -> ignore x)) 0)
+  print (((\x -> ignore x) . (+ 1)) 3)
   print (lazily 1 2)
-  print (higher wantsStrict)
+  print (higher (\f -> wantsStrict (\x -> f x)))
   print (identities lists)
   print (identities monomorphic)
   putStrLn (showing shows)
-  print (ignore $ 3)
+  print ((\x -> ignore x) $ 3)

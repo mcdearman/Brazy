@@ -70,6 +70,7 @@ module Error
     orderDependentUsage,
     cyclicalImports,
     unificationError,
+    strictnessMismatch,
     nonUniqueConstraints,
     constraintError,
     escapingType,
@@ -475,6 +476,22 @@ orderDependentUsage position =
 cyclicalImports :: Position -> a
 cyclicalImports position =
   errorAt CyclicalImports position $ fromString "unresolvable cyclical imports"
+
+-- |
+-- A strict function, @!a -> b@, where a lazy one, @a -> b@, is wanted, or
+-- the other way round. They are different types, and a lambda makes one
+-- into the other.
+strictnessMismatch :: Position -> Builder -> Builder -> a
+strictnessMismatch position left right =
+  errorAt UnificationError position $ mconcat builders
+  where
+    builders =
+      [ fromString "unification error: couldn't match `",
+        left,
+        fromString "` with `",
+        right,
+        fromString "`: a function that is given its argument evaluated, as !a -> b says, is not one that is given it as it is, a -> b; to use one where the other is wanted, call it in a lambda, as in \\x -> f x"
+      ]
 
 unificationError :: Position -> Builder -> Builder -> a
 unificationError position left right =

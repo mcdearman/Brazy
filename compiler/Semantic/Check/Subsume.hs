@@ -10,12 +10,11 @@
 -- way round, and what it is given the other way round, and each parameter's
 -- scheme says how it is given:
 --
--- * A function given its argument evaluated, @!a -> b@, is wanted where a
---   lazy one, @a -> b@, is. It is made into @\\x -> f x@, where the call
---   evaluates @x@ first, as any call of a strict function does.
---
--- * A lazy function is wanted where a strict one is. It is used as it is:
---   a value that is already evaluated is a value that may not have been.
+-- * A function given its argument evaluated, @!a -> b@, is not one given
+--   it as it is, @a -> b@, either way round: the levities of the two
+--   parameters are made the same. Freddy: "`map strictF xs` being refused
+--   seems fine, the types don't match right?" A lambda, @\\x -> strictF x@,
+--   is a lazy function that calls the strict one, and the error says so.
 --
 -- * A function whose parameter has a @forall@ of its own is wanted where
 --   the parameter is wanted at another type, more or less general. The
@@ -37,6 +36,7 @@ module Semantic.Check.Subsume
   )
 where
 
+import Control.Monad (when)
 import Control.Monad.ST (ST)
 import qualified Core.Substitute as Substitute
 import Core.Tree.Constraints (Constraints, ConstraintsF (..))
@@ -69,6 +69,7 @@ import qualified Semantic.Tree.Expression as Solved (Expression (..))
 import qualified Semantic.Tree.Lambda as Solved.Lambda (Lambda (..))
 import qualified Semantic.Tree.Pattern as Solved.Pattern (Pattern (..))
 import qualified Semantic.Unify as Unify
+import qualified Semantic.Unify.Error as Unify.Error
 import Syntax.Lexer (variableIdentifier)
 import Syntax.Position (Position)
 import Syntax.Variable (Variable (VariableIdentifier))
@@ -162,6 +163,7 @@ functions context position expected actual = do
   actualArrow <- Unify.function actual
   case (expectedArrow, actualArrow) of
     (Just (offered, expectedResult), Just (wanted, actualResult)) -> do
+      strictness context position expected actual offered wanted
       argument <- given context position offered wanted
       result <- subsume context position expectedResult actualResult
       pure $ case (argument, result) of
@@ -176,9 +178,8 @@ functions context position expected actual = do
 
 -- |
 -- What makes the argument a function is called with, as the type wanted of
--- the function says it is given, into what the function found wants. A
--- 'Just' with no steps says that the function has to be made a new one all
--- the same, so that it can evaluate what it is given.
+-- the function says it is given, into what the function found wants. The
+-- two are given it at the same levity.
 given :: Context s scope -> Position -> Unify.Forall s scope -> Unify.Forall s scope -> ST s (Made s scope)
 given context position offered wanted
   | quantified wanted = do
@@ -192,11 +193,8 @@ given context position offered wanted
   | otherwise = case (offered, wanted) of
       (ForallOver {constraints = Value {levity = offeredLevity}}, ForallOver {constraints = Value {levity = wantedLevity}}) -> do
         Unify.mark context position Mask.Known wantedLevity
-        evaluating <- levities offeredLevity wantedLevity
-        made <- taken context position offered (plain wanted)
-        pure $ case made of
-          Nothing | evaluating -> Just (pure (Coercion []))
-          _ -> made
+        Unify.unify context position wantedLevity offeredLevity
+        taken context position offered (plain wanted)
       _ -> taken context position offered (plain wanted)
   where
     opened = \case
@@ -209,20 +207,30 @@ given context position offered wanted
     lazily = \case
       Value {} -> Value {levity = Core.lazy}
       required -> required
-    -- A value offered lazily to a function that wants it evaluated is
-    -- evaluated first. Any other levity that is known will do as it is,
-    -- and one that is not is made the same.
-    levities offeredLevity wantedLevity = do
-      wantedStrict <- Unify.identical wantedLevity Core.strict
-      wantedLazy <- Unify.identical wantedLevity Core.lazy
-      offeredStrict <- Unify.identical offeredLevity Core.strict
-      offeredLazy <- Unify.identical offeredLevity Core.lazy
-      decide wantedStrict wantedLazy offeredStrict offeredLazy
-      where
-        decide wantedStrict wantedLazy offeredStrict offeredLazy
-          | wantedStrict && offeredLazy = pure True
-          | wantedLazy && offeredStrict = pure False
-          | otherwise = False <$ Unify.unify context position wantedLevity offeredLevity
+
+-- |
+-- A function whose parameter is strict where one whose parameter is lazy is
+-- wanted, or the other way round, is refused, with an error that says how
+-- to make one into the other. A levity that is not known yet is made the
+-- same by 'given'.
+strictness ::
+  Context s scope ->
+  Position ->
+  Unify.Type s scope ->
+  Unify.Type s scope ->
+  Unify.Forall s scope ->
+  Unify.Forall s scope ->
+  ST s ()
+strictness context position expected actual offered wanted = case (offered, wanted) of
+  (ForallOver {constraints = Value {levity = offeredLevity}}, ForallOver {constraints = Value {levity = wantedLevity}})
+    | not (quantified wanted) -> do
+        offeredStrict <- Unify.identical offeredLevity Core.strict
+        offeredLazy <- Unify.identical offeredLevity Core.lazy
+        wantedStrict <- Unify.identical wantedLevity Core.strict
+        wantedLazy <- Unify.identical wantedLevity Core.lazy
+        when ((offeredStrict && wantedLazy) || (offeredLazy && wantedStrict)) $
+          Unify.Error.abort position (Unify.Error.Strictness context expected actual)
+  _ -> pure ()
 
 -- |
 -- What makes a value of a type into one of a scheme: the scheme is taken

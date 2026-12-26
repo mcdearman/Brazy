@@ -12,6 +12,7 @@ abort :: Position -> Error s -> ST s a
 
 data Error s where
   Unify :: Context s scope -> Type s scope -> Type s scope -> Error s
+  Strictness :: Context s scope -> Type s scope -> Type s scope -> Error s
   Occurs :: Context s scope -> STRef s (Box s scope) -> Type s scope -> Error s
   Mismask :: Context s scope -> Type s scope -> Error s
   Constrain :: Context s scope -> Type2.Index scope -> Type s scope -> [Type s scope] -> Error s

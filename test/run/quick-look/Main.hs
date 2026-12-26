@@ -50,7 +50,7 @@ main = do
   print (choose 1 'c', choose 2 True)
   print (front 1 "front", back 2 "back")
   print (map (\n -> (n :: Int, n :: Double)) numbers)
-  print (strictF $ 3)
+  print ((\x -> strictF x) $ 3)
   let g = choose 0
   print (g 'x', g False)
   print (use just, use (Just id))
