@@ -131,7 +131,7 @@ module Error
 where
 
 import Control.Exception (Exception, throw)
-import Data.List (intersperse)
+import Data.List (intersperse, nub)
 import Data.Map (Map)
 import qualified Data.Map as Map
 import qualified Data.Text.Lazy as Lazy (Text)
@@ -371,8 +371,11 @@ expected position expect found = errorAt Expected position (mconcat builders)
         fromString " but found ",
         found
       ]
-    tokens = intersperse (fromString ", ") expect
-    many = case expect of
+    -- Two alternatives that start with the same token each expect it, so
+    -- each is said once, where it is first expected.
+    distinct = nub expect
+    tokens = intersperse (fromString ", ") distinct
+    many = case distinct of
       [_] -> mempty
       _ -> fromString "one of "
 

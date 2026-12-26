@@ -2327,7 +2327,30 @@ Planned toggles and TODOs:
       there is no order to get wrong, and so is one whose constructor is an
       operator (`:@`, `:::`), as an operator is: their modules name each of
       their other records in a pragma of its own instead,
-      `{-# UnorderedRecords A, B #-}`
+      `{-# UnorderedRecords A, B #-}`. Dec 26 (recheck): 31 modules that
+      declare records had neither, among them `Core.Arity`, `Status` and
+      `Sequent.FromCore` (whose records of several fields were ordered)
+      and `Core.Tree.Expression`'s `Lambda`; they have it now. The modules
+      that keep a pragma of their own because a record of one field or an
+      operator's is used by position are `Core.Tree.Expression`,
+      `Core.Tree.Evidence`, `Core.Temporary.Definition`,
+      `Graph.StronglyConnected`, `Graph.Topological`, `Semantic.Functor2`,
+      `Semantic.Resolve.Functor2`, `Semantic.Resolve.Binding.Term`,
+      `.Constructor` and `.Type`, `Semantic.Resolve.Canonical`,
+      `Semantic.Shift`, `Semantic.Tree.Body`, `Semantic.Tree.Definition`,
+      `Semantic.Tree.Module`, `Semantic.Unify.Forall` and `Verbose`. The
+      test suite checks it ("Unordered Records" in `tools/test.sh`): a
+      module without the pragma at its top may not declare a record of
+      more than one field that is not an operator and that no pragma of
+      its own names. The `.hs-boot` files, which only GHC reads, follow
+      their modules.
+- [x] A parse error names each token it expected once (Dec 26, recheck).
+      Where two alternatives that the parser tried start with the same
+      token, each said it was expected, so `f :: Int -> )` gave
+      `expected one of "(", "(", "!", "!", "~!"`. `Error.expected` now
+      drops repeats, keeping the order in which they were first expected.
+      Test: `test/bad/parse/ArrowWithoutResult.hs`, whose message "Bad
+      Parse" in `tools/test.sh` checks for repeats.
 - [x] A module may be its body alone, as the report has it: it is then
       `module Main (main) where`. Hazy asked for the header (test
       `headerless-module`, which agrees with GHC)

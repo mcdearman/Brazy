@@ -19,3 +19,5 @@ instance Semigroup (Definition scope)
 
 simplify :: Semantic.Definition Normal Check scope -> Definition scope
 desugar :: Definition scope -> Expression scope
+
+{-# UnorderedRecords Alternative #-}

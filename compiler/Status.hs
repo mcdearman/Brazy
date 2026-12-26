@@ -1,3 +1,4 @@
+{-# LANGUAGE_HAZY UnorderedRecords #-}
 -- |
 -- What the compiler says about what it is doing, in the manner of Cargo and
 -- of Meadow: a line for each thing done, with a bold verb set to the right,

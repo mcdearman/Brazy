@@ -28,6 +28,18 @@ for bad in $(sources test/bad/parse); do
     $HAZY --debug-fail "Expected" --parse "$bad"
 done
 
+# What a parse error says was expected names each token once, however many
+# of the alternatives tried there start with it.
+echo "Checking that a parse error names each token it expected once"
+mkdir -p .test/parse
+$HAZY --parse test/bad/parse/ArrowWithoutResult.hs > .test/parse/expected 2>&1 || true
+said=$(sed -n 's/^.*expected one of \(.*\) but found.*$/\1/p' .test/parse/expected | tr -d '\033' | sed 's/\[[0-9;]*m//g')
+[ -n "$said" ]
+if [ "$(echo "$said" | tr ',' '\n' | sed 's/^ *//' | sort | uniq -d)" != "" ]; then
+    echo "A token was named twice: $said"
+    exit 1
+fi
+
 # Run the bad resolve tests
 echo "=== Bad Resolve ==="
 for bad in $(sources test/bad/resolve); do
@@ -152,6 +164,43 @@ if $HAZY -q test/region-ended --run-axcut 2> .test/region-ended; then
     exit 1
 fi
 grep -q "after the region ended" .test/region-ended
+
+# Every record of more than one field in the compiler is unordered, so that
+# it is matched and made by the names of its fields: its module has the
+# pragma at its top, or names it in a pragma of its own. A record of one
+# field, or one whose constructor is an operator, may be used by where its
+# fields are (see "Use UnorderedRecords throughout the compiler" in
+# ROADMAP.md). Comments are not looked at.
+echo "=== Unordered Records ==="
+for module in $(find compiler -name '*.hs' | sort); do
+    grep -q '^{-# LANGUAGE_HAZY UnorderedRecords #-}' "$module" && continue
+    ordered=$(awk '
+        !/^[ \t]*--/ { text = text " " $0 }
+        END {
+            named = ""
+            for (rest = text; match(rest, /\{-# UnorderedRecords [^#]*#-\}/); rest = substr(rest, RSTART + RLENGTH)) {
+                named = named "," substr(rest, RSTART + 21, RLENGTH - 24)
+            }
+            gsub(/[ \t]/, "", named)
+            named = named ","
+            for (rest = text; match(rest, /[=|][ \t]*[A-Z][A-Za-z0-9_'"'"']*[ \t]*\{[^{}]*\}/); rest = after) {
+                found = substr(rest, RSTART + 1, RLENGTH - 1)
+                after = substr(rest, RSTART + RLENGTH)
+                constructor = found
+                sub(/^[ \t]*/, "", constructor)
+                sub(/[ \t]*\{.*$/, "", constructor)
+                fields = found
+                sub(/^[^{]*\{/, "", fields)
+                count = gsub(/::/, "&", fields)
+                if (match(fields, /^[ \t]*[a-z_][A-Za-z0-9_'"'"']*[ \t]*,[^:]*::/)) count = 2
+                if (count > 1 && index(named, "," constructor ",") == 0) print constructor
+            }
+        }' "$module")
+    if [ -n "$ordered" ]; then
+        echo "$module has records whose fields are ordered: $ordered"
+        exit 1
+    fi
+done
 
 # Check that nothing the packages make can come to hold itself. The test
 # programs are checked in the same way as they are compiled to be checked,
