@@ -133,6 +133,13 @@ data Ur a where
 unrestricted :: Ur a %1 -> (a, a)
 unrestricted (Ur x) = (x, x)
 
+-- A strict parameter, and one with a scheme of its own, may be linear.
+strictly :: !Int %1 -> Int
+strictly n = n
+
+ranked :: (forall b. b -> b) %1 -> (Int, Char)
+ranked f = (f 1, 'c')
+
 main :: IO ()
 main = do
   print (unpair (swap (Pair 1 'c')))
@@ -153,3 +160,4 @@ main = do
     Point {px, py} -> print (px, py)
   print (mapped, map unpair (swappedAll [Pair 1 'a']))
   print (unpair (many 'm'), lollipop 'o', unrestricted (Ur 'u'))
+  print (strictly 3, ranked id)

@@ -2320,7 +2320,8 @@ Planned toggles and TODOs:
       compiler says, above its header, what it is for and where it sits
       (Dec 26: `Verbose`, `Core.Tree.Expression1` and
       `Semantic.Check.Go.Constraints` had none, or a plain comment, and
-      have it now; `Syntax.Linear`, `Sequent.Common` and
+      have it now; `Syntax.Linear` (since replaced by
+      `Semantic.Check.Linear`), `Sequent.Common` and
       `Semantic.Check.Warning`, which came later, have `UnorderedRecords`
       for their records)
 - [x] `forall` is an ordinary name of a term (Dec 26, audit). Hazy's lexer
@@ -2628,38 +2629,187 @@ made, and notes that linear and uniqueness types are not the same thing: a
 linear function promises to use what it is given once, and a unique value
 is one that nothing else holds. Reuse wants the second.
 
-- [x] R1. Linear arrows, checked, changing nothing (README, "Linear
-      Types"). `a %1 -> b` under the `LinearTypes` pragma, lexed as GHC
-      has it: a `%` straight before a `1`, with an arrow after them. The
-      arrow is a `Function` with `linear` set in the syntax, and is resolved
-      as any other, so the LLVM of a program is the same with and without
-      its `%1`s (checked by hand on the `linear-types` test). The check,
-      `Syntax.Linear`, runs on each module's syntax where the pragma is on,
-      before names are resolved: each clause of a function whose signature
-      has a linear arrow, top level or local, uses each linear parameter
-      exactly once in each branch, and what a case takes apart of a linear
-      value is linear in turn (tests `linear-types`, bad tests `Linear*`).
-      Not done, and refused where it is met rather than let through:
-  - A linear name may only be given to a constructor or to a function whose
-    signature, in the same module, is linear in it. A function of another
-    module is not known to be, so the check would have to run after names
-    are resolved, with the signatures of every module, to know it.
-  - A lambda, a local definition, a guard, a do block or a comprehension
-    that uses a linear name is refused. GHC allows a lambda whose own arrow
-    is linear, and a `let` used once; both want the multiplicity of the
-    arrow in the types, so that the checker works it out.
-  - An operator chain of more than two operands, unless every operator is a
-    constructor, since fixities are not known before names are resolved.
-  - Multiplicity polymorphism, `a %m -> b`, and `%Many`.
-  - Classes and instances: a method's signature is not looked at.
-  - A constructor is taken as linear in all its fields, as GHC takes one
-    declared without a signature of its own; one declared with `->` in a
-    GADT is taken as linear too.
+- [x] R1. Linear types, counted by the type checker, changing nothing in
+      the code that is made (README, "Linear Types"). Under the
+      `LinearTypes` pragma an arrow may be written `a %1 -> b`, GHC's
+      `a ⊸ b`, `a %Many -> b`, `a %m -> b` for a multiplicity variable, or
+      `a %(MultMul m n) -> b`. Freddy's notes (Dec 24: wary of linear types
+      changing generation, and linearity is not uniqueness; Dec 26: his
+      `multiplicity :: a %x -> a` example, and "I limit multiplicity to have
+      a closed world of One or Many. This allows boolean unification to be
+      used for type checking linear types") are what this follows. Tests:
+      `linear-types` (every construct, with a module of linear functions,
+      `Pairs`), `linear-multiplicity` (multiplicity polymorphism and
+      inference), round trip tests `MultiplicityProduct` and
+      `MultiplicityBranches`, and bad tests `Linear*` (26 of them).
 
-  Doing it properly is putting the multiplicity in Core's arrow, a type of
-  kind `Multiplicity` that unifies as `One`, `Many` or a variable, and
-  counting uses as the checker goes. Since that would change the type of
-  every function, it is left until it is wanted.
+  *The arrow.* Core's `Function` and `SchemeFunction` carry the arrow's
+  multiplicity, first: `Function multiplicity parameter result`. It is the
+  one thing on the arrow beside the parameter. Strictness and levity stay
+  in the parameter's scheme (`Forall.function`, `!a -> b` is a
+  `SchemeFunction` whose scheme is strict) and representation stays in
+  kinds (PR 167 puts nothing on the arrow). A multiplicity is a type of its
+  own kind, `Multiplicity` (a constant of `Core.Tree.Type`, as `Levity`
+  is), whose only members are `One` and `Many`, built from them with
+  `MultMul` (GHC's name for the product), `MultMin`, `MultXor` and
+  `MultNot`; `GHC.Types`, a new module of the runtime, exports them all,
+  so `import GHC.Types (MultMul)` is the same line in Brazy and in GHC.
+  `a -> b` is `Many`, and the type `(->)` alone is the arrow of `Many`.
+  The kind's two members make a multiplicity a Boolean: `One` false,
+  `Many` true, the product is or, and that one multiplicity is at most
+  another (`One` is below `Many`) is implication, which is the equation
+  `q = MultMul p q`. `Semantic.Unify.Region` does Boolean unification for
+  both of its algebras now, regions and multiplicities, with the same port
+  of Freddy's unifier; one made with an operator goes to it, `One` and
+  `Many` alone are unified as any constructor, so a program's plain
+  arrows cost nothing more than before.
+  - *Alternatives.* A multiplicity in the scheme of the parameter, beside
+    the levity (`Value {levity, multiplicity}`): it would keep `Function`
+    as it was, but a plain `Function` would have to be `Many` and a linear
+    one a `SchemeFunction`, two shapes for one arrow, which is what the
+    brief said to avoid. GHC's `FUN m a b`, a type constructor given the
+    multiplicity: it makes `(->)` partial application and instances on
+    arrows simple, but every pass that takes arrows apart would read
+    `Call (Call (Call FUN m) a) b`. An open kind of multiplicities, with
+    `Zero` or `Affine` among them: not a Boolean, so not solved by this
+    unifier, and Freddy's note is for the closed world.
+
+  *Counting* (`Semantic.Check.Linear`, with what it keeps in
+  `Semantic.Check.Binding.Linear`). The checker counts as it goes, as
+  Linear Haskell does, but splits Linear Haskell's usage environments
+  into what can be known without types and what cannot:
+  - How many times a name is used in each branch is counted with a plain
+    counter per name (the context holds the counters in scope), set back
+    for each branch of a `case`, conditional, guards, multiway `if`, a
+    function's clauses and a lambda case, and joined after: the same
+    count in each, or uneven.
+  - Each use is inside the arguments of some functions. The context holds
+    the multiplicities of the arguments it is inside (`scaled`), and each
+    use asks that their product be at most what the name is bound at. A
+    product of different branches is the greatest of them, so this is
+    Linear Haskell's condition that the sum of the uses is at most the
+    multiplicity, once the count says the name is used once in each
+    branch; where it is used more often, or unevenly, or not at all, what
+    it is bound at has to be `Many`, which `close` asks where its scope
+    ends. Each condition is a Boolean equation, solved by the unifier at
+    once, in the scope it belongs to.
+  - A name bound by a function's parameter is bound at the arrow's
+    multiplicity, and what its pattern names in turn; a field's
+    multiplicity is multiplied in (a field that is not linear is bound at
+    `Many`). A `case` takes what it takes apart at a multiplicity of its
+    own, worked out from what its patterns name, so `case p of (x, ()) ->
+    x` uses a linear `p` once. A local definition (in `let`, `where`, a
+    `do` or a guard) is bound at one of its own, and what it is defined
+    as is inside it, so `let y = x in y` uses `x` once and a local
+    function that holds a linear name may be called once. GHC 9.12 does
+    the same for `let` and `where`.
+  - A pattern of what may be linear has to keep all of it: `_`, a record
+    pattern that leaves a field out, a lazy pattern and `x@p` make it
+    `Many`. What may be used more than once is inside `Many`: a guard or
+    a pattern guard, what comes before and after in a `do` block (the
+    monad's bind is not linear), a comprehension, the base of a record
+    update, what `negate` and `runST` are given; a selector is a plain
+    function.
+  - Where no signature says, arrows are of new unknowns (a lambda's, a
+    lambda case's, a section's, a function's with no signature), worked
+    out and generalized as any type is, so `composed f g x = f (g x)` is
+    worked out to be `(b %m -> c) %k -> (a %n -> b) %(MultMul m s) -> a
+    %(MultMul (MultMul n m) t) -> c` and can be given where a linear
+    composition is wanted. A multiplicity still unknown that has to be at
+    least another is made their product with a new one, the most general
+    answer and the plainest to read (`Region.atMost`). An unknown left
+    over is `Many`. Where `LinearTypes` is off nothing is counted and
+    every new arrow is `Many`, so programs without the pragma check as
+    they did.
+  - A constructor is linear in its fields, as in GHC. A field declared with
+    its type may say otherwise, `C :: a %Many -> T`, and where `LinearTypes`
+    is on a field declared with a plain arrow is not linear, as in GHC; a
+    field of a constructor declared the usual way is always linear.
+  - A function may be used where one of more multiplicity is wanted: a use
+    of a variable or a constructor takes each arrow of what it is, after
+    any number of arguments, to be a new unknown at least what it is
+    (`weakened`; one still to be worked out is left as it is), and
+    subsumption at what a call gives asks the arrow's multiplicity to be
+    at most the one wanted. So `map Just xs` and `map swap ps` are taken,
+    where GHC 9.12 takes the first only.
+  - Class methods are checked against their signatures as any definition
+    is, and an imported function's type says what it is linear in.
+  - *Alternatives.* Usage environments returned by every function of the
+    checker, as GHC and the paper do: each function of 30 modules would
+    give back a map from names to multiplicities, and names are indexes
+    that shift with each scope. Counting in a pass of its own after the
+    checker: the multiplicities of what is applied are only known while
+    the checker works, so unknown multiplicities could not be worked out
+    from uses. A check of the syntax, as R1 first was: it could not see another
+    module's functions, lambdas or local definitions.
+
+  *Generated code.* Nothing is made of a multiplicity once the program is
+  checked: Sequent, AxCut and LLVM take arrows apart as they did. The LLVM
+  of `linear-types` and of `linear-multiplicity` (1.1 MB and 0.8 MB) is
+  byte for byte the same as that of the two programs with every `%1`,
+  `%m`, `%(MultMul m n)`, `%Many` and `⊸` taken out and the pragma line
+  left blank, and the same as master's compiler makes of those;
+  `tools/test.sh` checks the first of these each time it runs.
+
+  *GHC and the closed world.* Freddy's example, `multiplicity :: a %x -> a;
+  multiplicity x = x`, is taken by GHC 9.12.4 (`~/bin/ghc`) as it is by
+  Brazy: it compiles and prints `'c'`. So it is not where the two differ.
+  They differ where a multiplicity is a product. This compiles unchanged
+  in both:
+
+  ```haskell
+  {-# LANGUAGE LinearTypes #-}
+  module Main where
+
+  import GHC.Types (MultMul)
+
+  compose :: (b %m -> c) -> (a %n -> b) -> a %(MultMul m n) -> c
+  compose f g x = f (g x)
+
+  main :: IO ()
+  main = print (compose (+ 1) (* 2) (3 :: Int))
+  ```
+
+  Brazy runs it and prints `7`. GHC 9.12.4 refuses it:
+
+  ```
+  Main.hs:7:13: error: [GHC-25897]
+      * Couldn't match type `n' with `m' arising from multiplicity of `x'
+        `n' is a rigid type variable bound by
+          the type signature for:
+            compose :: forall b (m :: GHC.Types.Multiplicity) c a
+                              (n :: GHC.Types.Multiplicity).
+                       (b %m -> c) -> (a %n -> b) -> a %(MultMul m n) -> c
+  ```
+
+  GHC's solver turns the condition that `x` is used at most at `MultMul m
+  n` into an equation of `m` and `n` and gives up; with `MultMul n m` it
+  refuses it the same way. In the closed world the condition is `MultMul
+  (MultMul n m) (MultMul m n) = MultMul m n`, which holds whatever `m` and
+  `n` are. GHC 9.12.4 also refuses `either' :: (a %m -> b) -> (a %n -> b)
+  -> Bool -> a %(MultMul m n) -> b; either' f g c x = if c then f x else g
+  x` ("Couldn't match type `n' with `m'"), `twice :: (a %m -> b) -> a
+  %(MultMul m m) -> b; twice f x = f x` ("Couldn't match type `m' with
+  `MultMul m m'"), and `linearly = composed` where `composed` has no
+  signature ("Couldn't match type `Many' with `One'": GHC works out no
+  multiplicities for a definition with no signature). Brazy takes all four
+  (test `linear-multiplicity`).
+
+  Not done, or done differently from GHC:
+  - A multiplicity on a `let`, `let %1 x = ...`, is not written: a local
+    definition's is always worked out.
+  - Pattern bindings are lazy, so what one takes apart is at `Many`: the
+    right-hand side a pattern binding's names share is never counted as
+    used, and so has to be `Many`.
+  - A `do` block with a monad whose bind is linear (GHC's `QualifiedDo`)
+    is not known: everything after an action is at `Many`.
+  - The types that Boolean unification works out may be written with
+    `MultMin` and `MultNot`, as regions are with `/\` and `Not`: either'
+    with no signature is worked out to be at `MultMul m (MultMul s (MultMin
+    n (MultNot m)))`, which is `m`, `n` or more, written as the unifier
+    found it.
+  - Mutually recursive local definitions, and the names a pattern binding
+    makes, are not counted as one: they are bound at `Many`.
 
 - [ ] R2. Uniqueness, studied before anything is made of it. No code is
       changed by this step; this is how it would go.
@@ -2731,16 +2881,20 @@ is one that nothing else holds. Reuse wants the second.
 - **Linearity in the type system.** Aith has linear types at the inline level
   (multiplicity on the arrow, as in Linear Haskell) and unique types at the
   runtime level. The linear IR already tracks last use dynamically; types
-  would let the compiler guarantee reuse and drop the count checks. Begun:
-  see "Linearity and uniqueness" above.
+  would let the compiler guarantee reuse and drop the count checks. Linear
+  types are done (R1, Dec 26: multiplicity on Core's arrow, counted by the
+  checker); uniqueness, which reuse wants, is R2. See "Linearity and
+  uniqueness" above.
 - **Boolean unification.** Aith's mechanism for checking linearity and
   regions while keeping principal types. A prerequisite for the item above
   and for regions. Done for regions (B1, B2, Dec 24): `Semantic.Unify.Boolean`
   is a port of Freddy's `Boolean_Unification` (commit 23366bf), stricter and
   writing each answer into its unknown's box in `ST`, and
   `Semantic.Unify.Region` uses it where a region is written with an
-  operator. Not done: linearity, and showing a worked out region more
-  simply than as a sum of products where or and and do not do.
+  operator. Done for linearity too (R1, Dec 26): a multiplicity is `One`
+  or `Many`, so the same unifier works multiplicities out. Not done:
+  showing a worked out region or multiplicity more simply than as a sum of
+  products where or and and do not do.
 - **Representation through kinds.** Extending `Levity` so a type's kind
   decides its runtime representation, which lets unboxed values be typed
   without monomorphization.

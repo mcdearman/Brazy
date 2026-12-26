@@ -122,6 +122,27 @@ for run_dir in test/run/*/; do
     diff "test/run/$run/result" ".test/$run/axcut"
 done
 
+# Linear types change nothing in the code that is made: the LLVM of the
+# linear test programs is the same, byte for byte, with every multiplicity
+# taken out of them and the pragma's line left blank.
+echo "Checking that multiplicities change no code"
+for run in linear-types linear-multiplicity; do
+    mkdir -p ".test/plain/$run"
+    for source in test/run/$run/*.hs; do
+        sed -e 's/ %1 -> / -> /g' -e 's/ %Many -> / -> /g' -e 's/ ⊸ / -> /g' \
+            -e 's/ %[a-z] -> / -> /g' -e 's/ %(Mult[A-Za-z]* [a-z] [a-z]) -> / -> /g' \
+            -e 's/^{-# LANGUAGE LinearTypes #-}$//' -e 's/^import GHC.Types.*$//' \
+            "$source" > ".test/plain/$run/$(basename "$source")"
+    done
+    if grep -q '%\|⊸' .test/plain/$run/*.hs; then
+        echo "A multiplicity was left in $run"
+        exit 1
+    fi
+    $HAZY -q "test/run/$run" --debug-llvm > ".test/plain/$run.linear.ll"
+    $HAZY -q ".test/plain/$run" --debug-llvm > ".test/plain/$run.plain.ll"
+    cmp ".test/plain/$run.linear.ll" ".test/plain/$run.plain.ll"
+done
+
 # A place of a region with memory of its own may not be used after the
 # region has ended. The checker sees to that, and only an unsafe function
 # can do it; the AxCut machine stops a program that does.
