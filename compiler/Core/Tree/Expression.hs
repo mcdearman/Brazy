@@ -67,6 +67,7 @@ import qualified Semantic.Tree.CallHead as Semantic (CallHead (..))
 import Semantic.Tree.Combinators.Inferred (Inferred (..))
 import qualified Semantic.Tree.Declarations as Semantic.Declarations
 import qualified Semantic.Tree.Definition as Semantic (Definition)
+import qualified Semantic.Tree.Definition as Semantic.Definition (Definition (..))
 import Semantic.Tree.Expression (Explicit (Known))
 import qualified Semantic.Tree.Expression as Semantic (Expression (..), Field (..))
 import qualified Semantic.Tree.Info.Constructor as Semantic (ConstructorInfo (..))
@@ -137,6 +138,26 @@ data Expression scope
   | Call
       { function :: !(Expression scope),
         argument :: !(Expression scope)
+      }
+  | -- | A function of the parameters a scheme names, which takes them all at
+    -- once (see 'Type2.Parameters'). What is inside takes them one at a
+    -- time, as so many lambdas one inside the next, as it was checked; it is
+    -- never given them so.
+    Uncurried
+      { uncurriedCount :: !Int,
+        uncurried :: !(Expression scope)
+      }
+  | -- | A function of the parameters a scheme names, given them all at once.
+    -- Where 'together' says so, the function is a use of something whose
+    -- scheme requires something and names parameters, as a declaration's
+    -- may, and the evidence it is taken with is given in the same call as
+    -- the parameters: such a definition is one function of both (see
+    -- "Sequent.FromCore"). Otherwise the function is evaluated to a value,
+    -- which takes the parameters.
+    Saturated
+      { saturated :: !(Expression scope),
+        given :: !(Strict.Vector (Expression scope)),
+        together :: !Bool
       }
   | Join
       { statements :: !(Statements scope)
@@ -265,6 +286,17 @@ instance Substitute.Functor Expression where
       Call
         { function = Substitute.map category function,
           argument = Substitute.map category argument
+        }
+    Uncurried {uncurriedCount, uncurried} ->
+      Uncurried
+        { uncurriedCount,
+          uncurried = Substitute.map category uncurried
+        }
+    Saturated {saturated, given, together} ->
+      Saturated
+        { saturated = Substitute.map category saturated,
+          given = Substitute.map category <$> given,
+          together
         }
     Join {statements} ->
       Join
@@ -708,7 +740,52 @@ instance (Functor arguments, Foldable arguments) => Simplify (Semantic.CallHead 
             (Reverse.fromList $ toList $ fmap simplify arguments)
 
 instance Simplify Semantic.Definition where
-  simplify = Definition.desugar . Definition.simplify
+  simplify = \case
+    -- Equations that take a scheme's parameters are a function that takes
+    -- them all at once. What is inside takes them one at a time, as the
+    -- equations are written.
+    Semantic.Definition.Uncurried {uncurriedCount, clauses} ->
+      Uncurried {uncurriedCount, uncurried = simplify clauses}
+    definition -> Definition.desugar (Definition.simplify definition)
+
+-- |
+-- A function of the parameters a scheme names, given them all at once. What
+-- it is given evaluated, as a parameter of scheme @!a@ is, is evaluated
+-- first, from the left, as the arguments of a function of several such
+-- parameters are, and it is given the values. The evidence of a use of
+-- something whose scheme requires something goes with the parameters (see
+-- 'Saturated').
+saturating :: Expression scope -> [Semantic.Expression Normal Check scope] -> Expression scope
+saturating function arguments = build function [] (map argument arguments)
+  where
+    together = case function of
+      Variable {instanciation = _ Instanciation.::<> Instanciation {}} -> True
+      Method {instanciation = _ Instanciation.::<> Instanciation {}} -> True
+      _ -> False
+    argument = \case
+      Semantic.Evaluated {representation, evaluated} -> (Just representation, simplify evaluated)
+      Semantic.EvaluatedAt {} -> error "a scheme's parameter at a levity that is a variable"
+      given -> (Nothing, simplify given)
+    build :: Expression scope' -> [Expression scope'] -> [(Maybe Representation, Expression scope')] -> Expression scope'
+    build function done = \case
+      [] -> Saturated {saturated = function, given = Strict.Vector.fromList (reverse done), together}
+      (Nothing, given) : rest -> build function (given : done) rest
+      (Just representation, forced) : rest ->
+        Join
+          { statements =
+              Statements.LetStrict
+                { representation,
+                  forced,
+                  body =
+                    Statements.Done
+                      { done =
+                          build
+                            (shift function)
+                            (monoVariable (Representation.strictly representation) Term.SimpleDeclaration : map shift done)
+                            [(kept, shift given) | (kept, given) <- rest]
+                      }
+                }
+          }
 
 instance Simplify Semantic.RightHandSide where
   simplify rightHandSide =
@@ -999,6 +1076,8 @@ instance Simplify Semantic.Expression where
   simplify = \case
     Semantic.CallHead {callHead} -> simplify callHead
     Semantic.Call {function, argument} -> apply (simplify function) argument
+    Semantic.Saturated {saturated, saturatedArguments} -> saturating (simplify saturated) (toList saturatedArguments)
+    Semantic.Uncurried {uncurriedCount, uncurried} -> Uncurried {uncurriedCount, uncurried = simplify uncurried}
     Semantic.Record {constructor, constructorInfo = Solved constructorInfo, fields} ->
       simplifyConstructorExact constructor constructorInfo arguments
       where
@@ -1234,4 +1313,4 @@ instance Simplify Semantic.Expression where
             arguments = Strict.Vector.empty
           }
 
-{-# UnorderedRecords Variable, Constructor, Selector, Method, Integer, Let, Lambda, Call, Wrap, Unwrap, ForeignExport #-}
+{-# UnorderedRecords Variable, Constructor, Selector, Method, Integer, Let, Lambda, Call, Uncurried, Saturated, Wrap, Unwrap, ForeignExport #-}

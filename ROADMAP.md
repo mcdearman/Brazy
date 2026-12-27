@@ -3568,35 +3568,71 @@ newtypes and even more with PTIAT".
       scale z = factor * z            -- map (scale 10) [1, 2, 3]
       ```
 
-      Design calls. A named parameter is a parameter of the function, after
-      the evidence for the context and before any parameter the scheme's
-      type has, so to the rest of the program `f`'s type is
-      `forall a. Num a => a -> a -> a`: callers give the parameters
-      positionally, in the order the scheme names them, and may give fewer
-      (they are curried in the source, as any function is). That is what
-      "already uncurried at run time" buys: the parameters sit beside the
-      dictionaries, so a known call that gives them all is one call (the
-      Sequent's uncurrying, M5), with no closure between the evidence and
-      the values. Each parameter has a scheme of its own, as any argument
-      may: `(x :: !Int)` is given evaluated, `(f :: forall b. b -> b)` is
-      polymorphic, `(x :: ~!s a)` is at a levity. The definition binds them
-      by name: a definition of something whose signature names parameters
-      gets them as its first parameters, in every equation, so they are in
-      scope in guards and `where` as any parameter is, and the equation may
-      take more parameters after them. A class's default definition binds
-      them too. An instance does not say its method's signature again, so
-      it takes them as ordinary parameters, by position. The context ends
-      with `.` as Freddy wrote it, or with `=>`. A context of named
-      parameters alone, `(x :: Int). Int`, is not the by-name `() =>`: the
-      value is a function of its parameters, by need. Callers cannot give
-      them by name (`f {x = 1}`): naming at the call is left out, since
-      order is what the run time uses and records already name things.
-      Only a declaration's signature may name parameters, not an annotated
-      expression or a field, since only a definition can bind them. Without
-      the pragma a named parameter is refused (UnsupportedFeature) though no
-      Haskell 2010 program could be read differently, because Freddy called
-      this "a future thing for me to test", so it is an experiment that
-      must be asked for.
+      Reworked after Freddy's note of Dec 27: "the whole point is that type
+      schemes are uncurried, so they're a great place to bolt-on support for
+      multi-argument functions". The first version made the parameters
+      ordinary curried arrows (`f`'s type was `forall a. Num a => a -> a ->
+      a`), so it was sugar. Now they belong to the scheme, as what it
+      requires does, and a function of them is one function of all of them.
+
+      Design calls:
+
+      - Type. A scheme that names parameters gives a `Parameters n t`, a
+        builtin around the function `t` it would be with arrows, whose
+        first `n` arrows are the parameters: `f :: forall a. Num a =>
+        Parameters 2 (a -> a -> a)`. It is not a function type, so it never
+        unifies with one, and errors show it as `(_ :: a, _ :: a). a`.
+        Alternatives: a new type former with a list of parameter schemes
+        (more code in every pass over types, no gain), a builtin unboxed
+        tuple as the one argument (struct kinds, and a hidden type in
+        every error), or parameters as a kind of constraint (the solver and
+        every place a context goes would have to refuse them).
+      - Calls. A use gives them all at once, as the arguments it is written
+        with first, and is checked as the function inside would be, so
+        each parameter keeps its own scheme (strict, polymorphic, at a
+        levity) and anything after them goes to what it gives back:
+        `scale 10 z`. Giving some of them is an error (SchemeParameters):
+        they are not curried. Calling by name (`f {x = 1}`) was left out:
+        that syntax is record update, and order is what the call uses.
+      - A bare use. Where a scheme of the same parameters is wanted (an
+        argument, a field), the name is given as it is, already a function
+        of them. Anywhere else it is an error (SchemeParameters), not a
+        curried function: write `\x y -> f x y` for one. A name whose
+        scheme also requires something, given where its parameters are
+        wanted, is made `\x y -> f x y` by the checker, so that what is
+        given takes the parameters alone.
+      - Definitions. Every equation binds the parameters first (a
+        signature's names do this, as before; an instance by position). A
+        lambda where a scheme's parameters are wanted takes them all at
+        once. Binding fewer is an error.
+      - Constraints. The evidence is given in the same call as the
+        parameters: a definition whose scheme requires something and names
+        parameters is one function of both, `fun(dNum, x, y; k)`. Where
+        such a scheme is held or given at a higher rank, what is given has
+        to be a lambda of the parameters or a name (refused otherwise, as
+        UnsupportedFeature), since only those can be made one function of
+        both. A method whose own scheme requires something works the same.
+      - Strictness and unboxed values. A `!` parameter is given evaluated,
+        whether it is used or not, and bound by value. An `Int#` parameter
+        (written `!Int#`, as anywhere) is given as its bits, as are struct
+        fields, in the same call.
+      - Pragma. Both the signature form and a scheme with parameters in an
+        argument or field need `SchemeParameters`.
+
+      In Core a definition is an `Uncurried n e` around the `n` lambdas it
+      was checked as, and a use is a `Saturated f args`. The sequent
+      calculus makes `Uncurried` one `fun(...)` of the evidence and every
+      parameter, and `Saturated` one `apply(...)`, with no second entry and
+      no closure in between. Before, the same top-level call was one call
+      only through the uncurrying pass's `.direct` entry, and an unknown
+      call was `apply(x; apply(y; apply(z; k)))`, which AxCut's `Spread` and
+      second method then sorted out at run time. Measured on
+      the program of test/run/scheme-parameters-calls, made to call a function
+      that is not known a million times: 444.3 million instructions against 458.3 million
+      for the curried version (14 fewer a call), and 711.3 against 741.3
+      million where the function also takes the evidence for `Num` (30
+      fewer a call). Allocations are the same: AxCut already gives a
+      curried function of nested lambdas a method that takes every argument.
 
 ## Open questions
 

@@ -138,6 +138,7 @@ label context = \case
     Type2.RealWorld -> builtin "RealWorld"
     Type2.AnonymousForall -> builtin "Newtype"
     Type2.AnonymousExists -> builtin "Exists"
+    Type2.Parameters count -> builtin ("Parameters" ++ show count)
     Type2.Integer -> builtin "Integer"
     Type2.Int -> builtin "Int"
     Type2.Ratio -> builtin "Ratio"
@@ -271,6 +272,8 @@ label context = \case
       }
   Anonymous {existential, inner} ->
     Syntax.Anonymous {startPosition = (), existential, inner = label context inner}
+  Parameters {count, inner} ->
+    Syntax.Parameters {startPosition = (), count, inner = label context inner}
   Quantified {scheme} ->
     Syntax.Quantified
       { startPosition = (),

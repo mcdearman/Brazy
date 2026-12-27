@@ -226,6 +226,9 @@ abort position = \case
         | Just existential <- anonymity anonymous -> do
             inner <- go argument
             pure $ Semantic.Anonymous {startPosition = (), existential, inner}
+      Call (Constructor (Type2.Parameters count)) argument -> do
+        inner <- go argument
+        pure $ Semantic.Parameters {startPosition = (), count, inner}
       Call function argument -> do
         function <- go function
         argument <- go argument

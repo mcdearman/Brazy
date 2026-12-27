@@ -321,6 +321,25 @@ if grep -Eq '(scaled|factor)[^ ]* \| force' ".test/native/strict-parameters.sequ
     exit 1
 fi
 
+# A function of a scheme's parameters is one function that takes them all
+# at once, with no entry that takes them one at a time, and a call of one
+# that is not known gives them all in one application.
+echo "Checking that a scheme's parameters are given all at once"
+$HAZY -q "test/run/scheme-parameters-calls" --debug-sequent > ".test/native/scheme-parameters-calls.sequent"
+for name in combine other; do
+    if ! grep -Eq "^@Main\.$name = fun\([^,;]+, [^,;]+, [^,;]+; [^)]+\)\.$" ".test/native/scheme-parameters-calls.sequent" \
+        || grep -q "^@Main\.$name\.direct" ".test/native/scheme-parameters-calls.sequent"; then
+        echo "$name is not one function of its three parameters"
+        exit 1
+    fi
+done
+awk '/^@Main\.loop/{p=1;print;next} /^@|^entry/{p=0} p' ".test/native/scheme-parameters-calls.sequent" > ".test/native/scheme-parameters-calls.loop"
+if ! grep -Eq '<a \| force\(apply\([^,;]+, [^,;]+, 3; ' ".test/native/scheme-parameters-calls.loop" \
+    || grep -Eq 'apply\([^,;]+; apply\(' ".test/native/scheme-parameters-calls.loop"; then
+    echo "The function loop is given is not given its three parameters in one call"
+    exit 1
+fi
+
 # Two functions that do the same are written once, whatever they are called.
 # Each function that nothing outside can see is put on one line without its
 # name, and then no line may come twice. The instances that are derived and

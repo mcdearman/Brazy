@@ -11,7 +11,7 @@
 -- the one it starts at can reach are kept.
 module Sequent.FromCore (generate, complete, definitionOf, Unit (..), Unshared (..), unit, units, reached, start) where
 
-import Control.Monad (guard)
+import Control.Monad (guard, replicateM)
 import Control.Monad.ST (ST, runST)
 import Core.Representation (Representation (..))
 import qualified Core.Representation as Representation (fields, ofLevity)
@@ -594,11 +594,19 @@ named context consumer continue = case consumer of
 -- |
 -- Use a variable or call a function of evidence.
 implicit :: Context s scope -> Bool -> Producer -> Instanciation scope -> Consumer -> ST s Statement
-implicit _ False producer (_ ::<> Instanciation.Mono {}) consumer = pure $ Cut producer (Force consumer)
-implicit _ True producer (_ ::<> Instanciation.Mono {}) consumer = pure $ Cut producer consumer
-implicit context _ producer (_ ::<> Instanciation arguments) consumer =
+implicit = implicitWith []
+
+-- |
+-- Use a variable, or call a function of evidence, given the parameters of
+-- its scheme after the evidence, in the same call (see 'applied').
+implicitWith :: [Producer] -> Context s scope -> Bool -> Producer -> Instanciation scope -> Consumer -> ST s Statement
+implicitWith [] _ False producer (_ ::<> Instanciation.Mono {}) consumer = pure $ Cut producer (Force consumer)
+implicitWith [] _ True producer (_ ::<> Instanciation.Mono {}) consumer = pure $ Cut producer consumer
+implicitWith extra _ False producer (_ ::<> Instanciation.Mono {}) consumer = pure $ Cut producer (Force (Apply extra consumer))
+implicitWith extra _ True producer (_ ::<> Instanciation.Mono {}) consumer = pure $ Cut producer (Apply extra consumer)
+implicitWith extra context _ producer (_ ::<> Instanciation arguments) consumer =
   generateEvidences context (toList arguments) $ \arguments ->
-    pure $ Cut producer (Apply arguments consumer)
+    pure $ Cut producer (Apply (arguments ++ extra) consumer)
 
 generateEvidences ::
   Context s scope ->
@@ -823,6 +831,98 @@ lambdaWith stricts context representation given body = do
   pure $ Function binders result body
 
 -- |
+-- A function of the parameters a scheme names, which takes them all at once
+-- after what is given before them (the evidence for what the scheme
+-- requires, if it requires something): one function, and not one for each.
+-- What it is made of takes them one at a time, as so many lambdas, which
+-- each say how their parameter is given, as 'lambdaWith' says; their bodies
+-- are the body of the one function. There is nothing else for it to be
+-- made of, as the checker makes it so, but if a pass has made it something
+-- else, it is given the parameters one at a time, as boxed values.
+uncurriedFunction :: [Binder] -> Context s scope -> Int -> Expression scope -> ST s Producer
+uncurriedFunction before context count uncurried = do
+  result <- fresh context
+  (binders, body) <- gather context count uncurried result
+  pure $ Function (before ++ binders) result body
+  where
+    gather :: Context s scope' -> Int -> Expression scope' -> Text -> ST s ([Binder], Statement)
+    gather context left expression result = case expression of
+      _ | left <= 0 -> do
+        body <- evaluate context expression (Covariable result)
+        pure ([], body)
+      Core.Lambda {representation, parameterLevity = given, body} -> do
+        (binders, inner) <- parameter context representation (given == Core.Type.strict)
+        (rest, statement) <- gather inner (left - 1) body result
+        pure (binders ++ rest, statement)
+      Core.Join {statements = Statements.Done {done}} -> gather context left done result
+      _ -> do
+        names <- replicateM left (fresh context)
+        body <- evaluate context expression (foldr (\name -> Apply [Variable name]) (Covariable result) names)
+        pure (map byNeed names, body)
+
+-- |
+-- The binders of a parameter, given how it is kept and whether it is given
+-- evaluated, and the context of what is in its scope.
+parameter :: Context s scope -> Representation -> Bool -> ST s ([Binder], Context s (Scope.SimpleDeclaration ':+ scope))
+parameter context representation strict = case representation of
+  Boxed -> do
+    name <- fresh context
+    pure $
+      if strict
+        then ([byValue name], strictBinding name context)
+        else ([byNeed name], singleBinding name context)
+  _ -> do
+    words <- freshWords context representation
+    pure (map byValue words, Context.single Term.Bare {representation, words} context)
+
+-- |
+-- A function of a scheme's parameters, given them all at once (see
+-- 'Core.Saturated'). Each is given as a function is given its argument:
+-- what is not boxed as its words, and anything else as a name for it.
+saturate :: Context s scope -> Expression scope -> [Expression scope] -> Bool -> Consumer -> ST s Statement
+saturate context function arguments together consumer = go arguments []
+  where
+    go [] done = applied context function (concat (reverse done)) together consumer
+    go (argument : rest) done = do
+      argument <- delayed context argument
+      case argument of
+        Variable _ -> go rest ([argument] : done)
+        Constructor tag words | tag == structTag -> go rest (words : done)
+        Literal (Bits _) -> go rest ([argument] : done)
+        _ -> do
+          name <- fresh context
+          body <- go rest ([Variable name] : done)
+          pure $ Cut argument (MuTilde (byNeed name) body)
+
+-- |
+-- Call a function of a scheme's parameters with them. Where the parameters
+-- go with the evidence, the function is a definition of both, which is
+-- given the evidence and then them in one call.
+applied :: Context s scope -> Expression scope -> [Producer] -> Bool -> Consumer -> ST s Statement
+applied context function extra together consumer = case function of
+  Core.Variable {variable = index, instanciation}
+    | together,
+      Term.Binding {delayed} <- context !- index,
+      Instanciation arguments <- Instanciation.strategy instanciation -> do
+        let (producer, _) = variable context index
+        generateEvidences context (toList arguments) $ \arguments ->
+          pure $ Cut producer ((if delayed then Force else id) (Apply (arguments ++ extra) consumer))
+  Core.Method
+    { method = Method.Index {methodIndex},
+      evidence = dictionary,
+      instanciation = instanciation@(_ ::<> Instanciation arguments),
+      constraintCount
+    }
+      | together -> case knownMethod context dictionary methodIndex of
+          Just method -> implicitWith extra context False method instanciation consumer
+          Nothing -> generateEvidence context dictionary $ \dictionary -> do
+            name <- fresh context
+            body <- generateEvidences context (toList arguments) $ \arguments ->
+              pure $ Cut (Variable name) (Apply (arguments ++ extra) consumer)
+            pure $ Primitive (Field (methodIndex + constraintCount)) [dictionary] (MuTilde (byNeed name) body)
+  _ -> evaluate context function (Apply extra consumer)
+
+-- |
 -- Which of the parameters a type gives a function are strict, as far as
 -- it says: one whose scheme is a value at the strict levity, as the
 -- parameter of @!a -> b@ is, and as that of @~!s a -> b@ is once @s@ is
@@ -862,6 +962,7 @@ object = objectWith []
 objectWith :: [Bool] -> Context s scope -> Expression scope -> ST s Producer
 objectWith stricts context = \case
   Core.Lambda {representation, parameterLevity = given, body} -> lambdaWith stricts context representation given body
+  Core.Uncurried {uncurriedCount, uncurried} -> uncurriedFunction [] context uncurriedCount uncurried
   -- A newtype is what it wraps.
   Core.Wrap {wrapped = TypeLambdaOver {constraints = Value {}, result}} ->
     object (Context.evidenceBindings Vector.empty context) result
@@ -1011,6 +1112,10 @@ evaluate context expression consumer = case expression of
   Core.Lambda {representation, parameterLevity = given, body} -> do
     function <- lambda context representation given body
     pure $ Cut function consumer
+  Core.Uncurried {uncurriedCount, uncurried} -> do
+    function <- uncurriedFunction [] context uncurriedCount uncurried
+    pure $ Cut function consumer
+  Core.Saturated {saturated, given, together} -> saturate context saturated (toList given) together consumer
   Core.Call {function, argument} -> do
     argument <- delayed context argument
     case argument of
@@ -1296,6 +1401,11 @@ declarationWith stricts context TypeLambdaOver {constraints, result = expression
   context <- pure $ Context.evidenceBindings names context
   case constraints of
     Value {} -> objectWith stricts context expression
+    -- A function of a scheme's parameters that requires something takes
+    -- the evidence and the parameters all at once.
+    Constraints {}
+      | Core.Uncurried {uncurriedCount, uncurried} <- expression ->
+          uncurriedFunction (byValue <$> toList names) context uncurriedCount uncurried
     Constraints {} -> do
       result <- fresh context
       body <- case expression of

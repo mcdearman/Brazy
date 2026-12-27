@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Scheme parameters are uncurried,** as Freddy meant them. `f :: forall a. (Num a, x :: a, y :: a). a` is one function of the evidence and both parameters, and `f 1 2` is one call. A use gives all the parameters, or is given where a scheme of the same parameters is wanted: `f 1` alone, or `f` as an ordinary function, is an error (`SchemeParameters`). A scheme with parameters can be an argument's or a field's type, and a lambda given there takes them all at once.
+
 ### Fixed
 
 - A strict local that reaches itself through a function, even one defined inside its own right-hand side, is refused when it is compiled. Only a strict local that is itself a lambda or a function with arguments may use itself.

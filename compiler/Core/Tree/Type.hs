@@ -324,6 +324,7 @@ simplifyWith typex [] = case typex of
   Solved.Quantified {scheme} -> Forall.quantified (Forall.simplify scheme)
   Solved.Anonymous {existential, inner} ->
     Constructor (if existential then Type2.AnonymousExists else Type2.AnonymousForall) `Call` simplify inner
+  Solved.Parameters {count, inner} -> Constructor (Type2.Parameters count) `Call` simplify inner
   Solved.List {element} -> Constructor Type2.List `Call` simplify element
   Solved.LiftedList {items} ->
     let nil = Constructor (Type2.Lifted Constructor.nil)

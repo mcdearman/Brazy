@@ -90,6 +90,15 @@ data Type position stage scope
         existential :: !Prelude.Bool,
         inner :: !(Type position stage scope)
       }
+  | -- | What a scheme that names parameters gives: so many parameters, given
+    -- all at once, and then what is given for them. What is inside is the
+    -- function it would be if they were written with arrows, and its first
+    -- so many arrows are the parameters (see "Syntax.Tree.Type").
+    Parameters
+      { startPosition :: !position,
+        count :: !Prelude.Int,
+        inner :: !(Type position stage scope)
+      }
   | LiftedList
       { startPosition :: !position,
         items :: !(Strict.Vector1 (Type position stage scope))
@@ -194,6 +203,8 @@ instance Shift.Functor (Type stage position) where
         }
     Anonymous {startPosition, existential, inner} ->
       Anonymous {startPosition, existential, inner = Shift.map category inner}
+    Parameters {startPosition, count, inner} ->
+      Parameters {startPosition, count, inner = Shift.map category inner}
     LiftedList {startPosition, items} ->
       LiftedList
         { startPosition,
@@ -247,6 +258,7 @@ instance FreeTypeVariables (Type position) where
         ]
     Quantified {scheme} -> freeTypeVariables target scheme
     Anonymous {inner} -> freeTypeVariables target inner
+    Parameters {inner} -> freeTypeVariables target inner
     LiftedList {items} -> foldMap (freeTypeVariables target) items
     Type {universe} -> freeTypeVariables target universe
     SmallType {} -> []
@@ -349,6 +361,8 @@ anonymize = \case
       }
   Anonymous {existential, inner} ->
     Anonymous {startPosition = (), existential, inner = anonymize inner}
+  Parameters {count, inner} ->
+    Parameters {startPosition = (), count, inner = anonymize inner}
   LiftedList {items} ->
     LiftedList
       { startPosition = (),

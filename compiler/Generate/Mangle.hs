@@ -94,6 +94,7 @@ mangleInstance run brand name target = Text.Lazy.toStrict $ Builder.toLazyText b
       Type2.RealWorld -> fromString "Hazy.RealWorld"
       Type2.AnonymousForall -> fromString "Hazy.Newtype"
       Type2.AnonymousExists -> fromString "Hazy.Exists"
+      Type2.Parameters count -> fromString ("Hazy.Parameters" ++ show count)
       Type2.Arrow -> fromString "(->)"
       Type2.List -> fromString "[]"
       Type2.NonEmpty -> fromString "NonEmpty"
