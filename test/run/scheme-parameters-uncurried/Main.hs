@@ -13,8 +13,9 @@ import GHC.Exts
 add :: (x :: Int, y :: Int). Int
 add = x + y
 
-addNum :: forall a. (Num a, x :: a, y :: a). a
+addNum, mulNum :: forall a. (Num a, x :: a, y :: a). a
 addNum = x + y
+mulNum = x * y
 
 -- Given something that takes a scheme's parameters, which it gives them.
 twice :: ((x :: Int, y :: Int). Int) -> Int
@@ -65,6 +66,8 @@ main = do
   let local :: (p :: Int, q :: Int). Int
       local = p - q
   print (twice local)
+  -- An if of names, each given the parameters.
+  print (twice (if null (countdown 0) then add else local))
   print (poly addNum, poly (\a b -> a * b))
   print (map runOp [Op "add" add, Op "sub" (\a b -> a - b)])
   print (raw 6# 7#)
@@ -74,3 +77,6 @@ main = do
   putStrLn (describe "box" (Box (3 :: Int)))
   print (countdown 5)
   print (map (scale 10) [1, 2, 3])
+  -- Which of two is given is chosen when the program runs: each branch is
+  -- given the parameters, and the evidence with them.
+  print (poly (if even (length (countdown 5)) then addNum else mulNum))

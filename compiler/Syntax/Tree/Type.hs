@@ -5,7 +5,6 @@
 module Syntax.Tree.Type where
 
 import Data.Foldable (toList)
-import Data.List (intersperse)
 import qualified Data.Strict.Vector2 as Strict (Vector2, fromList'')
 import qualified Data.Vector.Strict as Strict (Vector)
 import qualified Data.Vector.Strict as Strict.Vector
@@ -168,20 +167,6 @@ data Type position
         inner :: !(Type position)
       }
   | -- |
-    -- > (x :: a, y :: !b). t
-    --
-    -- What a scheme that names parameters gives, under @SchemeParameters@:
-    -- so many parameters, given all at once, and then what is given for
-    -- them. What is inside is the function it would be if the parameters
-    -- were written with arrows, @a -> !b -> t@, and its first so many arrows
-    -- are the parameters. It is never written as it is: the parser makes it
-    -- from a context that names parameters (see "Syntax.Tree.Scheme").
-    Parameters
-      { startPosition :: !position,
-        count :: !Int,
-        inner :: !(Type position)
-      }
-  | -- |
     -- > 'C
     Lifted
       { startPosition :: !position,
@@ -257,7 +242,6 @@ instance FreeTypeVariables Type where
       Scheme.free parameterScheme ++ freeMultiplicityVariables multiplicity ++ freeTypeVariables result
     Quantified {scheme} -> Scheme.free scheme
     Anonymous {inner} -> freeTypeVariables inner
-    Parameters {inner} -> freeTypeVariables inner
     Lifted {} -> mempty
     LiftedCons {} -> mempty
     LiftedList {items} -> foldMap freeTypeVariables items
@@ -340,32 +324,10 @@ print = \case
   StrictFunction {parameter, multiplicity, result} -> mconcat [Printer.token "!", print3 parameter, printArrow multiplicity, print result]
   SchemeFunction {parameterScheme, multiplicity, result} -> mconcat [Scheme.printParameter parameterScheme, printArrow multiplicity, print result]
   Quantified {scheme} -> Scheme.printParameter scheme
-  Parameters {count, inner} -> printParameters count inner
   RegionFunction {parameter, region, result} ->
     mconcat [print1 parameter, Printer.token' Lexer.OpenRegionArrow, print region, Printer.token' Lexer.CloseRegionArrow, print result]
   Function {parameter, multiplicity, result} -> mconcat [print1 parameter, printArrow multiplicity, print result]
   typex -> print1 typex
-
--- |
--- The parameters a scheme names and what is given for them, as a context
--- of parameters is written. Their names are not kept, so each is @_@.
-printParameters :: Int -> Type unit -> Printed
-printParameters count inner = go count [] inner
-  where
-    go 0 given result =
-      mconcat
-        [ Printer.token "(",
-          mconcat (intersperse (Printer.token ",") (reverse given)),
-          Printer.token ")",
-          Printer.token ".",
-          print result
-        ]
-    go left given typex = case typex of
-      Function {parameter, result} -> go (left - 1) (named (print parameter) : given) result
-      StrictFunction {parameter, result} -> go (left - 1) (named (Printer.token "!" <> print3 parameter) : given) result
-      SchemeFunction {parameterScheme, result} -> go (left - 1) (named (Scheme.printParameter parameterScheme) : given) result
-      result -> go 0 given result
-    named parameter = mconcat [Printer.token "_", Printer.token "::", parameter]
 
 -- infixed
 parse1 :: Parser (Type Position)

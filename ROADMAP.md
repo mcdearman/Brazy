@@ -3731,67 +3731,111 @@ newtypes and even more with PTIAT".
       schemes are uncurried, so they're a great place to bolt-on support for
       multi-argument functions". The first version made the parameters
       ordinary curried arrows (`f`'s type was `forall a. Num a => a -> a ->
-      a`), so it was sugar. Now they belong to the scheme, as what it
-      requires does, and a function of them is one function of all of them.
+      a`), so it was sugar. Reworked again after his look at that version
+      (PR 178), also Dec 27: "My current intention with Hazy is to extend
+      `Constraint` with an extra constructor for the scheme parameters or
+      extend `Constraints` to have constraints and scheme parameters." Now
+      the parameters are part of the scheme's context, as what it requires
+      is, and a function of them is one function of the evidence and all of
+      them.
 
       Design calls:
 
-      - Type. A scheme that names parameters gives a `Parameters n t`, a
-        builtin around the function `t` it would be with arrows, whose
-        first `n` arrows are the parameters: `f :: forall a. Num a =>
-        Parameters 2 (a -> a -> a)`. It is not a function type, so it never
-        unifies with one, and errors show it as `(_ :: a, _ :: a). a`.
-        Alternatives: a new type former with a list of parameter schemes
-        (more code in every pass over types, no gain), a builtin unboxed
-        tuple as the one argument (struct kinds, and a hidden type in
-        every error), or parameters as a kind of constraint (the solver and
-        every place a context goes would have to refuse them).
+      - Where they live: Freddy's second option, `Constraints` holding the
+        class constraints and the parameters, two lists. In Core (and in
+        the checker, which uses Core's schemes) `ConstraintsF` is
+        `Constraints classes parameters | Value levity`, and a parameter is
+        its name (for errors only) and its own scheme, in terms of the
+        scheme's variables: `f :: forall a. (Num a, x :: a, y :: a). a` is
+        `ForallOver [a] (Constraints [Num a] [x :: a, y :: a]) a`. The
+        written context keeps them in one list as written: the parser's
+        and the resolver's `Constraint` gain a `Parameter` constructor
+        next to the class and the equality, as Freddy's first option has
+        it, and Core splits that list by what each item needs at run time,
+        as it already took the equalities out into `ForallOver`'s
+        `equations`. Why two lists in Core and not one: Brazy finds
+        evidence by position. `Assumed i` is the i-th class of the context,
+        an `Instanciation` holds one piece of evidence a class, and the
+        dictionaries of instances and superclasses count classes. A
+        parameter in the same vector would shift every one of those or
+        need skipping in every pass; kept apart, none of them changed, and
+        every pass that only cares about classes ignores the second list.
+        Rejected: (a) one ordered list in Core, for that reason; and PR
+        178's builtin type `Parameters n t` around the curried function `t`
+        (a type former that never unified with an arrow), which is gone:
+        the parameters are not part of any type, only of a scheme.
+      - What that means. A scheme with parameters is always `Constraints`,
+        even with no class (`(x :: Int, y :: Int). Int` is `Constraints []
+        [x :: Int, y :: Int]`), so it is a function of evidence, as `() =>
+        t` is: a value, made one function of the evidence and the
+        parameters. Instantiating it (`Unify.instanciateWith`) asks for the
+        evidence, which is solved, and gives back the parameters' schemes,
+        which the use supplies by position; `Unify.instanciate`, used where
+        nothing can give them (a pattern binding, a selector, an
+        annotation, subsumption), refuses a scheme that names some as a use
+        without them. The arguments for the parameters, and the equations
+        or lambda that bind them, are checked as the arguments of the
+        function they would make with arrows (`Parameters.curried`), so
+        each keeps its own scheme (strict, polymorphic, at a levity).
       - Calls. A use gives them all at once, as the arguments it is written
-        with first, and is checked as the function inside would be, so
-        each parameter keeps its own scheme (strict, polymorphic, at a
-        levity) and anything after them goes to what it gives back:
-        `scale 10 z`. Giving some of them is an error (SchemeParameters):
-        they are not curried. Calling by name (`f {x = 1}`) was left out:
-        that syntax is record update, and order is what the call uses.
-      - A bare use. Where a scheme of the same parameters is wanted (an
-        argument, a field), the name is given as it is, already a function
-        of them. Anywhere else it is an error (SchemeParameters), not a
-        curried function: write `\x y -> f x y` for one. A name whose
-        scheme also requires something, given where its parameters are
-        wanted, is made `\x y -> f x y` by the checker, so that what is
-        given takes the parameters alone.
+        with first; anything after them goes to what it gives back: `scale
+        10 z`. Giving some of them is an error (SchemeParameters): they are
+        not curried. Calling by name (`f {x = 1}`) was left out: that
+        syntax is record update, and order is what the call uses.
+      - A bare use. Anywhere a type is wanted a bare name of such a scheme
+        is an error (SchemeParameters), not a curried function: write `\x
+        y -> f x y` for one. Where a scheme with parameters is wanted (an
+        argument, a field), what is given is a lambda of the parameters, a
+        name whose own scheme names as many, or an `if` of such names (made
+        `\x y -> if c then f x y else g x y`); anything else is refused as
+        UnsupportedFeature, and a name whose scheme names none, as a curried
+        function, as SchemeParameters (with PR 178 that was a unification
+        error). A name is made `\x y -> f x y` by the checker; where
+        neither scheme requires anything, the sequent calculus then makes
+        that function the name itself, so `loop combine` gives `combine`.
+        Changed from PR 178: there, a scheme with parameters that required
+        nothing was a lazy value of type `Parameters n t`, so any
+        expression of that type could be given, and it was forced before
+        each call; now every such scheme is a function of evidence, a
+        value, called with no force, and what is given is one of the three
+        forms above. The `if` is evaluated at each call, as in any function
+        of evidence.
+      - Two such schemes are the same only if their classes and their
+        parameters' schemes are (the names do not matter); deep subsumption
+        makes no coercion between them, as none could make one function of
+        the evidence and the parameters into another.
       - Definitions. Every equation binds the parameters first (a
         signature's names do this, as before; an instance by position). A
         lambda where a scheme's parameters are wanted takes them all at
-        once. Binding fewer is an error.
-      - Constraints. The evidence is given in the same call as the
-        parameters: a definition whose scheme requires something and names
-        parameters is one function of both, `fun(dNum, x, y; k)`. Where
-        such a scheme is held or given at a higher rank, what is given has
-        to be a lambda of the parameters or a name (refused otherwise, as
-        UnsupportedFeature), since only those can be made one function of
-        both. A method whose own scheme requires something works the same.
+        once. Binding fewer is an error. They are bound by the first so
+        many lambdas of what is under the type lambda whose constraints
+        name them, so Core needs no node for that: PR 178's `Uncurried n e`
+        is gone, and `Saturated f args` (a use given its parameters) is
+        kept, always given the evidence in the same call.
       - Strictness and unboxed values. A `!` parameter is given evaluated,
         whether it is used or not, and bound by value. An `Int#` parameter
         (written `!Int#`, as anywhere) is given as its bits, as are struct
         fields, in the same call.
       - Pragma. Both the signature form and a scheme with parameters in an
         argument or field need `SchemeParameters`.
+      - Errors write the scheme as it is written: `forall a. (Num a, x ::
+        a, y :: a). a`, its classes first.
 
-      In Core a definition is an `Uncurried n e` around the `n` lambdas it
-      was checked as, and a use is a `Saturated f args`. The sequent
-      calculus makes `Uncurried` one `fun(...)` of the evidence and every
-      parameter, and `Saturated` one `apply(...)`, with no second entry and
-      no closure in between. Before, the same top-level call was one call
-      only through the uncurrying pass's `.direct` entry, and an unknown
-      call was `apply(x; apply(y; apply(z; k)))`, which AxCut's `Spread` and
-      second method then sorted out at run time. Measured on
-      the program of test/run/scheme-parameters-calls, made to call a function
-      that is not known a million times: 444.3 million instructions against 458.3 million
-      for the curried version (14 fewer a call), and 711.3 against 741.3
-      million where the function also takes the evidence for `Num` (30
-      fewer a call). Allocations are the same: AxCut already gives a
-      curried function of nested lambdas a method that takes every argument.
+      The sequent calculus makes a definition whose type lambda names
+      parameters one `fun(...)` of the evidence and every parameter, and
+      `Saturated` one `apply(...)`, with no second entry and no closure in
+      between. Before PR 178, the same top-level call was one call only
+      through the uncurrying pass's `.direct` entry, and an unknown call was
+      `apply(x; apply(y; apply(z; k)))`, which AxCut's `Spread` and second
+      method then sorted out at run time. Measured with PR 178 on the
+      program of test/run/scheme-parameters-calls, made to call a function
+      that is not known a million times: 444.3 million instructions against
+      458.3 million for the curried version (14 fewer a call), and 711.3
+      against 741.3 million where the function also takes the evidence for
+      `Num` (30 fewer a call). Allocations are the same: AxCut already gives
+      a curried function of nested lambdas a method that takes every
+      argument. The rework makes the same functions and calls, but for the
+      force before an unknown call, which is gone.
 
 ## Open questions
 

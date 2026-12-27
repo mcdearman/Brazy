@@ -47,7 +47,7 @@ check context classx declaration
             augmentAnonymous
               position
               (Strict.Vector.singleton (shift parameter))
-              ( Constraints $
+              ( flip Constraints Strict.Vector.empty $
                   Strict.Vector.singleton
                     Simple.Constraint
                       { classx = Type2.Index classx,

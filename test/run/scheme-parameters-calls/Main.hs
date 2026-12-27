@@ -17,7 +17,10 @@ loop f = go
   where
     go n acc = if n == 0 then acc else go (n - 1) (f n acc 3 `mod` 1000003)
 
+-- Each is given to loop as it is: a name given where a scheme of the same
+-- parameters is wanted is the function it names, and not a function that
+-- calls it.
 main :: IO ()
 main = do
   arguments <- getArgs
-  print (loop (if null arguments then combine else other) 1000 0)
+  print (([loop combine, loop other] !! length arguments) 1000 0)

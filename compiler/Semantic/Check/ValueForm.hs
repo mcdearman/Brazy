@@ -45,8 +45,6 @@ clauses :: Definition.Definition layout Check scope -> Bool
 clauses = \case
   Definition.Definition {definition = written} -> function written
   Definition.Alternative {} -> True
-  -- What takes a scheme's parameters is a function.
-  Definition.Uncurried {} -> True
 
 function :: Function.Function layout Check scope -> Bool
 function = \case
@@ -59,7 +57,6 @@ expression :: Semantic.Expression layout Check scope -> Bool
 expression = \case
   Semantic.Lambda {} -> True
   Semantic.LambdaCase {} -> True
-  Semantic.Uncurried {} -> True
   Semantic.Integer {evidence = Inferred.Solved evidence} -> builtin Type2.Num evidence
   Semantic.Float {evidence = Inferred.Solved evidence} -> builtin Type2.Fractional evidence
   Semantic.Negate {evidence = Inferred.Solved evidence, negative} ->

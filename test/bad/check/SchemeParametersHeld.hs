@@ -1,14 +1,14 @@
 {-# LANGUAGE SchemeParameters #-}
 module SchemeParametersHeld where
 
-add, sub :: forall a. (Num a, x :: a, y :: a). a
+add :: forall a. (Num a, x :: a, y :: a). a
 add = x + y
-sub = x - y
 
 poly :: (forall a. (Num a, x :: a, y :: a). a) -> Int
 poly g = g 1 2
 
--- Where the evidence goes with the parameters, what is given is a lambda
--- or a name.
-wrong :: Bool -> Int
-wrong b = poly (if b then add else sub)
+-- Where a scheme's parameters are wanted, what is given is a lambda of
+-- them, a name of something that takes them, or an if of those: here it is
+-- what a function gives.
+wrong :: Int
+wrong = poly (id add)

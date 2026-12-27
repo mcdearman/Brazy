@@ -25,6 +25,7 @@ module Core.Arity (Arity (..), measure, alias, aliasing) where
 
 import Core.Representation (Representation)
 import Core.Tree.Constraints (ConstraintsF (..))
+import qualified Core.Tree.Constraints as Constraints (parameters)
 import {-# SOURCE #-} qualified Core.Tree.Declarations as Declarations (none)
 import Core.Tree.Expression (Expression (..))
 import Core.Tree.Instanciation (InstanciationF ((::<>)), StrategyF (Mono))
@@ -32,8 +33,9 @@ import qualified Core.Tree.Statements as Flow (Statements (..))
 import Core.Tree.TypeLambda (TypeLambda, TypeLambdaOver (..))
 
 data Arity = Arity
-  { -- | How much evidence the definition requires. It is given all of it
-    -- at once, before anything else.
+  { -- | How much evidence the definition requires, and how many
+    -- parameters its scheme names. It is given all of them at once, before
+    -- anything else.
     evidences :: !Int,
     -- | The functions the definition is, one inside the next: how each
     -- keeps what it is given.
@@ -45,9 +47,11 @@ measure :: TypeLambda scope -> Arity
 measure TypeLambdaOver {constraints, result} =
   Arity
     { evidences = case constraints of
-        Constraints required -> length required
+        Constraints required parameters -> length required + length parameters
         Value {} -> 0,
-      lambdas = depth result
+      -- The parameters a scheme names are bound by the first functions the
+      -- definition is, which take them with the evidence.
+      lambdas = drop (length (Constraints.parameters constraints)) (depth result)
     }
   where
     depth :: Expression scope' -> [Representation]

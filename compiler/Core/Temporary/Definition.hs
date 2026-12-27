@@ -64,9 +64,6 @@ simplify = \case
       { definition = Function.simplify definition,
         alternative = simplify alternative
       }
-  -- What takes a scheme's parameters all at once is made one function of
-  -- them in "Core.Tree.Expression", around what this makes of the rest.
-  Semantic.Uncurried {clauses} -> simplify clauses
 
 etaExpandable :: Definition scope -> Bool
 etaExpandable = \case

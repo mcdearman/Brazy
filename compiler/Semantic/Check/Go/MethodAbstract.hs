@@ -10,6 +10,7 @@ import Semantic.Check.Context (Context)
 import qualified Semantic.Check.Mask as Mask
 import Semantic.Check.Scheme (augmentAnonymous')
 import qualified Semantic.Check.Go.Definition as Definition
+import qualified Semantic.Check.Parameters as Parameters
 import Semantic.Layout (Group)
 import Semantic.Shift (shift)
 import Semantic.Stage (Check, Resolve)
@@ -28,9 +29,12 @@ check ::
 check _ _ _ Semantic.Abstract = pure $ do
   pure Abstract
 check context position Method {annotation} (Semantic.DefaultResolve definition)
-  | scheme@Simple.ForallOver {result} <- Simple.simplify annotation = do
+  | scheme@Simple.ForallOver {constraints, result} <- Simple.simplify annotation = do
       context <- augmentAnonymous' position scheme Mask.Runtime context
-      definition <- Definition.check context (Type.Substitute.logical result) (shift definition)
+      -- A default definition binds the parameters the method's scheme
+      -- names, as any definition does.
+      let named = Parameters.named constraints
+      definition <- Definition.checkNaming context (length named) (Type.Substitute.logical (Parameters.curried named result)) (shift definition)
       pure $ do
         definition <- definition
         pure $ DefaultCheck definition

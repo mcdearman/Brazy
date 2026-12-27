@@ -12,7 +12,7 @@ import Control.Monad (foldM, when, zipWithM, zipWithM_)
 import Control.Monad.ST (ST)
 import qualified Core.Substitute as Substitute
 import qualified Core.Tree.Constraint as Required (ConstraintF (..))
-import Core.Tree.Constraints (ConstraintsF (..))
+import Core.Tree.Constraints (ConstraintsF (..), ParameterF (..))
 import Core.Tree.Forall (ForallOver (..))
 import qualified Core.Tree.Forall as Forall (logicals, mono)
 import Core.Tree.Type (TypeF (..))
@@ -364,9 +364,12 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
                 zipWithM_ unify (at <$> toList parameters) (at <$> toList parameters')
                 case (constraints, constraints') of
                   (Value {levity}, Value {levity = levity'}) -> unify levity levity'
-                  (Constraints required, Constraints required')
-                    | length required == length required' ->
+                  (Constraints required given, Constraints required' given')
+                    | length required == length required',
+                      length given == length given' -> do
                         zipWithM_ (requires at) (toList required) (toList required')
+                        -- The parameters are the same if their schemes are.
+                        zipWithM_ (\Parameter {scheme} Parameter {scheme = scheme'} -> schemes (atScheme own scheme) (atScheme own scheme')) (toList given) (toList given')
                   _ -> mismatch
                 for_ (zip (toList equations) (toList equations')) $ \((left, right), (left', right')) -> do
                   unify (at left) (at left')
@@ -382,6 +385,16 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
 
     mismatch :: ST s ()
     mismatch = abort position (Unify context_ term1_ term2_)
+
+-- |
+-- A scheme under the variables of another, with those variables given.
+atScheme :: Strict.Vector (Type s scope) -> ForallOver TypeF (Logical s scope) (Local ':+ scope) -> ForallOver TypeF (Logical s scope) scope
+atScheme types =
+  Type.Substitute.map
+    Type.Substitute.Category
+      { mapType = id,
+        category = Substitute.SubstituteLocal Shift.Id (Substitute.Types types) Singleton
+      }
 
 -- |
 -- A type under the variables of a scheme, with those variables given.
@@ -1255,9 +1268,14 @@ unshift context position typex = unshift typex
         Value {levity} -> do
           levity <- movedType indexes placed levity
           pure Value {levity}
-        Constraints required -> fmap Constraints $ for required $ \Required.Constraint {classx, head, arguments} -> do
-          arguments <- traverse (movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed)) arguments
-          pure Required.Constraint {classx = Shift.map indexes classx, head, arguments}
+        Constraints required given -> do
+          required <- for required $ \Required.Constraint {classx, head, arguments} -> do
+            arguments <- traverse (movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed)) arguments
+            pure Required.Constraint {classx = Shift.map indexes classx, head, arguments}
+          given <- for given $ \Parameter {name, scheme} -> do
+            scheme <- movedScheme (Shift.Over indexes) (Shift.Shift Shift.:. placed) scheme
+            pure Parameter {name, scheme}
+          pure (Constraints required given)
       equations <- for equations $ \(left, right) -> do
         left <- movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed) left
         right <- movedType (Shift.Over indexes) (Shift.Shift Shift.:. placed) right

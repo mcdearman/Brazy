@@ -55,7 +55,8 @@ argument Constraint {head, arguments} =
 
 -- |
 -- A class constraint in Core. An equality is not one: it is kept apart, as
--- it needs no evidence, and is never given here.
+-- it needs no evidence, and is never given here. Nor is a parameter a scheme
+-- names, which is kept apart as well (see "Core.Tree.Constraints").
 simplify :: Solved.Constraint position Check scope -> Constraint scope
 simplify = \case
   Solved.Constraint {classx, head, arguments} ->
@@ -65,3 +66,4 @@ simplify = \case
         arguments = Type.simplify <$> arguments
       }
   Solved.Equality {} -> error "an equality where a class constraint was expected"
+  Solved.Parameter {} -> error "a parameter where a class constraint was expected"

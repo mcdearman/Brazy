@@ -84,14 +84,13 @@ parseForall = try (fst <$> named (Just <$> forallx)) <|> do
 --
 -- > forall a. (Num a, x :: a, y :: a). a
 --
--- The parameters belong to the scheme, as what it requires does, and not
--- to an arrow: the scheme gives a 'Type.Parameters' of them, which is given
--- them all at once. Inside it is the function it would be if they were
--- written with arrows, here @a -> a -> a@. Each is given as its own scheme
--- says, so @(x :: !Int)@ is given evaluated and @(f :: forall b. b -> b)@
--- is a polymorphic parameter. Their names are given back, for the
--- definition to bind. The context ends with @.@, as Freddy wrote it, or
--- with @=>@.
+-- The parameters belong to the scheme's context, as what it requires does,
+-- and not to an arrow: each is a 'Constraint.Parameter' of the context, in
+-- the order it is written among the classes, and the type is what is given
+-- for them, here @a@. Each has a scheme of its own, so @(x :: !Int)@ is
+-- given evaluated and @(f :: forall b. b -> b)@ is a polymorphic
+-- parameter. Their names are given back, for the definition to bind. The
+-- context ends with @.@, as Freddy wrote it, or with @=>@.
 parseNamed :: Parser (Scheme Position, Strict.Vector (Marked VariableIdentifier Position))
 parseNamed = asum [try (named (optional forallx)), (\scheme -> (scheme, Strict.Vector.empty)) <$> parse]
 
@@ -105,51 +104,16 @@ named variables = do
   startPosition <- position
   parameters <- variables
   items <- betweenParens (sepByComma item)
-  let required = [constraint | Left constraint <- items]
-      given = [parameter | Right parameter <- items]
+  let given = [name | Constraint.Parameter {name} <- items]
   if null given
     then empty
     else do
       token "." <|> token "=>"
       result <- Type.parse
-      let constraints
-            | null required = Lazy
-            | otherwise = Constraints (Strict.Vector.fromList required)
-          inner = foldr function result given
-          typex =
-            Type.Parameters
-              { startPosition = Type.startPosition inner,
-                count = length given,
-                inner
-              }
-      pure (scheme startPosition parameters constraints typex, Strict.Vector.fromList (fst <$> given))
+      pure (scheme startPosition parameters (Constraints (Strict.Vector.fromList items)) result, Strict.Vector.fromList given)
   where
-    item = asum [Right <$> ((,) <$> try (Marked.parse <* token "::") <*> parse), Left <$> Constraint.parse]
-    function (at :@ _, parameterScheme) result = case parameterScheme of
-      Implicit {constraints = Lazy, result = parameter} ->
-        Type.Function
-          { startPosition = Type.startPosition parameter,
-            parameter,
-            operatorPosition = Type.startPosition parameter,
-            multiplicity = Nothing,
-            result
-          }
-      Implicit {constraints = Strict, result = parameter} ->
-        Type.StrictFunction
-          { startPosition = at,
-            parameter,
-            operatorPosition = at,
-            multiplicity = Nothing,
-            result
-          }
-      _ ->
-        Type.SchemeFunction
-          { startPosition = at,
-            parameterScheme,
-            operatorPosition = at,
-            multiplicity = Nothing,
-            result
-          }
+    item = asum [parameter <$> position <*> try (Marked.parse <* token "::") <*> parse, Constraint.parse]
+    parameter startPosition name scheme = Constraint.Parameter {startPosition, name, scheme}
 
 -- |
 -- What an anonymous newtype that hides types holds: @exists a. t@. Nothing
@@ -249,13 +213,17 @@ printParameter = \case
         Printer.token ")"
       ]
   where
+    -- A context that names parameters ends with @.@, as Freddy wrote it.
     context required =
       mconcat
         [ Printer.token "(",
           mconcat (intersperse (Printer.token ",") (Constraint.print <$> toList required)),
           Printer.token ")",
-          Printer.token "=>"
+          if any parameter required then Printer.token "." else Printer.token "=>"
         ]
+    parameter = \case
+      Constraint.Parameter {} -> True
+      _ -> False
 
 parseWith ::
   (Position -> parameters -> Constraints Position -> typex -> scheme) ->

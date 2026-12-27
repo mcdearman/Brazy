@@ -2,8 +2,9 @@
 -- |
 -- A class constraint in a context, a class applied to a type variable and
 -- then to other types, checked against the class's kind into what solving it
--- gives; or a constraint that two types are equal, checked to be of one
--- kind.
+-- gives; a constraint that two types are equal, checked to be of one
+-- kind; or a parameter the scheme names, whose own scheme is checked as
+-- that of a function's parameter is.
 module Semantic.Check.Go.Constraint where
 
 import Control.Monad.ST (ST)
@@ -18,6 +19,9 @@ import qualified Semantic.Check.Binding.Local as LocalBinding
 import Semantic.Check.Context (Context (..))
 import qualified Semantic.Check.Context as Context
 import qualified Semantic.Check.Go.Type as Type (check)
+import {-# SOURCE #-} qualified Semantic.Check.Temporary.Scheme as Scheme (boxed, check, solve)
+import qualified Semantic.Tree.Constraints as Semantic (Constraints (Strict))
+import qualified Semantic.Tree.Scheme as Semantic (Scheme (..))
 import Semantic.Index.Local (Index (Local))
 import qualified Semantic.Index.Table.Local as Table.Local
 import Semantic.Scope (Environment (..), Local)
@@ -82,3 +86,14 @@ check context Equality {startPosition, left, right} = do
     left <- left
     right <- right
     pure Solved.Equality {startPosition, left, right}
+-- A parameter is held boxed, as what a function is given is, unless its
+-- scheme is a type given evaluated, @!a@, which may be of any
+-- representation: an @Int#@ is given as its bits.
+check context Parameter {startPosition, name, scheme = written} = do
+  scheme <- Scheme.check context written
+  case written of
+    Semantic.Scheme {parameters, constraints = Semantic.Strict} | null parameters -> pure ()
+    _ -> Scheme.boxed context scheme
+  pure $ do
+    scheme <- Scheme.solve context scheme
+    pure Solved.Parameter {startPosition, name, scheme}

@@ -9,11 +9,12 @@ module Semantic.Unify.Error where
 import Control.Monad (liftM2)
 import Control.Monad.ST (ST)
 import qualified Core.Tree.Constraint as Required (ConstraintF (..))
-import Core.Tree.Constraints (ConstraintsF (..))
+import Core.Tree.Constraints (ConstraintsF (..), ParameterF (..))
+import Data.Foldable (toList)
 import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Type (TypeF (..))
 import Data.Traversable (for)
-import qualified Data.Vector.Strict as Strict.Vector (imap)
+import qualified Data.Vector.Strict as Strict.Vector (fromList, imap)
 import qualified Data.Strict.Maybe as Strict
 import Semantic.Tree.Combinators.Inferred (Inferred (Inferred))
 import qualified Semantic.Tree.Constraint as Semantic.Constraint (Constraint (..))
@@ -226,9 +227,6 @@ abort position = \case
         | Just existential <- anonymity anonymous -> do
             inner <- go argument
             pure $ Semantic.Anonymous {startPosition = (), existential, inner}
-      Call (Constructor (Type2.Parameters count)) argument -> do
-        inner <- go argument
-        pure $ Semantic.Parameters {startPosition = (), count, inner}
       Call function argument -> do
         function <- go function
         argument <- go argument
@@ -330,9 +328,25 @@ abort position = \case
             Value {levity} -> do
               levity <- go levity
               pure Semantic.Value {levity}
-            Constraints required -> fmap Semantic.Constraints $ for required $ \Required.Constraint {classx, head, arguments} -> do
-              arguments <- traverse under arguments
-              pure Semantic.Constraint.Constraint {startPosition = (), classx = Shift.map indexes classx, head, arguments}
+            Constraints required given -> do
+              classes <- for (toList required) $ \Required.Constraint {classx, head, arguments} -> do
+                arguments <- traverse under arguments
+                pure Semantic.Constraint.Constraint {startPosition = (), classx = Shift.map indexes classx, head, arguments}
+              -- A parameter is written with its name and its own scheme,
+              -- which is written as a scheme where a type goes is.
+              parameters <- for (toList given) $ \Parameter {name, scheme} ->
+                under (Quantified scheme) >>= \case
+                  Semantic.Quantified {scheme = Semantic.Scheme {startPosition, parameters, constraints, result}} ->
+                    pure
+                      Semantic.Constraint.Parameter
+                        { startPosition = (),
+                          name,
+                          -- One with no variables of its own is written
+                          -- without a forall, as it is in a signature.
+                          scheme = Semantic.Scheme {startPosition, implicit = null parameters, parameters, constraints, result}
+                        }
+                  _ -> error "a scheme written as something else"
+              pure $ Semantic.Constraints $ Strict.Vector.fromList (classes ++ parameters)
           held <- under held
           pure
             Semantic.Scheme

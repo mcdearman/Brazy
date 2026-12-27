@@ -12,7 +12,8 @@ import Control.Monad.ST (ST)
 import qualified Core.Substitute as Substitute
 import Core.Tree.Constraint (ConstraintF (..))
 import Core.Tree.Constraints (ConstraintsF (..))
-import qualified Core.Tree.Constraints as Constraints (ConstraintsF (..))
+import qualified Core.Tree.Constraints as Constraints (ConstraintsF (..), ParameterF (..), parameters)
+import Error (schemeParametersBare)
 import Core.Tree.Forall (ForallOver (..))
 import Core.Tree.Instanciation (InstanciationF (..), StrategyF (..))
 import Core.Tree.Type (TypeF (Logical, Variable))
@@ -76,20 +77,39 @@ substitute replacements =
         category = Substitute.SubstituteLocal Shift.Id (Substitute.Types replacements) Singleton
       }
 
+-- |
+-- A use of a scheme, which is not given the parameters it names: one that
+-- names any is refused, as a use without them.
 instanciate ::
   (Type.Substitute.Functor typef) =>
   Context s scope ->
   Position ->
   ForallOver typef (Logical s scope) scope ->
   ST s (typef (Logical s scope) scope, Instanciation s scope)
-instanciate context position ForallOver {parameters, constraints, equations, result} = do
+instanciate context position scheme = do
+  (typex, instanciation, given) <- instanciateWith context position scheme
+  case given of
+    [] -> pure (typex, instanciation)
+    _ -> schemeParametersBare position (length given)
+
+-- |
+-- A use of a scheme: fresh unknowns for its type variables, evidence for
+-- what it requires, and the schemes of the parameters it names, which the
+-- use gives, in terms of the unknowns.
+instanciateWith ::
+  (Type.Substitute.Functor typef) =>
+  Context s scope ->
+  Position ->
+  ForallOver typef (Logical s scope) scope ->
+  ST s (typef (Logical s scope) scope, Instanciation s scope, [Forall s scope])
+instanciateWith context position ForallOver {parameters, constraints, equations, result} = do
   fresh <- telescope (\kind -> Unsolved {kind, constraints = Map.empty, erasure = Mask.Erased}) parameters
   -- What the scheme says are the same type are made the same for this use,
   -- as anything else that has to be the same is.
   for_ equations $ \(left, right) ->
     unify context position (substitute fresh left) (substitute fresh right)
   strategy <- case constraints of
-    Constraints constraints -> do
+    Constraints constraints _ -> do
       evidence <- for constraints $ \Constraint {classx, head, arguments} -> do
         head <- pure $ fresh Strict.Vector.! head
         arguments <- pure $ toList $ fmap (substitute fresh) arguments
@@ -98,7 +118,8 @@ instanciate context position ForallOver {parameters, constraints, equations, res
     Value {levity} -> do
       mark context position Known levity
       pure Mono {levity}
-  pure $ (substitute fresh result, fresh ::<> strategy)
+  let given = [substitute fresh scheme | Constraints.Parameter {scheme} <- Constraints.parameters constraints]
+  pure $ (substitute fresh result, fresh ::<> strategy, given)
 
 newtype Generalize typex s scopes = Generalize
   { runGeneralize ::
@@ -177,7 +198,7 @@ generalizeBody position context requiring varying (Generalize run) = do
     pure Constraint {classx = Type2.unlocal classx, head, arguments = Strict.Vector.fromList arguments}
   let constraints
         | null assumed = Constraints.Value {levity = Type.lazy}
-        | otherwise = Constraints.Constraints (Strict.Vector.fromList assumed)
+        | otherwise = Constraints.Constraints (Strict.Vector.fromList assumed) Strict.Vector.empty
   pure $
     ForallOver
       { parameters,

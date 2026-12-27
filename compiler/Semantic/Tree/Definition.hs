@@ -18,13 +18,6 @@ data Definition layout stage scope
       { definition :: !(Function layout stage scope),
         alternative :: !(Definition layout stage scope)
       }
-  | -- | Equations that take so many of their parameters all at once, as the
-    -- parameters a scheme names are given. Each takes at least so many. The
-    -- checker makes these.
-    Uncurried
-      { uncurriedCount :: !Int,
-        clauses :: !(Definition layout stage scope)
-      }
   deriving (Show)
 
 instance Term.Show Definition where
@@ -45,7 +38,6 @@ instance Shift.TermFunctor Definition where
 instance Shift.Functor (Definition layout stage) where
   map category = \case
     Definition function -> Definition (Shift.map category function)
-    Uncurried {uncurriedCount, clauses} -> Uncurried {uncurriedCount, clauses = Shift.map category clauses}
     Alternative {definition, alternative} ->
       Alternative
         { definition = Shift.map category definition,
@@ -55,7 +47,6 @@ instance Shift.Functor (Definition layout stage) where
 instance FreeTermVariables Definition where
   freeTermVariables target = \case
     Definition function -> freeTermVariables target function
-    Uncurried {clauses} -> freeTermVariables target clauses
     Alternative {definition, alternative} ->
       concat
         [ freeTermVariables target definition,
@@ -65,11 +56,9 @@ instance FreeTermVariables Definition where
 instance Connect Definition where
   connect = \case
     Definition function -> Definition (connect function)
-    Uncurried {uncurriedCount, clauses} -> Uncurried {uncurriedCount, clauses = connect clauses}
     Alternative {definition, alternative} -> Alternative {definition = connect definition, alternative = connect alternative}
   seperate = \case
     Definition function -> Definition (seperate function)
-    Uncurried {uncurriedCount, clauses} -> Uncurried {uncurriedCount, clauses = seperate clauses}
     Alternative {definition, alternative} -> Alternative {definition = seperate definition, alternative = seperate alternative}
 
 merge :: NonEmpty (Function layout stage scope) -> Definition layout stage scope
@@ -77,4 +66,4 @@ merge (definition :| []) = Definition definition
 merge (definition1 :| (definition2 : definitions)) =
   Alternative {definition = definition1, alternative = merge (definition2 :| definitions)}
 
-{-# UnorderedRecords Alternative, Uncurried #-}
+{-# UnorderedRecords Alternative #-}

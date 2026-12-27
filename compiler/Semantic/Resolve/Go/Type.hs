@@ -8,13 +8,12 @@
 -- "Semantic.Resolve.Temporary.TypeInfix".
 module Semantic.Resolve.Go.Type where
 
-import Error (partialSynonym, schemeParametersOff)
-import Syntax.Extensions (Extensions (schemeParameters))
+import Error (partialSynonym)
 import qualified Semantic.Index.Constructor as Constructor
 import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Index.Type3 as Type3
 import Semantic.Resolve.Context ((!$), (!=*~))
-import qualified Semantic.Resolve.Context as Resolved (Context (extensions), (!=.*))
+import qualified Semantic.Resolve.Context as Resolved (Context, (!=.*))
 import {-# SOURCE #-} qualified Semantic.Resolve.Go.Scheme as Scheme (resolve)
 import {-# SOURCE #-} qualified Semantic.Resolve.Temporary.TypeInfix as Infix (fix, resolve)
 import Semantic.Stage (Equal (..), Resolve)
@@ -141,9 +140,6 @@ resolve context = \case
       }
   Syntax.Anonymous {startPosition, existential, inner} ->
     Anonymous {startPosition, existential, inner = resolve context inner}
-  Syntax.Parameters {startPosition, count, inner}
-    | not (schemeParameters (Resolved.extensions context)) -> schemeParametersOff startPosition
-    | otherwise -> Parameters {startPosition, count, inner = resolve context inner}
   Syntax.Quantified {startPosition, scheme} ->
     Quantified
       { startPosition,

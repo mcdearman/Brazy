@@ -206,12 +206,6 @@ check context@Context {localEnvironment} kind = \case
     pure $ do
       inner <- inner
       pure Solved.Anonymous {startPosition, existential, inner}
-  Parameters {startPosition, count, inner} -> do
-    inner <- check context Core.typex inner
-    Unify.unify context startPosition Core.typex kind
-    pure $ do
-      inner <- inner
-      pure Solved.Parameters {startPosition, count, inner}
   Quantified {startPosition, scheme} -> do
     scheme <- Scheme.check context scheme
     Unify.unify context startPosition Core.typex kind

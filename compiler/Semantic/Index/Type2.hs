@@ -23,13 +23,6 @@ data Index scope
   | -- | An anonymous newtype that hides types, @newtype (exists a. t)@,
     -- around the scheme of what it holds.
     AnonymousExists
-  | -- | What a scheme with parameters gives, as in
-    -- @forall a. (Num a, x :: a, y :: a). a@, around the function of its
-    -- parameters that it would be if they were written with arrows, here
-    -- @a -> a -> a@: so many of its arrows are its parameters, which are
-    -- given all at once. It is not a function type, so it is never given
-    -- them one at a time.
-    Parameters !Int
   | Arrow
   | -- | The type of an ST arrow, @a -[s]> b@: a function whose result is an
     -- action in the region @s@, which the checker takes to be the same as
@@ -158,7 +151,6 @@ split = \case
   RealWorld -> Builtin RealWorld
   AnonymousForall -> Builtin AnonymousForall
   AnonymousExists -> Builtin AnonymousExists
-  Parameters count -> Builtin (Parameters count)
   Arrow -> Builtin Arrow
   STArrow -> Builtin STArrow
   List -> Builtin List

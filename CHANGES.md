@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **Scheme parameters are uncurried,** as Freddy meant them. `f :: forall a. (Num a, x :: a, y :: a). a` is one function of the evidence and both parameters, and `f 1 2` is one call. A use gives all the parameters, or is given where a scheme of the same parameters is wanted: `f 1` alone, or `f` as an ordinary function, is an error (`SchemeParameters`). A scheme with parameters can be an argument's or a field's type, and a lambda given there takes them all at once.
+- **Scheme parameters are uncurried, and part of the scheme's context,** as Freddy meant them. `f :: forall a. (Num a, x :: a, y :: a). a` requires `Num a` and names `x` and `y` in one context: it is one function of the evidence and both parameters, and `f 1 2` is one call, where the evidence is solved and the parameters are given by position. `f 1` alone, or `f` as an ordinary function, is an error (`SchemeParameters`). A scheme with parameters can be an argument's or a field's type; what is given there is a lambda of the parameters, a name whose scheme names as many, or an `if` of such names. A curried function given there is an error (`SchemeParameters`).
 
 ### Fixed
 

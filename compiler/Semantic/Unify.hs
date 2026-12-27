@@ -38,6 +38,7 @@ module Semantic.Unify
     Generalize (..),
     Body ((:::)),
     instanciate,
+    instanciateWith,
     generalizeBody,
     Solve,
     later,
@@ -63,6 +64,7 @@ import {-# SOURCE #-} Semantic.Unify.Forall
     MapForall (..),
     generalizeBody,
     instanciate,
+    instanciateWith,
     mapForall,
   )
 import {-# SOURCE #-} Semantic.Unify.Generalizable

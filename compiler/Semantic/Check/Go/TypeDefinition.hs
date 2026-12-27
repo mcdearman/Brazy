@@ -99,6 +99,7 @@ check context kind = \case
       for_ constraints $ \case
         Asking.Equality {startPosition} -> superclassEquality startPosition
         Asking.Constraint {} -> pure ()
+        Asking.Parameter {} -> error "a parameter in a class's context, which is not parsed"
       constraints <- traverse (Constraint.check inner) constraints
       methods <- traverse (Method.check inner) methods
       pure $ do
@@ -289,3 +290,4 @@ ask = \case
             }
         ]
   Asking.Equality {} -> []
+  Asking.Parameter {} -> error "a parameter in a constructor's context, which is not parsed"

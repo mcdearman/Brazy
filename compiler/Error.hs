@@ -116,6 +116,7 @@ module Error
     schemeParametersBare,
     schemeParametersUnbound,
     schemeParametersHeld,
+    schemeParametersTaken,
     constrainedLevity,
     lazyUnboxed,
     lazyUnboxedField,
@@ -767,12 +768,23 @@ schemeParametersUnbound position bound count =
         ++ " parameters its scheme names, which are given all at once: bind each of them, by position, before anything else"
 
 -- |
--- Something other than a lambda or a name where a scheme that requires
--- something and names parameters is held or given.
+-- Something other than a lambda, a name or a conditional of them where a
+-- scheme that names parameters is wanted.
 schemeParametersHeld :: Position -> a
 schemeParametersHeld position =
   errorAt UnsupportedFeature position $
-    fromString "where a scheme that requires something also names parameters, as an argument's or a field's may, what is given is one function of the evidence and the parameters, so it has to be a lambda of the parameters, or a name of something that takes them"
+    fromString "where a scheme that names parameters is wanted, as an argument's or a field's may be, what is given is one function of the evidence and the parameters, so it has to be a lambda of the parameters, a name of something that takes them, or an if of those"
+
+-- |
+-- A name of something whose scheme does not name the parameters wanted,
+-- given where a scheme that names them is wanted.
+schemeParametersTaken :: Position -> Int -> a
+schemeParametersTaken position count =
+  errorAt SchemeParameters position $
+    fromString $
+      "this is given where a scheme that names "
+        ++ show count
+        ++ " parameters is wanted, but its own scheme does not name as many: what is given there takes the parameters all at once, so give a lambda of them, as \\x y -> f x y, or a name of something whose scheme names them"
 
 clausePastForall :: Position -> a
 clausePastForall position =

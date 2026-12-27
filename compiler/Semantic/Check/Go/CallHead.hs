@@ -20,7 +20,8 @@ import Semantic.Check.Instanciate.Data (DataInstance (..))
 import qualified Semantic.Check.Instanciate.Data as DataInstance
 import qualified Semantic.Check.Instanciate.Entry as EntryInstance (takenWith)
 import qualified Semantic.Check.Simple.Data as Simple.Data
-import Semantic.Check.Scheme (instanciate)
+import qualified Core.Type.Substitute as Type.Substitute (logical)
+import Error (schemeParametersBare)
 import Semantic.Check.Temporary.ConstructorInfo (ConstructorInfo)
 import qualified Semantic.Check.Temporary.ConstructorInfo as ConstructorInfo
 import qualified Semantic.Check.Temporary.SelectorInfo as SelectorInfo
@@ -47,27 +48,60 @@ import Syntax.Position (Position)
 type Given arguments layout s scope =
   Unify.Solve s (arguments (Solved.Expression.Expression layout Check scope) -> Solved.CallHead arguments layout Check scope)
 
+-- |
+-- A head that is not given the parameters its scheme names, if it names
+-- any: one that names some is refused, as a use without them.
 check ::
   Context s scope ->
   Unify.Type s scope ->
   Semantic.CallHead given layout' Resolve scope ->
   ST s (Given arguments layout s scope)
-check context@Context {termEnvironment} typex Semantic.Variable {variablePosition, variable = index} = do
+check context typex callHead = do
+  (given, parameters) <- checkWith context typex callHead
+  case parameters of
+    [] -> pure given
+    _ -> schemeParametersBare (position callHead) (length parameters)
+  where
+    position = \case
+      Semantic.Variable {variablePosition} -> variablePosition
+      Semantic.Constructor {constructorPosition} -> constructorPosition
+      Semantic.Selector {selectorPosition} -> selectorPosition
+      Semantic.Method {methodPosition} -> methodPosition
+
+-- |
+-- A head, and the schemes of the parameters its scheme names, which the use
+-- gives, as its scheme's context asks (see "Semantic.Check.Parameters"):
+-- a variable's or a method's may name some.
+checkWith ::
+  Context s scope ->
+  Unify.Type s scope ->
+  Semantic.CallHead given layout' Resolve scope ->
+  ST s (Given arguments layout s scope, [Unify.Forall s scope])
+checkWith context@Context {termEnvironment} typex Semantic.Variable {variablePosition, variable = index} = do
   let TermBinding {typex = binding, counted} = termEnvironment Term.! index
   -- A linear name's use is counted.
   traverse_ (Linear.used context variablePosition) counted
-  binding >>= \case
-    Wobbly scheme -> do
-      (typex', instanciation) <- Unify.instanciate context variablePosition scheme
-      typex' <- Linear.weakened context typex'
-      Unify.unify context variablePosition typex typex'
-      pure $ variable context variablePosition index instanciation
-    Rigid scheme -> do
-      (typex', instanciation) <- instanciate context variablePosition scheme
-      typex' <- Linear.weakened context typex'
-      Unify.unify context variablePosition typex typex'
-      pure $ variable context variablePosition index instanciation
-check context@Context {typeEnvironment} typex Semantic.Constructor {constructorPosition, constructor = index} =
+  scheme <-
+    binding >>= \case
+      Wobbly scheme -> pure scheme
+      Rigid scheme -> pure (Type.Substitute.logical scheme)
+  (typex', instanciation, parameters) <- Unify.instanciateWith context variablePosition scheme
+  typex' <- Linear.weakened context typex'
+  Unify.unify context variablePosition typex typex'
+  pure (variable context variablePosition index instanciation, parameters)
+checkWith context typex callHead@Semantic.Method {} = methodHead context typex callHead
+checkWith context typex callHead = do
+  given <- plain context typex callHead
+  pure (given, [])
+
+plain ::
+  Context s scope ->
+  Unify.Type s scope ->
+  Semantic.CallHead given layout' Resolve scope ->
+  ST s (Given arguments layout s scope)
+plain _ _ Semantic.Variable {} = error "a variable is checked by checkWith"
+plain _ _ Semantic.Method {} = error "a method is checked by checkWith"
+plain context@Context {typeEnvironment} typex Semantic.Constructor {constructorPosition, constructor = index} =
   do
     let Constructor.Index {typeIndex, constructorIndex} = index
     datax <- do
@@ -84,7 +118,7 @@ check context@Context {typeEnvironment} typex Semantic.Constructor {constructorP
     Unify.unify context constructorPosition typex typex'
     constructorInfo <- ConstructorInstance.built context instancex
     pure $ constructor context constructorPosition index constructorInfo
-check
+plain
   context@Context {typeEnvironment}
   typex
   Semantic.Selector {selectorPosition, selector} = do
@@ -118,7 +152,12 @@ check
             selectorInfo = Solved selectorInfo,
             arguments
           }
-check
+methodHead ::
+  Context s scope ->
+  Unify.Type s scope ->
+  Semantic.CallHead given layout' Resolve scope ->
+  ST s (Given arguments layout s scope, [Unify.Forall s scope])
+methodHead
   context@Context {typeEnvironment}
   typex
   Semantic.Method {methodPosition, method} = do
@@ -131,20 +170,22 @@ check
         let function = ClassInstance.methodFunction instancex methodIndex
             methodInfo = ClassInstance.info instancex
             EvidenceInfo evidence = Class.evidence instancex
-        (typex', instanciation) <- Unify.instanciate context methodPosition function
+        (typex', instanciation, parameters) <- Unify.instanciateWith context methodPosition function
         Unify.unify context methodPosition typex typex'
-        pure $ do
-          evidence <- Unify.solveEvidence context methodPosition evidence
-          instanciation <- Unify.solveEvidence context methodPosition instanciation
-          pure $ \arguments ->
-            Solved.Method
-              { methodPosition,
-                method,
-                evidence = Solved evidence,
-                instanciation = Solved instanciation,
-                methodInfo = Solved methodInfo,
-                arguments
-              }
+        let given = do
+              evidence <- Unify.solveEvidence context methodPosition evidence
+              instanciation <- Unify.solveEvidence context methodPosition instanciation
+              pure $ \arguments ->
+                Solved.Method
+                  { methodPosition,
+                    method,
+                    evidence = Solved evidence,
+                    instanciation = Solved instanciation,
+                    methodInfo = Solved methodInfo,
+                    arguments
+                  }
+        pure (given, parameters)
+methodHead _ _ _ = error "a method is a method"
 
 -- | A variable, used as the type it is given.
 variable ::

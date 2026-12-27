@@ -130,7 +130,6 @@ strict Declaration.Declaration {definition = TypeLambdaOver {constraints}} = cas
 lambda :: Declaration scope -> Bool
 lambda Declaration.Declaration {definition = TypeLambdaOver {result}} = case result of
   Expression.Lambda {} -> True
-  Expression.Uncurried {} -> True
   _ -> False
 
 -- |
@@ -188,10 +187,6 @@ expressionUses depth look = \case
     expressionUses depth (under look) body ++ expressionUses depth look argument
   Expression.Call {function, argument} ->
     expressionUses depth look function ++ expressionUses depth look argument
-  -- A function of a scheme's parameters is a lambda.
-  Expression.Uncurried {uncurried} -> case depth of
-    Immediate -> []
-    Anywhere -> expressionUses depth look uncurried
   Expression.Saturated {saturated, given} ->
     expressionUses depth look saturated ++ foldMap (expressionUses depth look) given
   Expression.Join {statements} -> statementsUses depth look statements

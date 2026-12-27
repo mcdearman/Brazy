@@ -127,6 +127,7 @@ shortened classIndex declarations parameters prerequisites
           other = \case
             Constraint.Constraint {typeVariable = _ :@ name} -> name /= lastName
             Constraint.Equality {} -> True
+            Constraint.Parameter {} -> True
        in ( Strict.Vector.init parameters,
             case prerequisites of
               Constraints.Constraints wanted

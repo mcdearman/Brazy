@@ -61,6 +61,7 @@ import qualified Semantic.Check.Derive.Read as Read
 import qualified Semantic.Check.Derive.Ord as Ord
 import qualified Semantic.Check.Derive.Show as Show
 import qualified Semantic.Check.Go.Constraints as Unsolved.Constraints (check)
+import qualified Semantic.Check.Parameters as Parameters
 import Semantic.Check.Go.Definition4 (Solve (..))
 import qualified Semantic.Check.Mask as Mask
 import qualified Semantic.Check.Scheme as Core.Scheme
@@ -287,7 +288,7 @@ requirements Context {typeEnvironment} derived self Core.Data.Data {parameters =
                 Core.ForallOver {constraints = required} <- prerequisites
                 case required of
                   Core.Constraints.Value {} -> pure []
-                  Core.Constraints.Constraints wanted ->
+                  Core.Constraints.Constraints wanted _ ->
                     fmap concat $ for (toList wanted) $ \constraint@Core.Constraint {classx = next} ->
                       simplify
                         visiting
@@ -363,6 +364,7 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
                   Semantic.Constraint {head} ->
                     Unify.alike (Substitute.Type.shift (Unsolved.typex (parameters Strict.Vector.! head))) target
                   Semantic.Equality {} -> pure True
+                  Semantic.Parameter {} -> error "a parameter in an instance's context, which is not parsed"
             kept <- filterM fits (toList wanted)
             pure $ case kept of
               [] -> Lazy
@@ -410,7 +412,7 @@ checkHeader position key information Header {parameters, prerequisites, lenient}
             else pure Nothing
         let needed = case found of
               Just [] -> Core.Constraints.Value {levity = Levity.lazy}
-              Just constraints -> Core.Constraints.Constraints (Strict.Vector.fromList constraints)
+              Just constraints -> Core.Constraints.Constraints (Strict.Vector.fromList constraints) Strict.Vector.empty
               Nothing -> Core.Constraints.simplify prerequisites
         pure
           Header
@@ -449,9 +451,12 @@ checkMethod ::
   ST s (Unify.Solve s (MethodConcrete origin Group Check scope))
 checkMethod Method {position, context} Manual _ scheme (Definition (Resolve member)) = do
   let Core.ForallOver {parameters, constraints, result} = scheme
-  result <- pure $ Substitute.Type.logical result
+      -- An instance binds the parameters the method's scheme names, by
+      -- position, as any definition does.
+      named = Parameters.named constraints
+  result <- pure $ Substitute.Type.logical (Parameters.curried named result)
   context <- Core.Scheme.augmentAnonymous' position scheme Mask.Runtime context
-  definition <- Definition.check context result member
+  definition <- Definition.checkNaming context (length named) result member
   pure $ do
     result <- definition
     pure $
@@ -598,7 +603,7 @@ checkBody position key Solve {solve} reflection information lookup members =
                 instanciation = variables Core.Instanciation.::<> strategy
                 strategy = case prerequisites of
                   Core.Constraints.Value {} -> Core.Mono {levity = Core.Type.lazy}
-                  Core.Constraints.Constraints prerequisites -> Core.Instanciation $ Strict.Vector.fromList $ do
+                  Core.Constraints.Constraints prerequisites _ -> Core.Instanciation $ Strict.Vector.fromList $ do
                     i <- [0 .. length prerequisites - 1]
                     pure
                       Core.Evidence.Variable
@@ -628,7 +633,12 @@ checkBody position key Solve {solve} reflection information lookup members =
                 substitute Core.ForallOver {parameters, constraints, equations, result} =
                   Core.ForallOver
                     { parameters,
-                      constraints,
+                      -- The parameters a method's scheme names may be of
+                      -- the class's type, as what it gives may.
+                      constraints = case constraints of
+                        Core.Constraints.Constraints required given ->
+                          Core.Constraints.Constraints required (Type.Substitute.map category <$> given)
+                        value -> value,
                       equations = Core.both (Type.Substitute.map category) <$> equations,
                       result = Type.Substitute.map category result
                     }
@@ -641,7 +651,7 @@ checkBody position key Solve {solve} reflection information lookup members =
             -- known of but that it has the class.
             Core.Type.Constructor Type2.Every : before -> do
               let given =
-                    Core.Constraints.Constraints $
+                    flip Core.Constraints.Constraints Strict.Vector.empty $
                       Strict.Vector.singleton
                         Core.Constraint {classx = shift classx, head = 0, arguments = Strict.Vector.empty}
                   kind = Core.Type.typex

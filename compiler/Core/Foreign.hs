@@ -82,8 +82,8 @@ callWith ::
   ForallOver TypeF Void scope ->
   m Call
 callWith unwrap position target symbol ForallOver {constraints, result = typex}
-  | Constraints.Constraints required <- constraints,
-    not (null required) =
+  | Constraints.Constraints required parameters <- constraints,
+    not (null required && null parameters) =
       unsupportedForeignType position
   | otherwise = do
       (arguments, result, action) <- go (maybe typex id wrapped)
