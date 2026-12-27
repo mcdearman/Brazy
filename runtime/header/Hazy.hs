@@ -68,8 +68,10 @@ primSameRef :: r -> r -> Bool
 -- A place in a region, which holds a value. Unlike a reference above, a
 -- pointer is the compiler's own type, and these have the types that are
 -- safe: an action that touches a place is an action of its region, and
--- whatever else.
-primPointerNew :: a -> ST (r \/ s) (Pointer r a)
+-- whatever else. A new place is of the whole region of the action that
+-- makes it, which 'runST', a region or an arena binds, so that no place is
+-- of a region that no action runs in, such as @Nowhere@.
+primPointerNew :: a -> ST s (Pointer s a)
 primPointerRead :: Pointer r a -> ST (r \/ s) a
 primPointerWrite :: Pointer r a -> a -> ST (r \/ s) ()
 primPointerSame :: Pointer r a -> Pointer r a -> Bool

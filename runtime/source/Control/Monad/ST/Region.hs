@@ -77,8 +77,12 @@ arena action = do
 allocate :: Arena r -> a -> ST (r \/ s) (Pointer r a)
 allocate (Arena number) = primRegionPlace number
 
--- | A new place in a region, holding a value.
-new :: a -> ST (r \/ s) (Pointer r a)
+-- | A new place, holding a value, in the whole region of the action that
+-- makes it. That region is bound by 'runST', 'region' or 'arena', so a place
+-- cannot leave it. Were the place of any region @r@ of the action's, it
+-- could be of @Nowhere@, which every action may touch, and so be read in
+-- one 'runST' and written in another.
+new :: a -> ST s (Pointer s a)
 new = primPointerNew
 
 read :: Pointer r a -> ST (r \/ s) a

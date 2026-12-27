@@ -23,7 +23,7 @@ import Data.Foldable (for_, toList, traverse_)
 import qualified Data.Kind as Kind
 import Data.List (nub)
 import qualified Data.Map as Map
-import Data.Maybe (catMaybes)
+import Data.Maybe (catMaybes, isNothing)
 import Data.STRef (STRef, readSTRef, writeSTRef)
 import Data.Traversable (for)
 import qualified Data.Vector as Vector
@@ -196,13 +196,15 @@ generalizeBody position context requiring varying (Generalize run) = do
               result
             }
   where
-    -- Whether whatever is required of a type is required of it alone.
+    -- Whether whatever is required of a type is required of it alone. A
+    -- class asked of a region that the type is part of is not: it waits
+    -- for the rest of the region, outside.
     simple :: Collected s (scope ':+ scopes) -> ST s Bool
     simple = \case
       Collect reference ->
         readSTRef reference >>= \case
           Unsolved {constraints} ->
-            pure $ and [null arguments | delays <- Map.elems constraints, Delay {arguments} <- delays]
+            pure $ and [null arguments && isNothing ofRegion | delays <- Map.elems constraints, Delay {arguments, ofRegion} <- delays]
           Solved {} -> pure True
           Skolem {} -> pure True
       Reach {} -> pure True

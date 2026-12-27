@@ -37,12 +37,24 @@
 -- another, as what a linear name is used under has to be at most what it
 -- is bound at (see "Semantic.Check.Linear"), is that the second is the same
 -- as the product of the two: 'atMost'.
-module Semantic.Unify.Region (regional, unifyRegion, atMost, times) where
+module Semantic.Unify.Region
+  ( regional,
+    unifyRegion,
+    atMost,
+    times,
+    Simplified (..),
+    Outer (..),
+    simplified,
+    equivalent,
+    lower,
+  )
+where
 
 import Control.Monad.ST (ST)
 import Core.Tree.Type (TypeF (..))
 import Data.Map (Map)
 import qualified Data.Map as Map
+import Control.Applicative ((<|>))
 import Data.Maybe (isJust)
 import Data.STRef (STRef, modifySTRef, newSTRef, readSTRef, writeSTRef)
 import qualified Data.Set as Set
@@ -223,6 +235,90 @@ atMost context position failure lesser greater = do
       _ -> pure Nothing
 
 -- |
+-- A region, or a multiplicity, written as plainly as it can be: as the shape
+-- of its polynomial, so that two that are the same whatever their atoms are
+-- written alike as far as their atoms are numbered alike. @Not Everywhere@
+-- is @Nowhere@, @s \/ Not s@ is @Everywhere@ and @s /\ s@ is @s@.
+data Simplified s scope = Simplified
+  { simplest :: !(Type s scope),
+    -- | Whether it is neither a constant nor a single atom: what it is
+    -- depends on more than one atom, or on one that it says is not.
+    compound :: !Bool,
+    -- | The unknowns of this scope that are in it, as atoms or inside
+    -- them, as @a@ is in @Maybe a@.
+    unworked :: [STRef s (Box s scope)],
+    -- | An unknown of a scope further out that is in it, if one is.
+    beyond :: !(Maybe (Outer s scope))
+  }
+
+simplified :: Type s scope -> ST s (Simplified s scope)
+simplified typex = do
+  found <- algebra typex
+  let kind = case found of
+        Just Multiplicities -> Multiplicities
+        _ -> Regions
+  table <- newSTRef Map.empty
+  made <- polynomial (operators kind) table typex
+  simplest <- term (operators kind) table made
+  atoms <- readSTRef table
+  let used = [atom | (index, atom) <- Map.toList atoms, Set.member index (Boolean.atoms made)]
+  beyond <- firstJust (further <$> used)
+  inside <- concat <$> traverse nested [typex' | Atom typex' <- used]
+  pure
+    Simplified
+      { simplest,
+        compound = case Boolean.shape made of
+          Boolean.Zero -> False
+          Boolean.One -> False
+          Boolean.Atom _ -> False
+          _ -> True,
+        unworked = [reference | Unknown reference <- used] ++ inside,
+        beyond
+      }
+  where
+    further :: Atom s scope -> ST s (Maybe (Outer s scope))
+    further = \case
+      Atom (Logical (Shift logical)) ->
+        solution logical >>= \case
+          Just _ -> pure Nothing
+          Nothing -> pure (Just (Outer logical))
+      _ -> pure Nothing
+    firstJust :: [ST s (Maybe a)] -> ST s (Maybe a)
+    firstJust = \case
+      [] -> pure Nothing
+      first : rest ->
+        first >>= \case
+          Just found -> pure (Just found)
+          Nothing -> firstJust rest
+    nested :: Type s scope -> ST s [STRef s (Box s scope)]
+    nested = \case
+      Logical logical@(Box reference) ->
+        solution logical >>= \case
+          Just known -> nested known
+          Nothing ->
+            readSTRef reference >>= \case
+              Unsolved {} -> pure [reference]
+              _ -> pure []
+      Call function argument -> (++) <$> nested function <*> nested argument
+      Function multiplicity argument result -> concat <$> traverse nested [multiplicity, argument, result]
+      _ -> pure []
+
+-- |
+-- Whether two regions, or two multiplicities, are already the same whatever
+-- their atoms are, with nothing made to be anything: their exclusive or is
+-- empty.
+equivalent :: Type s scope -> Type s scope -> ST s Bool
+equivalent left right = do
+  found <- (<|>) <$> algebra left <*> algebra right
+  let kind = case found of
+        Just Multiplicities -> Multiplicities
+        _ -> Regions
+  table <- newSTRef Map.empty
+  left <- polynomial (operators kind) table left
+  right <- polynomial (operators kind) table right
+  pure (Boolean.isZero (left + right))
+
+-- |
 -- Make the exclusive or of some Boolean types zero, or fail with the action
 -- given.
 booleanly :: Context s scope -> Position -> ST s () -> [Type s scope] -> ST s ()
@@ -325,7 +421,7 @@ empty algebra context position written mismatch regions = do
             box@Unsolved {kind, constraints, erasure} -> do
               occurs context position erasure reference region
               typeCheck context position kind region
-              reconstrain context position constraints region
+              reconstrain context position reference constraints region
               writeSTRef reference $! Solved region
               modifySTRef written (writeSTRef reference box >>)
             _ -> error "a region that is worked out is worked out again"
