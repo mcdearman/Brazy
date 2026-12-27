@@ -87,9 +87,12 @@ instance Zonk ConstraintF where
 
 instance Zonk ConstraintsF where
   zonk zonker category = \case
-    Constraints.Constraints constraints -> do
+    Constraints.Constraints constraints parameters -> do
       constraints <- traverse (zonk zonker category) constraints
-      pure $ Constraints.Constraints constraints
+      parameters <- for parameters $ \Constraints.Parameter {name, scheme} -> do
+        scheme <- zonk zonker (Shift0.Shift Shift0.:. category) scheme
+        pure Constraints.Parameter {name, scheme}
+      pure $ Constraints.Constraints constraints parameters
     Constraints.Value {levity} -> do
       levity <- zonk zonker category levity
       pure Constraints.Value {levity}

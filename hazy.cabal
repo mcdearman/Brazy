@@ -224,6 +224,7 @@ executable hazy
     Semantic.Tree.Info.Selector
     Semantic.Tree.Info.Update
     Semantic.Check.Anonymous
+    Semantic.Check.Parameters
     Semantic.Check.Arrow
     Semantic.Check.ValueForm
     Semantic.Check.Binding.Linear

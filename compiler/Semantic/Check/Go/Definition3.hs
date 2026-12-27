@@ -38,11 +38,12 @@ import Syntax.Position (Position)
 checkManual ::
   Position ->
   Context s (Local ':+ scopes) ->
+  Int ->
   Unify.Type s (Local ':+ scopes) ->
   Semantic.Definition3 Annotated Group Resolve scopes ->
   ST s (Unify.Solve s (Solved.Definition3 Annotated Group Check (Local ':+ scopes)))
-checkManual position context typex (Semantic.Label info definition) = do
-  definition <- Definition2.checkManual position context typex definition
+checkManual position context count typex (Semantic.Label info definition) = do
+  definition <- Definition2.checkManual position context count typex definition
   pure $ Solved.Label info <$> definition
 
 checkAuto ::

@@ -37,20 +37,23 @@ import Syntax.Position (Position)
 checkManual ::
   Position ->
   Context s (Local ':+ scopes) ->
+  -- | How many parameters the type's scheme names: see
+  -- 'Definition.checkNaming'.
+  Int ->
   Unify.Type s (Local ':+ scopes) ->
   Semantic.Definition2 source Annotated Group Resolve scopes ->
   ST s (Unify.Solve s (Solved.Definition2 source Annotated Group Check (Local ':+ scopes)))
-checkManual _ context typex (Semantic.Definition definition) = do
-  definition <- Definition.check context typex (shift definition)
+checkManual _ context count typex (Semantic.Definition definition) = do
+  definition <- Definition.checkNaming context count typex (shift definition)
   pure $ Solved.Definition <$> definition
-checkManual _ _ _ (Semantic.Foreign call) = pure $ pure $ Solved.Foreign call
-checkManual position context typex (Semantic.Exported call definition) = do
-  definition <- checkManual position context typex definition
+checkManual _ _ _ _ (Semantic.Foreign call) = pure $ pure $ Solved.Foreign call
+checkManual position context count typex (Semantic.Exported call definition) = do
+  definition <- checkManual position context count typex definition
   pure $ Solved.Exported call <$> definition
-checkManual _ context typex (Semantic.Scoped definition) = do
-  definition <- Definition.check context typex definition
+checkManual _ context count typex (Semantic.Scoped definition) = do
+  definition <- Definition.checkNaming context count typex definition
   pure $ Solved.Definition <$> definition
-checkManual outer context@Context {termEnvironment} typex declaration = case declaration of
+checkManual outer context@Context {termEnvironment} _ typex declaration = case declaration of
   Semantic.Piece Semantic.Choice {position, index, patternx, bound} -> do
     let TermBinding {typex = binding} = termEnvironment Term.! shift index
     (full, instanciation) <-

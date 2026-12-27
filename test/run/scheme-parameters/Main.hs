@@ -1,7 +1,8 @@
 {-# LANGUAGE SchemeParameters #-}
 -- |
 -- Parameters named in a signature's context, as Freddy proposed: they are
--- the function's first parameters, bound by name in its definition.
+-- given all at once, as the first arguments, and bound by name in the
+-- definition.
 module Main where
 
 -- Freddy's example: the parameters are named in the scheme, and the

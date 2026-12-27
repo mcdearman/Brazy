@@ -42,6 +42,7 @@ import Control.Monad.ST (ST)
 import qualified Core.Substitute as Substitute
 import qualified Core.Representation as Representation (ofLevity)
 import Core.Tree.Constraints (Constraints, ConstraintsF (..))
+import qualified Semantic.Check.Parameters as Parameters
 import Core.Tree.Forall (Forall, ForallOver (..))
 import qualified Core.Tree.Instanciation as Simple (Instanciation, InstanciationF ((::<>)), StrategyF (Mono, levity))
 import qualified Core.Tree.Type as Core
@@ -150,6 +151,11 @@ subsume context position expected actual = do
   actualScheme <- Unify.quantified actual
   open <- Unify.unknown expected
   case (expectedScheme, actualScheme) of
+    -- A scheme that names parameters is one function of them and of the
+    -- evidence, which no coercion can make of another: two such schemes
+    -- have to be the same.
+    (Just wanted, _) | naming wanted -> Nothing <$ Unify.unify context position expected actual
+    (_, Just found) | naming found -> Nothing <$ Unify.unify context position expected actual
     -- A type with a forall of its own is wanted, as what a function gives:
     -- what is found has to be that type whatever its variables are.
     (Just wanted, _) -> generalizing context position wanted actual
@@ -192,6 +198,9 @@ functions context position expected actual = do
 -- two are given it at the same levity.
 given :: Context s scope -> Position -> Unify.Forall s scope -> Unify.Forall s scope -> ST s (Made s scope)
 given context position offered wanted
+  -- What a function is given whose scheme names parameters is given as it
+  -- is: the two schemes have to be the same.
+  | naming offered || naming wanted = Nothing <$ Unify.unify context position (asType offered) (asType wanted)
   | quantified wanted = do
       open <- opened offered
       if open
@@ -288,6 +297,11 @@ quantified :: Unify.Forall s scope -> Bool
 quantified ForallOver {parameters, constraints} = case constraints of
   Value {} -> not (null parameters)
   Constraints {} -> True
+
+-- |
+-- Whether a scheme names parameters (see "Semantic.Check.Parameters").
+naming :: Unify.Forall s scope -> Bool
+naming ForallOver {constraints} = not (null (Parameters.named constraints))
 
 -- |
 -- A scheme as a type: a type with a forall of its own if it has one.

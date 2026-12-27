@@ -89,7 +89,7 @@ augmentGeneral written name position parameters constraints equations mask Conte
             entail <- entailed classx arguments evidence
             pure (head, entail)
       collected <- case constraints of
-        Constraints constraints -> zipWithM collect [0 ..] $ toList constraints
+        Constraints constraints _ -> zipWithM collect [0 ..] $ toList constraints
         Value {} -> pure []
       let ordered = orderWithInt (++) [] (length parameters) collected
           constraints = Vector.map (Map.fromListWith $ flip LocalBinding.combine) ordered

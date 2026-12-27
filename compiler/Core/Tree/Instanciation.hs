@@ -127,7 +127,7 @@ expand ForallOver {parameters, constraints} = types ::<> strategy
       i <- [0 .. length parameters - 1]
       [Type.Variable (Local.Local i)]
     strategy = case constraints of
-      Constraints constraints -> Instanciation $ Strict.Vector.fromList $ do
+      Constraints constraints _ -> Instanciation $ Strict.Vector.fromList $ do
         i <- [0 .. length constraints - 1]
         [ Evidence.Variable
             { variable = Evidence.Index (Evidence0.Assumed i),

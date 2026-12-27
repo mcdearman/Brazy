@@ -138,6 +138,17 @@ data Expression scope
       { function :: !(Expression scope),
         argument :: !(Expression scope)
       }
+  | -- | A use of something whose scheme names parameters, a variable or a
+    -- method, given them. Such a scheme is a function of the evidence for
+    -- what it requires and of its parameters, which takes them all at once
+    -- (see "Core.Tree.Constraints"), so the evidence the use is taken with
+    -- is given in the same call as the parameters (see "Sequent.FromCore").
+    -- What takes the parameters binds them with the first so many lambdas
+    -- of what is under the type lambda whose constraints name them.
+    Saturated
+      { saturated :: !(Expression scope),
+        given :: !(Strict.Vector (Expression scope))
+      }
   | Join
       { statements :: !(Statements scope)
       }
@@ -265,6 +276,11 @@ instance Substitute.Functor Expression where
       Call
         { function = Substitute.map category function,
           argument = Substitute.map category argument
+        }
+    Saturated {saturated, given} ->
+      Saturated
+        { saturated = Substitute.map category saturated,
+          given = Substitute.map category <$> given
         }
     Join {statements} ->
       Join
@@ -710,6 +726,40 @@ instance (Functor arguments, Foldable arguments) => Simplify (Semantic.CallHead 
 instance Simplify Semantic.Definition where
   simplify = Definition.desugar . Definition.simplify
 
+-- |
+-- A use of something whose scheme names parameters, given them all at once.
+-- What it is given evaluated, as a parameter of scheme @!a@ is, is
+-- evaluated first, from the left, as the arguments of a function of several
+-- such parameters are, and it is given the values. The evidence it is
+-- taken with goes with the parameters (see 'Saturated').
+saturating :: Expression scope -> [Semantic.Expression Normal Check scope] -> Expression scope
+saturating function arguments = build function [] (map argument arguments)
+  where
+    argument = \case
+      Semantic.Evaluated {representation, evaluated} -> (Just representation, simplify evaluated)
+      Semantic.EvaluatedAt {} -> error "a scheme's parameter at a levity that is a variable"
+      given -> (Nothing, simplify given)
+    build :: Expression scope' -> [Expression scope'] -> [(Maybe Representation, Expression scope')] -> Expression scope'
+    build function done = \case
+      [] -> Saturated {saturated = function, given = Strict.Vector.fromList (reverse done)}
+      (Nothing, given) : rest -> build function (given : done) rest
+      (Just representation, forced) : rest ->
+        Join
+          { statements =
+              Statements.LetStrict
+                { representation,
+                  forced,
+                  body =
+                    Statements.Done
+                      { done =
+                          build
+                            (shift function)
+                            (monoVariable (Representation.strictly representation) Term.SimpleDeclaration : map shift done)
+                            [(kept, shift given) | (kept, given) <- rest]
+                      }
+                }
+          }
+
 instance Simplify Semantic.RightHandSide where
   simplify rightHandSide =
     Join
@@ -999,6 +1049,7 @@ instance Simplify Semantic.Expression where
   simplify = \case
     Semantic.CallHead {callHead} -> simplify callHead
     Semantic.Call {function, argument} -> apply (simplify function) argument
+    Semantic.Saturated {saturated, saturatedArguments} -> saturating (simplify saturated) (toList saturatedArguments)
     Semantic.Record {constructor, constructorInfo = Solved constructorInfo, fields} ->
       simplifyConstructorExact constructor constructorInfo arguments
       where
@@ -1234,4 +1285,4 @@ instance Simplify Semantic.Expression where
             arguments = Strict.Vector.empty
           }
 
-{-# UnorderedRecords Variable, Constructor, Selector, Method, Integer, Let, Lambda, Call, Wrap, Unwrap, ForeignExport #-}
+{-# UnorderedRecords Variable, Constructor, Selector, Method, Integer, Let, Lambda, Call, Saturated, Wrap, Unwrap, ForeignExport #-}

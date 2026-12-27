@@ -1,10 +1,13 @@
 -- |
 -- Resolves one constraint: a class applied to a type variable the scheme
--- binds, with any further type arguments, or an equality between two
--- types.
+-- binds, with any further type arguments, an equality between two types,
+-- or a parameter the scheme names, under @SchemeParameters@.
 module Semantic.Resolve.Go.Constraint where
 
-import Error (constraintNonLocal, illegalConstraint)
+import Error (constraintNonLocal, illegalConstraint, schemeParametersOff)
+import {-# SOURCE #-} qualified Semantic.Resolve.Go.Scheme as Scheme (resolve)
+import Syntax.Extensions (Extensions (schemeParameters))
+import Syntax.Tree.Marked (Marked ((:@)))
 import Semantic.Index.Local (Index (Local))
 import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Index.Type3 as Type3
@@ -37,3 +40,11 @@ resolve context = \case
         left = Type.resolve context left,
         right = Type.resolve context right
       }
+  Syntax.Parameter {startPosition, name = _ :@ name, scheme}
+    | not (schemeParameters (extensions context)) -> schemeParametersOff startPosition
+    | otherwise ->
+        Parameter
+          { startPosition,
+            name,
+            scheme = Scheme.resolve context scheme
+          }

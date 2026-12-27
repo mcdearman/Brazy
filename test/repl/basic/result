@@ -22,7 +22,7 @@ Red
      • ┬──────
      • ╰╸ here
 ─────╯
-[error ConstraintError]: constraint error: unable to satify `Show ( Int -> Int )`
+[error ConstraintError]: constraint error: unable to satisfy `Show ( Int -> Int )`
      ╭──▶ <entry 18>@1:1-1:7
      │
    1 │ double

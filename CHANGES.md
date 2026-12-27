@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Scheme parameters are uncurried, and part of the scheme's context,** as Freddy meant them. `f :: forall a. (Num a, x :: a, y :: a). a` requires `Num a` and names `x` and `y` in one context: it is one function of the evidence and both parameters, and `f 1 2` is one call, where the evidence is solved and the parameters are given by position. `f 1` alone, or `f` as an ordinary function, is an error (`SchemeParameters`). A scheme with parameters can be an argument's or a field's type; what is given there is a lambda of the parameters, a name whose scheme names as many, or an `if` of such names. A curried function given there is an error (`SchemeParameters`).
+
 ### Fixed
 
 - A strict local that reaches itself through a function, even one defined inside its own right-hand side, is refused when it is compiled. Only a strict local that is itself a lambda or a function with arguments may use itself.
@@ -9,6 +13,9 @@
 - Every strict parameter is bound by value, also in instance methods, class defaults, local functions, lambdas passed or returned, and `\case`. A parameter with a levity of its own, `f :: ~!s Int -> Int`, stays lazy.
 - Compiling a program checks every declaration of its own modules, as `--check` does, so a type nobody uses can no longer hide a kind error.
 - A parse error names each expected token once.
+- A place made with `new` belongs to the whole region of the action that makes it: `new :: a -> ST s (Pointer s a)`. Before, it could belong to `Nowhere`, so `runST (new 1) :: Pointer Nowhere Int` slipped out of `runST`, and two `runST`s could write and read it.
+- A class over regions is solved for the region in its simplest form, so `Action (Not Everywhere)` uses the instance for `Nowhere`. If the region still has unknowns, the class waits until they are worked out, so the order things are checked in can no longer change whether a program is accepted. An instance for a region built with `\/`, `/\`, `<+>` or `Not`, such as `instance Action (Not s)`, is refused (`RegionInstance`), because it would overlap the instances for `Nowhere` and `Everywhere`.
+- A constraint error says "satisfy", where it said "satify".
 
 ### Known gaps
 

@@ -73,7 +73,7 @@ parseQuantified = parseForall <|> parseConstrained
 -- A scheme with a @forall@, as a type may be where it is not the whole of
 -- a signature: @forall a. a -> a@.
 parseForall :: Parser (Scheme Position)
-parseForall = do
+parseForall = try (fst <$> named (Just <$> forallx)) <|> do
   startPosition <- position
   parameters <- forallx
   parseWith (const (scheme startPosition)) (pure (Just parameters)) (Just parameters) Type.parse Type.parse3
@@ -84,49 +84,36 @@ parseForall = do
 --
 -- > forall a. (Num a, x :: a, y :: a). a
 --
--- A named parameter is a parameter of the function, before any its type
--- has, so the scheme is that of a function of them: here
--- @forall a. Num a => a -> a -> a@. Each is given as its own scheme says,
--- so @(x :: !Int)@ is given evaluated and @(f :: forall b. b -> b)@ is a
--- polymorphic parameter. Their names are given back, for the definition to
--- bind. The context ends with @.@, as Freddy wrote it, or with @=>@.
+-- The parameters belong to the scheme's context, as what it requires does,
+-- and not to an arrow: each is a 'Constraint.Parameter' of the context, in
+-- the order it is written among the classes, and the type is what is given
+-- for them, here @a@. Each has a scheme of its own, so @(x :: !Int)@ is
+-- given evaluated and @(f :: forall b. b -> b)@ is a polymorphic
+-- parameter. Their names are given back, for the definition to bind. The
+-- context ends with @.@, as Freddy wrote it, or with @=>@.
 parseNamed :: Parser (Scheme Position, Strict.Vector (Marked VariableIdentifier Position))
-parseNamed = asum [try named, (\scheme -> (scheme, Strict.Vector.empty)) <$> parse]
+parseNamed = asum [try (named (optional forallx)), (\scheme -> (scheme, Strict.Vector.empty)) <$> parse]
+
+-- |
+-- A scheme whose context names parameters, its variables parsed as said,
+-- and the names of the parameters.
+named ::
+  Parser (Maybe (Strict.Vector (TypePattern Position))) ->
+  Parser (Scheme Position, Strict.Vector (Marked VariableIdentifier Position))
+named variables = do
+  startPosition <- position
+  parameters <- variables
+  items <- betweenParens (sepByComma item)
+  let given = [name | Constraint.Parameter {name} <- items]
+  if null given
+    then empty
+    else do
+      token "." <|> token "=>"
+      result <- Type.parse
+      pure (scheme startPosition parameters (Constraints (Strict.Vector.fromList items)) result, Strict.Vector.fromList given)
   where
-    named = do
-      startPosition <- position
-      parameters <- optional forallx
-      items <- betweenParens (sepByComma item)
-      let required = [constraint | Left constraint <- items]
-          given = [parameter | Right parameter <- items]
-      if null given
-        then empty
-        else do
-          token "." <|> token "=>"
-          result <- Type.parse
-          let constraints
-                | null required = Lazy
-                | otherwise = Constraints (Strict.Vector.fromList required)
-              typex = foldr function result given
-          pure (scheme startPosition parameters constraints typex, Strict.Vector.fromList (fst <$> given))
-    item = asum [Right <$> ((,) <$> try (Marked.parse <* token "::") <*> parse), Left <$> Constraint.parse]
-    function (at :@ _, parameterScheme) result = case parameterScheme of
-      Implicit {constraints = Lazy, result = parameter} ->
-        Type.Function
-          { startPosition = Type.startPosition parameter,
-            parameter,
-            operatorPosition = Type.startPosition parameter,
-            multiplicity = Nothing,
-            result
-          }
-      _ ->
-        Type.SchemeFunction
-          { startPosition = at,
-            parameterScheme,
-            operatorPosition = at,
-            multiplicity = Nothing,
-            result
-          }
+    item = asum [parameter <$> position <*> try (Marked.parse <* token "::") <*> parse, Constraint.parse]
+    parameter startPosition name scheme = Constraint.Parameter {startPosition, name, scheme}
 
 -- |
 -- What an anonymous newtype that hides types holds: @exists a. t@. Nothing
@@ -154,7 +141,9 @@ printExists = \case
 parseConstrained :: Parser (Scheme Position)
 parseConstrained =
   asum
-    [ let constraints = Constraints <$> betweenParens elements <* token "=>"
+    [ -- One that names parameters, as the parameter of a function may.
+      try (fst <$> named (pure Nothing)),
+      let constraints = Constraints <$> betweenParens elements <* token "=>"
             where
               elements = Strict.Vector.fromList <$> sepByComma Constraint.parse
        in try (scheme <$> position <*> pure Nothing <*> constraints) <*> Type.parse,
@@ -224,13 +213,17 @@ printParameter = \case
         Printer.token ")"
       ]
   where
+    -- A context that names parameters ends with @.@, as Freddy wrote it.
     context required =
       mconcat
         [ Printer.token "(",
           mconcat (intersperse (Printer.token ",") (Constraint.print <$> toList required)),
           Printer.token ")",
-          Printer.token "=>"
+          if any parameter required then Printer.token "." else Printer.token "=>"
         ]
+    parameter = \case
+      Constraint.Parameter {} -> True
+      _ -> False
 
 parseWith ::
   (Position -> parameters -> Constraints Position -> typex -> scheme) ->

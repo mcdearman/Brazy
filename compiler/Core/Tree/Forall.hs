@@ -175,7 +175,9 @@ logicals ForallOver {parameters, constraints, equations, result} =
   where
     required = case constraints of
       Value {levity} -> Type.logicals levity
-      Constraints constraints -> foldMap (foldMap Type.logicals . Constraint.arguments) constraints
+      Constraints constraints parameters ->
+        foldMap (foldMap Type.logicals . Constraint.arguments) constraints
+          ++ foldMap Constraints.parameterLogicals parameters
 
 reinstanciate :: ForallOver typef logical scope -> ForallOver typef logical scope
 reinstanciate = \case
@@ -183,7 +185,7 @@ reinstanciate = \case
     ForallOver
       { parameters,
         constraints = case constraints of
-          Constraints constraints -> Constraints constraints
+          Constraints constraints parameters -> Constraints constraints parameters
           Value {} -> Value {levity = Type.lazy},
         equations,
         result

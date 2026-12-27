@@ -27,7 +27,11 @@ import qualified Core.Tree.TypeLambda as Simple
 import Data.Foldable (toList)
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict.Vector
-import Error (badRunSTCall, mismatchedConstructorArguments, unsupportedFeatureStrictFunctions)
+import Error (badRunSTCall, mismatchedConstructorArguments, schemeParametersBare, schemeParametersHeld, schemeParametersMissing, schemeParametersTaken, schemeParametersUnbound, unsupportedFeatureStrictFunctions)
+import qualified Semantic.Check.Parameters as Parameters
+import qualified Data.Vector.Strict as Strict (Vector)
+import Semantic.Scope (Environment ((:+)))
+import qualified Semantic.Scope as Scope
 import qualified Semantic.Check.Instanciate.Constructor as ConstructorInstance
 import qualified Semantic.Check.Arrow as Arrow
 import Semantic.Check.Context (Context (..))
@@ -128,7 +132,15 @@ generalize context position ForallOver {parameters, constraints, equations, resu
   -- What is not worked out yet is worked out outside, and is seen from
   -- inside as it is.
   let inside = Type.Substitute.Category {mapType = shift, category = Substitute.Lift Shift.Id}
-  body <- check inner (Type.Substitute.map inside result) (shift expression)
+      named = Parameters.named constraints
+      -- What takes the parameters a scheme names is checked as the function
+      -- they would make if they were written with arrows (see
+      -- "Semantic.Check.Parameters").
+      resultType = Parameters.curried (Type.Substitute.logical <$> named) (Type.Substitute.map inside result)
+  expression <- case named of
+    [] -> pure expression
+    _ -> taking context (length named) position expression
+  body <- check inner resultType (shift expression)
   pure $ do
     result <- body
     pure Solved.Generalized {expression = Known Simple.TypeLambdaOver {parameters, constraints, result}}
@@ -225,6 +237,7 @@ expressionPosition = \case
   Semantic.Let {} -> internal
   Semantic.MultiwayIf {} -> internal
   Semantic.Generalized {} -> internal
+  Semantic.Saturated {saturated} -> expressionPosition saturated
   expression -> Semantic.startPosition expression
 
 headPosition :: Head.CallHead arguments layout stage scope -> Position
@@ -417,6 +430,126 @@ expanded count position expression
               }
         }
 
+-- |
+-- Something whose scheme names parameters, given them all at once, as the
+-- arguments it is written with first, and then given anything after them
+-- as any function is. The parameters are checked as the arguments of the
+-- function they would make if they were written with arrows, each against
+-- its own scheme (see "Semantic.Check.Parameters").
+parameterised ::
+  Context s scope ->
+  Unify.Type s scope ->
+  Position ->
+  CallHead.Given Strict.Vector Group s scope ->
+  [Unify.Forall s scope] ->
+  Unify.Type s scope ->
+  [Semantic.Expression Group Resolve scope] ->
+  ST s (Solve s scope)
+parameterised context typex position checked schemes function arguments = do
+  let (parameters, later) = splitAt (length schemes) arguments
+      inner = Parameters.curried schemes function
+  QuickLook.quickLook context position inner arguments typex
+  (rest, parameters, _) <- given context inner parameters
+  (remaining, later, after) <- given context rest later
+  made <- Subsume.subsume context position typex remaining
+  pure $ do
+    callHead <- checked
+    parameters <- sequence parameters
+    later <- sequence later
+    after <- after
+    let saturated =
+          Solved.Saturated
+            { saturated = Solved.CallHead {callHead = callHead Strict.Vector.empty},
+              saturatedArguments = Strict.Vector.fromList parameters
+            }
+    Subsume.coerce position made $ after (foldl (\function argument -> Solved.Call {function, argument}) saturated later)
+
+-- |
+-- What is given where a scheme that names so many parameters is wanted, as
+-- an argument or a field: a lambda of the parameters, which takes them all
+-- at once, or something that is given them, a name of something whose
+-- scheme names them, which is made a lambda that gives it them,
+-- @\x y -> f x y@. A conditional of such things is made a lambda too, which
+-- gives each branch the parameters.
+taking :: Context s scope -> Int -> Position -> Semantic.Expression Group Resolve scope -> ST s (Semantic.Expression Group Resolve scope)
+taking context count position = \case
+  lambda@Semantic.Lambda {startPosition, body} -> do
+    let bound = 1 + lambdaParameters body
+    when (bound < count) $ schemeParametersUnbound startPosition bound count
+    pure lambda
+  expression -> do
+    givenAll expression
+    pure (etaExpanded count position expression)
+  where
+    lambdaParameters :: Semantic.Lambda.Lambda layout stage scope' -> Int
+    lambdaParameters = \case
+      Semantic.Lambda.Plain {} -> 0
+      Semantic.Lambda.Bound {body = inner} -> 1 + lambdaParameters inner
+    -- Whatever is given the parameters takes them: it is a name whose
+    -- scheme names them, or a method, whose scheme is looked at where it is
+    -- given them.
+    givenAll = \case
+      Semantic.CallHead {callHead = Head.Variable {variablePosition, variable, arguments}}
+        | null arguments -> do
+            let Context {termEnvironment} = context
+                TermBinding.TermBinding {typex = binding} = termEnvironment Term.! variable
+            naming <-
+              binding >>= \case
+                TermBinding.Rigid ForallOver {constraints} -> pure (length (Parameters.named constraints))
+                TermBinding.Wobbly ForallOver {constraints} -> pure (length (Parameters.named constraints))
+            when (naming /= count) $ schemeParametersTaken variablePosition count
+      Semantic.CallHead {callHead = Head.Method {arguments}} | null arguments -> pure ()
+      Semantic.If {thenx, elsex} -> givenAll thenx >> givenAll elsex
+      _ -> schemeParametersHeld position
+
+-- |
+-- Something that is given a scheme's parameters made a lambda of them that
+-- gives it them: @\x y -> f x y@. A conditional gives them to each of its
+-- branches.
+etaExpanded :: Int -> Position -> Semantic.Expression Group Resolve scope -> Semantic.Expression Group Resolve scope
+etaExpanded count position call =
+  Semantic.Lambda
+    { startPosition = position,
+      levity = Inferred,
+      parameter = wildcard,
+      body = go (count - 1) (shift call) [variable]
+    }
+  where
+    go :: Int -> Semantic.Expression Group Resolve scope' -> [Semantic.Expression Group Resolve scope'] -> Semantic.Lambda.Lambda Group Resolve scope'
+    go left called given
+      | left <= 0 = Semantic.Lambda.Plain {plain = applied called (reverse given)}
+      | otherwise =
+          Semantic.Lambda.Bound
+            { boundPosition = position,
+              levity = Inferred,
+              parameter = wildcard,
+              body = go (left - 1) (shift called) (variable : map shift given)
+            }
+    applied :: Semantic.Expression Group Resolve scope' -> [Semantic.Expression Group Resolve scope'] -> Semantic.Expression Group Resolve scope'
+    applied called given = case called of
+      Semantic.CallHead {callHead} -> Semantic.CallHead {callHead = callHead {Head.arguments = Strict.Vector.fromList given}}
+      Semantic.If {condition, thenx, elsex} -> Semantic.If {condition, thenx = applied thenx given, elsex = applied elsex given}
+      _ -> error "a lambda that gives a scheme's parameters to what is not a name"
+    wildcard :: Semantic.Pattern.Pattern Position Resolve scope'
+    wildcard =
+      Semantic.Pattern.Wildcard
+        { startPosition = position,
+          typex = Inferred,
+          names = Map.singleton (VariableIdentifier (variableIdentifier (Text.pack "parameter"))) position,
+          forced = Prelude.False
+        }
+    variable :: Semantic.Expression Group Resolve (Scope.Pattern ':+ scope')
+    variable =
+      Semantic.CallHead
+        { callHead =
+            Head.Variable
+              { variablePosition = position,
+                variable = Term.Index.Pattern Term.Index.At,
+                instanciation = Inferred,
+                arguments = Strict.Vector.empty
+              }
+        }
+
 rho :: Context s scope -> Unify.Type s scope -> Semantic.Expression Group Resolve scope -> ST s (Solve s scope)
 rho context@Context {termEnvironment} typex call@Semantic.CallHead {callHead} = do
   let arguments = Head.arguments callHead
@@ -443,20 +576,27 @@ rho context@Context {termEnvironment} typex call@Semantic.CallHead {callHead} = 
   case special of
     Just expression -> pure expression
     Nothing -> do
+      let position = headPosition callHead
       -- What is called is looked at first, so that a function that is
       -- given its argument evaluated is known to be one before what it is
       -- given is checked.
       function <- Arrow.freshResult
-      checked <- CallHead.check context function callHead
-      QuickLook.quickLook context (headPosition callHead) function (toList arguments) typex
-      (remaining, arguments, after) <- given context function (toList arguments)
-      let position = headPosition callHead
-      made <- Subsume.subsume context position typex remaining
-      pure $ do
-        callHead <- checked
-        arguments <- sequence arguments
-        after <- after
-        Subsume.coerce position made $ after Solved.CallHead {callHead = callHead (Strict.Vector.fromList arguments)}
+      (checked, parameters) <- CallHead.checkWith context function callHead
+      case parameters of
+        -- What names parameters is given them all at once, with it.
+        _ : _
+          | length arguments >= length parameters -> parameterised context typex position checked parameters function (toList arguments)
+          | null arguments -> schemeParametersBare position (length parameters)
+          | otherwise -> schemeParametersMissing position (length arguments) (length parameters)
+        [] -> do
+          QuickLook.quickLook context position function (toList arguments) typex
+          (remaining, arguments, after) <- given context function (toList arguments)
+          made <- Subsume.subsume context position typex remaining
+          pure $ do
+            callHead <- checked
+            arguments <- sequence arguments
+            after <- after
+            Subsume.coerce position made $ after Solved.CallHead {callHead = callHead (Strict.Vector.fromList arguments)}
 rho
   context@Context {typeEnvironment}
   typex
@@ -725,7 +865,10 @@ rho context typex Semantic.Annotation {expression = Explicit expression, operato
         ForallOver {parameters, constraints = Value {}} -> not (null parameters)
         _ -> Prelude.True
   expression <- Definition4.checkAnnotation bound context annotation $
-    \context typex -> check context typex expression
+    \context count typex ->
+      -- What is said to have a scheme that names parameters would have to
+      -- be given them where it is said to.
+      if count > 0 then schemeParametersHeld operatorPosition else check context typex expression
   (typex', instanciation) <- instanciate context operatorPosition annotation'
   made <- Subsume.subsume context operatorPosition typex typex'
   pure $ do
@@ -786,6 +929,7 @@ rho context typex Semantic.RunST {startPosition, imperative} = do
     pure Solved.RunST {startPosition, imperative}
 -- Only the checker makes these.
 rho _ _ Semantic.Generalized {} = error "an expression the resolver does not make"
+rho _ _ Semantic.Saturated {} = error "an expression the resolver does not make"
 rho _ _ Semantic.Evaluated {} = error "an expression the resolver does not make"
 rho _ _ Semantic.EvaluatedAt {} = error "an expression the resolver does not make"
 rho context typex Semantic.Negate {startPosition, negative} = do

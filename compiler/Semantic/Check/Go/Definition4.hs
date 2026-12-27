@@ -15,6 +15,7 @@ import Data.Foldable (toList)
 import Data.STRef (modifySTRef, newSTRef, readSTRef, writeSTRef)
 import qualified Core.Foreign as Foreign
 import qualified Core.Tree.Constraints as Simple.Constraints (simplify)
+import qualified Semantic.Check.Parameters as Parameters
 import Core.Tree.Forall (ForallOver (..))
 import qualified Core.Tree.Forall as Forall (Map (..), map, simplify)
 import qualified Core.Tree.Type as Core
@@ -66,7 +67,12 @@ checkAnnotation ::
   Bool ->
   Context s scope ->
   Solved.Scheme Position Check scope ->
+  -- | Check what has the scheme, given how many parameters the scheme names
+  -- and the type to check it against: what is given for them, or, if it
+  -- names some, the function they would make with it (see
+  -- "Semantic.Check.Parameters").
   ( Context s (Local ':+ scope) ->
+    Int ->
     Unify.Type s (Local ':+ scope) ->
     ST s (Unify.Solve s (typex (Local ':+ scope)))
   ) ->
@@ -83,10 +89,11 @@ checkAnnotation
   go =
     do
       let typex = Substitute.Type.logical $ Simple.simplify result
+          named = Parameters.named (Simple.Constraints.simplify constraints)
       -- What the signature says is said where it is written.
       context <- Solved.Scheme.augmentNominal startPosition parameters constraints Mask.Runtime context
       representation <- Known.known context startPosition typex
-      definition <- go context typex
+      definition <- go context (length named) (Parameters.curried (Substitute.Type.logical <$> named) typex)
       pure $ do
         definition <- definition
         kept <- case constraints of
@@ -200,8 +207,8 @@ check declaration position Solve {solve, logical, solved, monomorphic} reflectio
                     marshalled <- Foreign.callThrough (Builtin.index pure content) foreignPosition target symbol (Forall.simplify scheme)
                     marshalled `seq` pure (Tree.Definition3.Label info (Definition2.Exported call {Definition2.marshalled = Just marshalled} exported))
                   _ -> pure definition
-                definition <- checkAnnotation True context scheme $ \context typex ->
-                  Definition3.checkManual position context typex definition
+                definition <- checkAnnotation True context scheme $ \context count typex ->
+                  Definition3.checkManual position context count typex definition
                 definition <- solve definition
                 case solved of
                   Just (Run run)

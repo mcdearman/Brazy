@@ -21,6 +21,8 @@ import Syntax.Position (Position)
 import Syntax.Printer (Printed)
 import qualified Syntax.Printer as Printer
 import qualified Syntax.Tree.Marked as Marked
+import {-# SOURCE #-} Syntax.Tree.Scheme (Scheme)
+import {-# SOURCE #-} qualified Syntax.Tree.Scheme as Scheme (free, printParameter)
 import Syntax.Tree.Type (Type)
 import qualified Syntax.Tree.Type as Type
 import Prelude hiding (print)
@@ -40,12 +42,24 @@ data Constraint position
         left :: !(Type position),
         right :: !(Type position)
       }
+  | -- |
+    -- > f :: forall a. (Num a, x :: a). a
+    -- >                        ^^^^^^
+    --
+    -- A parameter the scheme names, under @SchemeParameters@, with its own
+    -- scheme. It is parsed only in a scheme (see "Syntax.Tree.Scheme").
+    Parameter
+      { startPosition :: !position,
+        name :: !(Marked.VariableIdentifier position),
+        scheme :: !(Scheme position)
+      }
   deriving (Show)
 
 instance FreeTypeVariables Constraint where
   freeTypeVariables = \case
     Constraint {typeVariable, arguments} -> typeVariable : foldMap freeTypeVariables arguments
     Equality {left, right} -> freeTypeVariables left ++ freeTypeVariables right
+    Parameter {scheme} -> Scheme.free scheme
 
 parse :: Parser (Constraint Position)
 parse =
@@ -96,3 +110,4 @@ print = \case
             Printer.token ")"
           ]
   Equality {left, right} -> mconcat [Type.print left, Printer.token "~", Type.print right]
+  Parameter {name, scheme} -> mconcat [Marked.print name, Printer.token "::", Scheme.printParameter scheme]

@@ -187,6 +187,8 @@ expressionUses depth look = \case
     expressionUses depth (under look) body ++ expressionUses depth look argument
   Expression.Call {function, argument} ->
     expressionUses depth look function ++ expressionUses depth look argument
+  Expression.Saturated {saturated, given} ->
+    expressionUses depth look saturated ++ foldMap (expressionUses depth look) given
   Expression.Join {statements} -> statementsUses depth look statements
   Expression.Wrap {wrapped} -> typeLambdaUses depth look wrapped
   Expression.Unwrap {expression = inner} -> expressionUses depth look inner

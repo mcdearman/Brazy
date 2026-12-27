@@ -44,6 +44,14 @@ instanciate ::
   Position ->
   ForallOver typef (Logical s scope) scope ->
   ST s (typef (Logical s scope) scope, Instanciation s scope)
+
+instanciateWith ::
+  (Type.Substitute.Functor typef) =>
+  Context s scope ->
+  Position ->
+  ForallOver typef (Logical s scope) scope ->
+  ST s (typef (Logical s scope) scope, Instanciation s scope, [Forall s scope])
+
 generalizeBody ::
   (Generalizable typex) =>
   Position ->

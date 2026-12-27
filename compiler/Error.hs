@@ -85,6 +85,7 @@ module Error
     mismatchSelectorTypes,
     badRunSTCall,
     overlappingInstances,
+    regionInstance,
     patternInMethod,
     patternInInstance,
     notClassMethod,
@@ -111,6 +112,11 @@ module Error
     strictValueForm,
     strictRecursive,
     clausePastForall,
+    schemeParametersMissing,
+    schemeParametersBare,
+    schemeParametersUnbound,
+    schemeParametersHeld,
+    schemeParametersTaken,
     constrainedLevity,
     lazyUnboxed,
     lazyUnboxedField,
@@ -344,12 +350,14 @@ data Type
   | StrictValueForm
   | StrictRecursive
   | ClausePastForall
+  | SchemeParameters
   | ConstrainedLevity
   | LazyUnboxed
   | NonLinear
   | LinearPattern
   | InvalidInline
   | SuperclassEquality
+  | RegionInstance
   deriving (Show, Eq, Enum, Bounded)
 
 types :: Map String Type
@@ -548,7 +556,7 @@ constraintError position satify =
   errorAt ConstraintError position $ mconcat builders
   where
     builders =
-      [ fromString "constraint error: unable to satify `",
+      [ fromString "constraint error: unable to satisfy `",
         satify,
         fromString "`"
       ]
@@ -608,6 +616,14 @@ overlappingInstances positions =
       [ fromString "overlapping instance definitions:",
         mconcat $ intersperse (fromString ", ") (locate <$> tail positions)
       ]
+
+-- |
+-- An instance for a region made with the operators of regions, such as
+-- @Not s@, or for a multiplicity made with those of multiplicities.
+regionInstance :: Position -> a
+regionInstance position =
+  errorAt RegionInstance position $
+    fromString "an instance cannot be for a region made with \\/, /\\, <+> or Not, or a multiplicity made with MultMul, MultMin, MultXor or MultNot: such a type is a Boolean expression, so this head would match regions that another matches too (Not s is Nowhere where s is Everywhere), and which instance was used would depend on how the region was written; give instances for Nowhere and Everywhere, or require the class of the region in a context"
 
 patternInMethod :: Position -> a
 patternInMethod position = errorAt PatternInMethod position $ fromString "pattern in method definition"
@@ -713,6 +729,62 @@ strictRecursive :: Position -> a
 strictRecursive position =
   errorAt StrictRecursive position $
     fromString "a strict local definition is evaluated where its let or where is entered, so it cannot use itself, directly or through other definitions of the same let or where, the functions it calls among them, even inside their lambdas or arguments; only a strict definition that is itself a lambda or a function with arguments may use itself; without the ! it is lazy"
+
+-- |
+-- Something whose scheme names parameters, given some of them and not all.
+-- The parameters are given all at once, as what the scheme requires is.
+schemeParametersMissing :: Position -> Int -> Int -> a
+schemeParametersMissing position given count =
+  errorAt SchemeParameters position $
+    fromString $
+      "this is given "
+        ++ show given
+        ++ " of the "
+        ++ show count
+        ++ " parameters its scheme names, which are given all at once, with it, as the arguments it is written with first: they are not curried, so give them all, or write a lambda, as \\x -> f x y, for a function of some of them"
+
+-- |
+-- Something whose scheme names parameters, used without them where they
+-- are not wanted as they are.
+schemeParametersBare :: Position -> Int -> a
+schemeParametersBare position count =
+  errorAt SchemeParameters position $
+    fromString $
+      "this is used without the "
+        ++ show count
+        ++ " parameters its scheme names: it is not a function, but takes them all at once, so give them where it is used, write a lambda that does, as \\x y -> f x y, for a function of them, or give it where a scheme of the same parameters is wanted"
+
+-- |
+-- An equation, or a lambda, of a scheme that names parameters, that does
+-- not bind all of them.
+schemeParametersUnbound :: Position -> Int -> Int -> a
+schemeParametersUnbound position bound count =
+  errorAt SchemeParameters position $
+    fromString $
+      "this binds "
+        ++ show bound
+        ++ " of the "
+        ++ show count
+        ++ " parameters its scheme names, which are given all at once: bind each of them, by position, before anything else"
+
+-- |
+-- Something other than a lambda, a name or a conditional of them where a
+-- scheme that names parameters is wanted.
+schemeParametersHeld :: Position -> a
+schemeParametersHeld position =
+  errorAt UnsupportedFeature position $
+    fromString "where a scheme that names parameters is wanted, as an argument's or a field's may be, what is given is one function of the evidence and the parameters, so it has to be a lambda of the parameters, a name of something that takes them, or an if of those"
+
+-- |
+-- A name of something whose scheme does not name the parameters wanted,
+-- given where a scheme that names them is wanted.
+schemeParametersTaken :: Position -> Int -> a
+schemeParametersTaken position count =
+  errorAt SchemeParameters position $
+    fromString $
+      "this is given where a scheme that names "
+        ++ show count
+        ++ " parameters is wanted, but its own scheme does not name as many: what is given there takes the parameters all at once, so give a lambda of them, as \\x y -> f x y, or a name of something whose scheme names them"
 
 clausePastForall :: Position -> a
 clausePastForall position =

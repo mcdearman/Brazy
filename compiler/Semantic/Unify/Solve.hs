@@ -10,7 +10,7 @@ import Data.Traversable (for)
 import Control.Monad (ap, liftM)
 import Control.Monad.ST (ST)
 import Core.Tree.Constraint (ConstraintF (..))
-import Core.Tree.Constraints (ConstraintsF (..))
+import Core.Tree.Constraints (ConstraintsF (..), ParameterF (..))
 import Core.Tree.Evidence (EvidenceF)
 import qualified Core.Tree.Evidence as Evidence (EvidenceF (..))
 import Core.Tree.Forall (ForallOver (..))
@@ -139,9 +139,12 @@ instance SolveType ConstraintF where
 
 instance SolveType ConstraintsF where
   solveWith context category position = \case
-    Constraints constraints -> do
+    Constraints constraints parameters -> do
       constraints <- traverse (solveWith context category position) constraints
-      pure $ Constraints constraints
+      parameters <- for parameters $ \Parameter {name, scheme} -> do
+        scheme <- solveWith context (Shift0.Shift Shift0.:. category) position scheme
+        pure Parameter {name, scheme}
+      pure $ Constraints constraints parameters
     Value {levity} -> do
       levity <- solveWith context category position levity
       pure Value {levity}

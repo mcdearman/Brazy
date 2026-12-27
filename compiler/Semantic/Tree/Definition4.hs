@@ -178,5 +178,5 @@ ungroup index lookup definition = case definition of
         -- What the definitions assume, which a use of one of them by
         -- another is given.
         assumed = case constraints of
-          Constraints required -> [Evidence0.Assumed index | index <- [0 .. length required - 1]]
+          Constraints required _ -> [Evidence0.Assumed index | index <- [0 .. length required - 1]]
           Value {} -> []

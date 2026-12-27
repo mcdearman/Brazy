@@ -163,6 +163,13 @@ data Expression layout stage scope
     Generalized
       { expression :: !(Explicit layout stage scope)
       }
+  | -- | Something whose scheme names parameters, given them all at once,
+    -- as the arguments it is written with first, with the evidence it is
+    -- taken with. The checker makes these.
+    Saturated
+      { saturated :: !(Expression layout stage scope),
+        saturatedArguments :: !(Strict.Vector (Expression layout stage scope))
+      }
   | -- | What a function is given that it is given evaluated, as a function
     -- of type @!a -> b@ is. The checker makes these.
     Evaluated
@@ -316,6 +323,8 @@ instance Shift.Functor (Expression layout stage) where
           operand = Shift.map category operand
         }
     Generalized {expression} -> Generalized {expression = Shift.map category expression}
+    Saturated {saturated, saturatedArguments} ->
+      Saturated {saturated = Shift.map category saturated, saturatedArguments = Shift.map category <$> saturatedArguments}
     Evaluated {representation, evaluated} -> Evaluated {representation, evaluated = Shift.map category evaluated}
     EvaluatedAt {scheme, evaluated} -> EvaluatedAt {scheme = Shift.map category scheme, evaluated = Shift.map category evaluated}
     RunSTAlone {startPosition} -> RunSTAlone {startPosition}
@@ -388,6 +397,8 @@ instance FreeTermVariables Expression where
       freeTermVariables target expression
     Generalized {expression} ->
       freeTermVariables target expression
+    Saturated {saturated, saturatedArguments} ->
+      freeTermVariables target saturated ++ foldMap (freeTermVariables target) saturatedArguments
     Evaluated {evaluated} -> freeTermVariables target evaluated
     EvaluatedAt {evaluated} -> freeTermVariables target evaluated
     RunSTAlone {} -> []
@@ -510,6 +521,8 @@ instance Connect Expression where
           operand = connect operand
         }
     Generalized {expression} -> Generalized {expression = connect expression}
+    Saturated {saturated, saturatedArguments} ->
+      Saturated {saturated = connect saturated, saturatedArguments = connect <$> saturatedArguments}
     Evaluated {representation, evaluated} -> Evaluated {representation, evaluated = connect evaluated}
     EvaluatedAt {scheme, evaluated} -> EvaluatedAt {scheme, evaluated = connect evaluated}
     RunSTAlone {startPosition} -> RunSTAlone {startPosition}
@@ -626,6 +639,8 @@ instance Connect Expression where
           operand = seperate operand
         }
     Generalized {expression} -> Generalized {expression = seperate expression}
+    Saturated {saturated, saturatedArguments} ->
+      Saturated {saturated = seperate saturated, saturatedArguments = seperate <$> saturatedArguments}
     Evaluated {representation, evaluated} -> Evaluated {representation, evaluated = seperate evaluated}
     EvaluatedAt {scheme, evaluated} -> EvaluatedAt {scheme, evaluated = seperate evaluated}
     RunSTAlone {startPosition} -> RunSTAlone {startPosition}

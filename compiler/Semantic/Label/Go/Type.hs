@@ -401,4 +401,10 @@ labelScheme context@Label.Context {terms, locals, types} Scheme {implicit, param
             left = label inner left,
             right = label inner right
           }
+      Constraint.Parameter {name, scheme} ->
+        Syntax.Constraint.Parameter
+          { startPosition = (),
+            name = () :@ name,
+            scheme = labelScheme inner scheme
+          }
     parameters' = (\TypePattern {name} -> Label.LocalBinding {name}) <$> parameters
