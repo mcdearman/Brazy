@@ -11,7 +11,7 @@ import qualified Data.List.NonEmpty as NonEmpty
 import Data.Map (Map)
 import qualified Data.Map as Map
 import qualified Data.Vector.Strict as Strict.Vector
-import Error (illegalInstanceData, instanceForNonClass)
+import Error (illegalInstanceData, instanceForNonClass, regionInstance)
 import qualified Semantic.Index.Type2 as Type2
 import qualified Semantic.Index.Type3 as Type3
 import Semantic.Layout (Normal)
@@ -85,7 +85,7 @@ resolve context lookup = \case
               entry = case instanceHead of
                 Head {startPosition, typeName, parameters}
                   | dataIndex <- context !=.* startPosition :@ typeName ->
-                      resolve (Type3.toType2 (illegalInstanceData startPosition) dataIndex) parameters
+                      resolve (boolean startPosition (Type3.toType2 (illegalInstanceData startPosition) dataIndex)) parameters
                 InstanceHead.Lifted {startPosition, constructorName, parameters}
                   | index <- context !=*~ startPosition :@ constructorName ->
                       resolve (Type2.Lifted index) parameters
@@ -109,3 +109,23 @@ resolve context lookup = \case
                   resolve Type2.Arrow (Strict.Vector.fromList [parameter, parameter'])
            in [entry]
   _ -> []
+  where
+    -- An instance is never for a region made with the operators of regions,
+    -- or a multiplicity made with those of multiplicities: such a type is a
+    -- Boolean expression, so its head would match a region that another
+    -- head matches too, @Not s@ the empty region where @s@ is the whole
+    -- one, and which instance is used would depend on how a region is
+    -- written (see "Semantic.Unify.Type1").
+    boolean position index
+      | elem index operators = regionInstance position
+      | otherwise = index
+    operators =
+      [ Type2.RegionJoin,
+        Type2.RegionMeet,
+        Type2.RegionXor,
+        Type2.RegionNot,
+        Type2.MultiplicityJoin,
+        Type2.MultiplicityMeet,
+        Type2.MultiplicityXor,
+        Type2.MultiplicityNot
+      ]

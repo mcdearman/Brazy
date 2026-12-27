@@ -22,6 +22,7 @@ import qualified Core.Type.Substitute as Type.Substitute
 import Data.Foldable (for_, toList, traverse_)
 import Data.Map (Map)
 import qualified Data.Map as Map
+import Data.Maybe (isNothing)
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Traversable (for)
 import qualified Data.Vector.Strict as Strict (Vector)
@@ -74,7 +75,13 @@ data Box s scope
 
 data Delay s scope = Delay
   { arguments :: [Type s scope],
-    evidence :: Evidence s scope
+    evidence :: Evidence s scope,
+    -- | A class asked of a region that is made with the operators of
+    -- regions and has unknowns in it is asked of the whole region, which is
+    -- this, again once this unknown is worked out (see
+    -- "Semantic.Unify.Type1"). It is not asked of this unknown alone, and
+    -- there are no arguments.
+    ofRegion :: Maybe (Type s scope)
   }
 
 instance Shift0.Functor (Logical s) where
@@ -165,7 +172,7 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
             Unsolved {kind, constraints, erasure} -> do
               occurs context position erasure reference term
               typeCheck context position kind term
-              reconstrain context position constraints term
+              reconstrain context position reference constraints term
               writeSTRef reference $ Solved term
             Solved {} -> error "assigned twice"
             Skolem {} -> error "assigned to a type that stands for itself"
@@ -191,12 +198,12 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
             combine (Solved term) Unsolved {kind, constraints, erasure} = do
               occurs context position erasure reference' term
               typeCheck context position kind term
-              reconstrain context position constraints term
+              reconstrain context position reference' constraints term
               writeSTRef reference' $! Solved term
             combine Unsolved {kind, constraints, erasure} (Solved term') = do
               occurs context position erasure reference term'
               typeCheck context position kind term'
-              reconstrain context position constraints term'
+              reconstrain context position reference constraints term'
               writeSTRef reference $! Solved term'
             combine
               Unsolved {kind = kind1, constraints = constraints1, erasure = erasure1}
@@ -208,8 +215,10 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
                   let merge left right = do
                         left <- left
                         right <- right
-                        let add known delay@Delay {arguments = arguments2, evidence = evidence2} = do
-                              found <- firstM (\Delay {arguments = arguments1} -> sameAll arguments1 arguments2) known
+                        let add known delay@Delay {arguments = arguments2, evidence = evidence2, ofRegion = within2} = do
+                              found <- case within2 of
+                                Nothing -> firstM (\Delay {arguments = arguments1, ofRegion = within1} -> (isNothing within1 &&) <$> sameAll arguments1 arguments2) known
+                                Just _ -> pure Nothing
                               case found of
                                 Just Delay {evidence = evidence1} -> do
                                   Evidence.unify context position evidence1 evidence2
@@ -228,7 +237,7 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
             Unsolved {kind, constraints, erasure} -> do
               occurs context position erasure reference term'
               typeCheck context position kind term'
-              reconstrain context position constraints term'
+              reconstrain context position reference constraints term'
               writeSTRef reference $ Solved term'
             Solved term -> unify term term'
             Skolem {} -> error "plain unification of a type that stands for itself"
@@ -237,7 +246,7 @@ unify context_ position term1_ term2_ = unifyWith context_ term1_ term2_
             Unsolved {kind, constraints, erasure} -> do
               occurs context position erasure reference' term
               typeCheck context position kind term
-              reconstrain context position constraints term
+              reconstrain context position reference' constraints term
               writeSTRef reference' $ Solved term
             Solved term' -> unify term term'
             Skolem {} -> error "plain unification of a type that stands for itself"
@@ -1012,16 +1021,25 @@ occurs context position erasure reference term_ = do
       Representation -> pure ()
     occurrenece = abort position (Occurs context reference term_)
 
+-- |
+-- An unknown is worked out to be a type: what was asked of the unknown is
+-- asked of the type. The unknown is written as the type first, so that a
+-- class asked of a region that it is part of is asked of the region with it
+-- worked out.
 reconstrain ::
   Context s scope ->
   Position ->
+  STRef s (Box s scope) ->
   Map (Type2.Index scope) [Delay s scope] ->
   Type s scope ->
   ST s ()
-reconstrain context position constraints term =
+reconstrain context position reference constraints term = do
+  writeSTRef reference $! Solved term
   for_ (Map.toList constraints) $ \(classx, delays) ->
-    for_ delays $ \Delay {arguments, evidence} -> do
-      evidence' <- constrainWith context position classx term arguments
+    for_ delays $ \Delay {arguments, evidence, ofRegion} -> do
+      evidence' <- case ofRegion of
+        Nothing -> constrainWith context position classx term arguments
+        Just region -> constrainWith context position classx region []
       Evidence.unify context position evidence evidence'
 
 -- |
@@ -1155,10 +1173,11 @@ unshiftBox ::
 unshiftBox context position misshift unshift reference kind constraints erasure = do
   let unshiftDelay (key, delays) = do
         key <- Type2.partialUnshift misshift key
-        delays <- for delays $ \Delay {arguments, evidence} -> do
+        delays <- for delays $ \Delay {arguments, evidence, ofRegion} -> do
           arguments <- traverse unshift arguments
           evidence <- Evidence.unshift context position evidence
-          pure Delay {arguments, evidence}
+          ofRegion <- traverse unshift ofRegion
+          pure Delay {arguments, evidence, ofRegion}
         pure (key, delays)
   kind <- unshift kind
   -- Type variables may link to constraints that mention the variable
@@ -1314,7 +1333,8 @@ defaultUniverse position universe = case universe of
 
 -- |
 -- Where a type variable that was moved out of a scope was moved to, if it
--- was: the type evidence that is moved with it is for.
+-- was: the type evidence that is moved with it is for. A region that a class
+-- waits on is moved with what is in it, if all of that was moved.
 moved :: Type s (scope ':+ scopes) -> ST s (Maybe (Type s scopes))
 moved = \case
   Logical (Box reference) ->
@@ -1322,4 +1342,10 @@ moved = \case
       Solved typex -> moved typex
       _ -> pure Nothing
   Logical (Shift logical) -> pure $ Just (Logical logical)
+  Constructor index -> pure (Constructor <$> Type2.partialUnshift Nothing index)
+  Variable index -> pure (Variable <$> Local.partialUnshift Nothing index)
+  Call function argument -> do
+    function <- moved function
+    argument <- moved argument
+    pure (Call <$> function <*> argument)
   _ -> pure Nothing

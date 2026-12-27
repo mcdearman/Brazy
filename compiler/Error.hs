@@ -85,6 +85,7 @@ module Error
     mismatchSelectorTypes,
     badRunSTCall,
     overlappingInstances,
+    regionInstance,
     patternInMethod,
     patternInInstance,
     notClassMethod,
@@ -355,6 +356,7 @@ data Type
   | LinearPattern
   | InvalidInline
   | SuperclassEquality
+  | RegionInstance
   deriving (Show, Eq, Enum, Bounded)
 
 types :: Map String Type
@@ -553,7 +555,7 @@ constraintError position satify =
   errorAt ConstraintError position $ mconcat builders
   where
     builders =
-      [ fromString "constraint error: unable to satify `",
+      [ fromString "constraint error: unable to satisfy `",
         satify,
         fromString "`"
       ]
@@ -613,6 +615,14 @@ overlappingInstances positions =
       [ fromString "overlapping instance definitions:",
         mconcat $ intersperse (fromString ", ") (locate <$> tail positions)
       ]
+
+-- |
+-- An instance for a region made with the operators of regions, such as
+-- @Not s@, or for a multiplicity made with those of multiplicities.
+regionInstance :: Position -> a
+regionInstance position =
+  errorAt RegionInstance position $
+    fromString "an instance cannot be for a region made with \\/, /\\, <+> or Not, or a multiplicity made with MultMul, MultMin, MultXor or MultNot: such a type is a Boolean expression, so this head would match regions that another matches too (Not s is Nowhere where s is Everywhere), and which instance was used would depend on how the region was written; give instances for Nowhere and Everywhere, or require the class of the region in a context"
 
 patternInMethod :: Position -> a
 patternInMethod position = errorAt PatternInMethod position $ fromString "pattern in method definition"

@@ -3194,7 +3194,8 @@ is one that nothing else holds. Reuse wants the second.
         like in Aith"). `Pointer r a` is a builtin type
         (`Type2.Pointer`, `Builtin.Pointer`), with no constructors, made
         and used by primitives of `Hazy` that have its safe types:
-        `primPointerNew :: a -> ST (r \/ s) (Pointer r a)`,
+        `primPointerNew :: a -> ST s (Pointer s a)` (it was
+        `a -> ST (r \/ s) (Pointer r a)` until A8 found that unsound),
         `primPointerRead`, `primPointerWrite` and `primPointerSame`, which
         `Control.Monad.ST.Region` gives out as `new`, `read` and `write`.
         Before, it was a type of the library over the untyped references
@@ -3259,9 +3260,9 @@ is one that nothing else holds. Reuse wants the second.
         Choices:
         - The memory is given to the action, as an `Arena r`, rather than
           being the innermost region's. Which region a place is in is the
-          checker's to say: `new` may make a place of any region that the
-          action may touch, an outer one too, which outlives the inner
-          region. Only the type says which, and types are gone when the
+          checker's to say: `new` makes a place of the whole region of its
+          action, which takes in the regions outside, so the place may be
+          one of an outer region, which outlives the inner one. Only the type says which, and types are gone when the
           program runs, so the region has to be passed as a value. An
           implicit one, a constraint `Allocates r` that `arena` gives its
           action, would do the same with dictionaries; the explicit value
@@ -3328,6 +3329,152 @@ is one that nothing else holds. Reuse wants the second.
           accepted. Then `Int` is of kind `Type` and `ST Int` is legal
           again, which was all that the kind refused, so there is no gain
           for the cost of sub-kinding in the unifier.
+
+  - [x] A8. Classes of regions (Dec 27, Freddy: "Typeclasses and boolean
+        unification interacting kinda scare me. It looks correct at first
+        glance", with `class Action s where run :: Int -> ST s Int`,
+        instances for `Nowhere` and `Everywhere`, and `g () = [run, f]`
+        for `f :: Int -> ST (s1 \/ s2) Int`). His example worked. Trying
+        to break it found two order and coherence problems, a duplicate
+        head that got through, and a hole in `new` that let a place leave
+        `runST`. All are fixed.
+
+        What was wrong:
+        - Instances were looked up by the head's type constructor, written
+          as it stands. `Action (Not Everywhere)` reached the solver as
+          `Not` applied to `Everywhere`, and `Action (s1 \/ s2)` as `\/`,
+          so a region the same as `Nowhere` found no instance unless Boolean
+          unification happened to have written it plainly first.
+        - `instance Action s => Action (Not s)` was accepted beside
+          `instance Action Nowhere`. The constraint `Action (Not
+          Everywhere)` then used the `Not` instance where it was solved
+          polymorphically (through a given `Action s` at `s = Everywhere`)
+          and the `Nowhere` instance where Boolean unification simplified
+          the region first. That is two instances for one constraint
+          (incoherent), and which one depended on the solving order.
+        - A class asked of an unknown was asked again of whatever the
+          unknown was worked out to be. Boolean unification may work out an
+          unknown that a class waits on as a region of other unknowns, as
+          `s := s1 \/ s2`, and the class was then refused there and then.
+          `labelled [run, f] (P :: P Nowhere)` was accepted and
+          `labelled [f, run] (P :: P Nowhere)` refused.
+        - `new :: a -> ST (r \/ s) (Pointer r a)` let `r` be `Nowhere`,
+          which every action may touch: `leak = runST (new 1) :: Pointer
+          Nowhere Int` was accepted, and then `runST (write leak 5)` and
+          `runST (read leak)` showed the write in pure code (it printed 1,
+          then 5). That is not about classes, but it is about what a Boolean
+          region may be, and an `ST Nowhere` action is what Freddy's
+          example builds.
+
+        The rule now (`Semantic.Unify.Type1.regionally`,
+        `Semantic.Unify.Region.simplified`):
+        - Instance heads. An instance may be for `Nowhere`, `Everywhere` or
+          any other type constructor, but never for a region made with
+          `\/`, `/\`, `<+>` or `Not`, nor a multiplicity made with
+          `MultMul`, `MultMin`, `MultXor` or `MultNot` (the error
+          `RegionInstance`, in `Semantic.Resolve.Temporary.Complete.
+          ClassInstance`). Haskell 2010's instance heads already rule out
+          `Action (Not Everywhere)` and `Action (a \/ b)` (a parse error),
+          so `Action (Not s)` was the one that got through.
+        - Matching. A class asked of a region made with the operators, or of
+          `Nowhere` or `Everywhere`, first looks for what is given (a
+          signature's context, a GADT match) of a region equal to it as a
+          Boolean term (`Region.equivalent`: their exclusive or is empty
+          whatever the atoms are). Otherwise the region is written as its
+          polynomial's shape, which is the same for any two regions equal
+          whatever their atoms are, as long as it is a constant or a single
+          atom. If it is `Nowhere` or `Everywhere`, that instance is looked
+          up. If it is a single atom (`s /\ s`, `s \/ Nowhere` and
+          `Not (Not s)` are all `s`), the class is asked of the atom, which
+          finds what is given of `s` or waits on an unknown.
+        - Waiting. A region still made of more than one atom that has an
+          unknown in it (as an atom or inside one, like the `a` in
+          `Maybe a`) waits: the class is held on one of the unknowns, with
+          the whole region (`Delay.ofRegion`), and asked again of the region
+          once that unknown is worked out (`Semantic.Unify.Type.reconstrain`
+          writes the unknown first). Only an unknown of a scope further out
+          moves the question out there. A class held this way is never made
+          part of a generalised type, since it is not of one variable alone,
+          and is moved out of a scope with the unknown.
+        - Refusal. A region of more than one atom with no unknowns, such as
+          `s1 \/ s2` of a signature's variables, is had only if given;
+          otherwise it is a ConstraintError that prints the region as a
+          program writes it (`Action ( s1 \/ s2 )`), so it can be pasted
+          into a signature. If the unknowns are never worked out, it is
+          ambiguous, and the same error names it once checking is done
+          (`Semantic.Unify.Type1.defaulted`). An unknown that a class waits
+          on directly, with no region around it, keeps the old ambiguity
+          error, as any class does.
+        - `new :: a -> ST s (Pointer s a)`: a new place is of the whole region
+          of the action that makes it, which `runST`, `region` or `arena`
+          binds, as in GHC's `newSTRef`.
+
+        Why this is sound and coherent. Instance matching is one-way
+        matching. On Boolean terms that is not syntactic and not unique:
+        `a \/ b` matches `Everywhere` with `a = Everywhere` and any `b`, or
+        `a = Not b`, and so on, so the instance's own variables, and its
+        context's evidence, would not be fixed. Brazy avoids that by
+        allowing heads that are only ever matched at a constant or at a
+        plain type constructor. Two types that are equal as Boolean terms
+        and are a constant or one atom have the same simplest form, so they
+        find the same instance. A compound region never picks an instance
+        at all: it waits, is given, or is an error. Two instances can never
+        both match one constraint (the heads are distinct constructors,
+        checked by the existing overlap check), and since the choice is made
+        only on the simplest form, and only once nothing in it is unknown,
+        it cannot depend on the order unknowns are worked out in. A given is
+        matched modulo Boolean equivalence too, so `Action s` serves
+        `Action (s /\ s)`.
+
+        What is lost: an instance can only be at the two constants, so a
+        class cannot pick a method by "some region that is not empty".
+        GHC's overlapping instances have no counterpart here. Also, an
+        `ST Nowhere` action can be made but not run: nothing runs one, since
+        `runST` wants an action of every region, and no runner can be
+        added. An `ST Nowhere` action can make a place of `Nowhere` (its own
+        region), so a runner `ST Nowhere a -> a`, or a widening
+        `ST r a -> ST (r \/ s) a`, would let that place out to every
+        `runST`, the same hole as above. Freddy's `g ()` is checked and
+        built, and the test prints its length.
+
+        Alternatives considered:
+        - Matching instance heads modulo Boolean equations (E-unification).
+          Boolean matching is decidable, but its most general matchers are
+          not unique, so the instance's evidence would depend on which
+          matcher was picked. Turned down.
+        - Choosing an instance as soon as the region is worked out, as
+          before. Turned down: it is order-dependent (above).
+        - Refusing compound regions with unknowns at once, instead of
+          waiting. Simpler, but whether a program is accepted would then
+          depend on the order in which it is checked.
+        - Refusing classes over regions altogether. Turned down: Freddy's
+          example is reasonable and works under the rule above.
+        - For `new`: a place of a region that a place already in hand
+          proves is not empty, `newBeside :: Pointer r b -> a -> ST (r \/ s)
+          (Pointer r a)`, as `allocate` takes an `Arena r`. That would win
+          back the one thing the old type allowed: making, from inside an
+          inner region, a place of an outer one only. Not built: nothing
+          uses it, and a place made before the inner region begins does
+          the same.
+
+        Found and not fixed: an instance head may be a type synonym
+        (`type N = Nowhere; instance Action N`, or `type I = Int; instance
+        C I`). Brazy accepts it and keys it by the synonym, so it never
+        matches anything. It is dead, not incoherent, and Haskell 2010
+        forbids it. Refusing it needs the resolver to know a synonym from a
+        data type at an instance head. Also, `instance Increment Int#` for a
+        class whose parameter is of kind `Type` is only refused where it is
+        used (test `RawClassKind`), not at the instance.
+
+        Tests: run tests `class-regions` (Freddy's example, the simplest-form
+        lookups, givens over Boolean-equal regions, a superclass, and the
+        two orders) and `class-raw` (Freddy's `Increment` on `Int#`), both
+        on AxCut and natively, checked. Bad tests `resolve/
+        RegionInstanceNot.hs` (RegionInstance), `check/RegionPointerLeak.hs`,
+        `RegionClassRigid.hs` (`Action (s1 \/ s2)` not given),
+        `RegionClassAmbiguous.hs` (a method whose region is some part of
+        `s`), `RegionClassRunST.hs` (`runST (run 3)`: no instance is
+        picked for the rigid region) and `RegionClassSignature.hs`.
 
   Not done: arrays in a region; and regions for values other than places,
   such as the constructors an action builds, which would need the code
@@ -3398,6 +3545,18 @@ newtypes and even more with PTIAT".
       run test `subsumption`. With this, no function is ever made where
       the program did not write one because of strictness, so `seq` never
       sees a difference there.
+      Deep, as GHC 8's was (Dec 27, Freddy: "I didn't realize it was
+      going to implement deep subsumption"). Checked against GHC 9.12.4
+      in run test `subsumption-deep`: Brazy accepts and refuses what GHC
+      does with `DeepSubsumption`, makes the same eta-expansions, and so
+      prints the same when `seq` meets a function made to fit a bottom.
+      Without the extension GHC refuses all five of its uses. Kept, since
+      it only comes into play where a parameter or result has a `forall`,
+      which Haskell 2010 never writes. Accepting `map strictF xs` by
+      eta-expansion would need only the `evaluate` field of the `Arrow`
+      coercion, which PR 150 used. It stays refused, since it would put
+      a function the program never wrote around ordinary code with `!`
+      parameters.
 - [x] P3. Types with a `forall` of their own wherever a type goes, and
       Quick Look. Core has a type `Quantified` for a scheme where a type
       goes: after an arrow, `Int -> forall a. a -> a`, and as what a type
